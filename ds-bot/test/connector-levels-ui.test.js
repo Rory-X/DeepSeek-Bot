@@ -32,6 +32,8 @@ const react = {
   useId: () => `id-${serial += 1}`,
   useMemo: make => make(),
   useCallback: fn => fn,
+  createContext: initial => ({ value: initial, Provider: ({ children }) => children }),
+  useContext: context => context.value,
 }
 const sandbox = {
   module, exports: module.exports,

@@ -28,6 +28,8 @@ const react = {
   useId: () => `id-${serial += 1}`,
   useMemo: make => make(),
   useCallback: fn => fn,
+  createContext: initial => ({ value: initial, Provider: ({ children }) => children }),
+  useContext: context => context.value,
 }
 runInNewContext(bundle.outputFiles[0].text, {
   module, exports: module.exports,
