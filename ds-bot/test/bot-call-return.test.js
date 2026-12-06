@@ -419,7 +419,9 @@ test('nested ask_back tree keeps parent waiting, pauses on 2nd zero-work ask_bac
   // Writer answers #W2 without prematurely closing #W1 to Chief!
   emit('b', 'turn/start', { turn: 2 })
   emit('b', 'user/message', { content: askMsg1.content, source: askMsg1.source })
-  assert.equal((rt.state.exchangeTurns.b ?? []).includes(2), true, 'nested ask_back turn in Writer stays hidden')
+  // Fork delta: a Bot turn that answers another Bot is its own work and stays visible
+  // in its chat; only stop acknowledgements and fresh handoffs are hidden.
+  assert.equal((rt.state.exchangeTurns.b ?? []).includes(2), false, 'nested ask_back work stays visible in the Bot chat')
   await tool('answer_work', { answer: '查 host-01 宿主机。' }, 'b')
   emit('b', 'assistant/message', assistantText('[PASS]'))
   emit('b', 'turn/end', { turn: 2, reason: { kind: 'completed' } })
