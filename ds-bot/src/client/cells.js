@@ -23,6 +23,7 @@ import { failureLabel } from './diagnostics.js'
 import { turnReasoning, turnActivity, thinkingStep, opensReply, stepLiveActivity } from './turn-reasoning.js'
 import { compressedRelayPreview, parseReplies, presentedFiles, relayRange, stackReplies } from '../shared/group-replies.js'
 import { messageAnchor } from './message-jump.js'
+import { safeRenderCard } from './error-boundary.js'
 import { FOLD_AT, FOLD_HUGE, stripLongNote, useFold } from './fold.js'
 import { ReplyGuide } from './reading.js'
 import { noHover, useViewport, viewBottom } from './motion.js'
@@ -643,6 +644,7 @@ export function claimLines(claims) {
 }
 
 export function GroupMessage({ bot, text, texts = [text], files = [], openFile, room, sessionId, roster, actions, msgKey, legacyMsgKeys, useUi, whole, time, duration, claims, changes, mentionRefsByText, mentionTimesByText, anchorSessionId, turn, messageId, messageIds }) {
+  const safeBot = bot && typeof bot === 'object' ? bot : { id: '', name: t('a Bot'), color: 'gray' }
   const ref = useRef(null)
   useLayoutEffect(() => {
     const el = ref.current
@@ -652,9 +654,9 @@ export function GroupMessage({ bot, text, texts = [text], files = [], openFile, 
     if (!flow) return undefined
     scheduleGroupChains(flow)
     return () => scheduleGroupChains(flow)
-  }, [bot.id])
-  const lead = h('button', { type: 'button', className: 'bt-lead', 'aria-label': t("Open {name}'s chat", { name: bot.name }), onClick: () => actions.openSession(bot.id) },
-    h(BotMark, { bot, size: 22 }))
+  }, [safeBot.id])
+  const lead = h('button', { type: 'button', className: 'bt-lead', 'aria-label': t("Open {name}'s chat", { name: safeBot.name }), onClick: () => safeBot.id && actions.openSession(safeBot.id) },
+    h(BotMark, { bot: safeBot, size: 22 }))
   const flat = layoutOf(roster.prefs) === 'flat'
   const took = Number.isFinite(duration) && duration >= 1000 ? elapsedLabel(duration) : undefined
   // The Reply tool quotes into the composer of the chat on screen: a group that has split
@@ -665,15 +667,15 @@ export function GroupMessage({ bot, text, texts = [text], files = [], openFile, 
   const fileList = presentedFiles(safeFiles)
   const filesOnly = visibleTexts.length === 0 && fileList.length > 0
   const fileCards = fileList.length > 0 ? h(PresentedFiles, { files: fileList, openFile, actions }) : null
-  return h('div', { ref, className: 'bt-group-msg', 'data-bot-id': bot.id, ...messageAnchor(anchorSessionId, turn, 'response', messageId, messageIds) },
-    h('span', { className: 'bt-group-name', style: flat ? undefined : { color: inkText(colorOf(bot)) } }, flat ? lead : null, bot.name,
-      room?.admin === bot.id ? h('span', { className: 'bt-group-role' }, t('Admin')) : null,
+  return h('div', { ref, className: 'bt-group-msg', 'data-bot-id': safeBot.id, ...messageAnchor(anchorSessionId, turn, 'response', messageId, messageIds) },
+    h('span', { className: 'bt-group-name', style: flat ? undefined : { color: inkText(colorOf(safeBot)) } }, flat ? lead : null, safeBot.name,
+      room?.admin === safeBot.id ? h('span', { className: 'bt-group-role' }, t('Admin')) : null,
       Number.isFinite(time) ? h('span', { className: 'bt-group-time', title: clockLabel(time) }, messageClock(time)) : null,
       took ? h('span', { className: 'bt-group-took', title: t('Ran for {duration}', { duration: took }) }, took) : null),
     filesOnly
       ? (flat ? fileCards : h('div', { className: 'bt-pfiles-row' }, lead, fileCards))
       : h(Fragment, null,
-        h(Bubbles, { texts: visibleTexts, roster, selfId: bot.id, actions, sessionId: quoteSession, msgKey, legacyMsgKeys, useUi, lead: flat ? null : lead, whole, mentionTime: time, mentionTimesByText, mentionRefsByText, textInteractionSource: true }),
+        h(Bubbles, { texts: visibleTexts, roster, selfId: safeBot.id, actions, sessionId: quoteSession, msgKey, legacyMsgKeys, useUi, lead: flat ? null : lead, whole, mentionTime: time, mentionTimesByText, mentionRefsByText, textInteractionSource: true }),
         fileCards),
     changes === undefined ? null : h(ChangesCard, { changes, actions }),
     claimLines(claims).map(line => h('div', { key: line.kind + line.text, className: `bt-claim bt-claim-${line.kind}`, role: 'status', title: line.detail ?? undefined }, line.text)))
@@ -907,7 +909,10 @@ export function ChatRows({ items, sessionId, roster, actions, useUi, clock = fal
   return rows.flatMap((row, index) => {
     // Pages are prepended, so a row keeps its distance from the end.
     const key = rows.length - index
-    const shown = chatRow(row, key, { sessionId, selfId, roster, actions, useUi, onBtwDelete, claimedPostKeys, openFile, renderUserAttachments })
+    const shown = safeRenderCard(
+      () => chatRow(row, key, { sessionId, selfId, roster, actions, useUi, onBtwDelete, claimedPostKeys, openFile, renderUserAttachments }),
+      { key, name: row.kind === 'post' ? 'post' : row.kind, resetKey: `${sessionId}:${key}`, actions },
+    )
     // A part's first entry shows its time under the part's line, as a chat's first one does.
     if (row.kind === 'divider') {
       before = undefined
@@ -1057,6 +1062,7 @@ function chatRow(row, key, { sessionId, selfId, roster, actions, useUi, onBtwDel
       // A round notice from a group_relay result on an earlier part, the row the
       // live chat draws for it.
       const reply = row.reply
+      if (!reply || typeof reply !== 'object') return null
       const speaker = roster.byId[reply.botId] ?? { id: reply.botId, name: reply.name ?? t('a Bot'), color: reply.color ?? 'gray' }
       return h(RelayEvent, { key, reply, bot: speaker, sessionId, actions })
     }
@@ -1597,6 +1603,7 @@ export function callTree(root) {
   const calls = []
   const seen = new Set()
   const visit = (call) => {
+    if (!call || typeof call !== 'object') return
     const id = call.callId ?? call
     if (seen.has(id)) return
     seen.add(id)
@@ -1709,8 +1716,8 @@ function renderCall(call, { sessionId, roster, actions, useUi, useWork, findBot,
 export function ToolCell({ node, sessionId, useRoster, useUi, useWork, useHeldCards, useBrowserHolds, useBrowserTabs, useBrowserPages, useComputer, actions, openFile }) {
   const roster = useRoster(value => value)
   const heldCards = useHeldCards?.(state => state[sessionId])
-  const root = node.data.root
-  const turn = node.location?.turn?.turn ?? root.turn
+  const root = node.data?.root
+  const turn = node.location?.turn?.turn ?? root?.turn
   const hidden = isHiddenTurn(roster, sessionId, turn)
   const findBot = nameOrId => roster.byId[nameOrId] ?? roster.bots.find(bot => bot.name.toLowerCase() === String(nameOrId ?? '').toLowerCase())
   const closed = roster.closedCards?.[sessionId]
@@ -1721,14 +1728,20 @@ export function ToolCell({ node, sessionId, useRoster, useUi, useWork, useHeldCa
     : callTree(root)
   const drawn = calls.filter(call => DRAWN.has(toolName(call)) || isComputerCall(toolName(call)))
   // The newest call still running names the work, so a program reads as the tool it is in.
-  const running = root.kind === 'tool-result' ? undefined : calls.findLast(call => call.kind !== 'tool-result')
+  const running = root?.kind === 'tool-result' ? undefined : calls.findLast(call => call.kind !== 'tool-result')
   const note = running ? toolActivity(toolName(running), toolArgs(running).text, findBot, roster.byId[sessionId]) : null
   // A running tool shows only as the activity row's phrase.
-  useLiveNote(actions, sessionId, `tool:${root.callId ?? node.key}`, note)
+  useLiveNote(actions, sessionId, `tool:${root?.callId ?? node.key}`, note)
   useShownCards(actions, sessionId, drawn.filter(call => (CARDS.has(toolName(call)) || isComputerCall(toolName(call))) && call.callId).map(call => call.callId))
   if (drawn.length === 0) return h(CellEmpty)
   const env = { sessionId, roster, actions, useUi, useWork, findBot, heldCards, openFile, hooks: { useBrowserHolds, useBrowserTabs, useBrowserPages, useComputer } }
-  return h(Fragment, null, drawn.map((call, index) => h(Fragment, { key: call.callId ?? index }, renderCall(call, env))))
+  return h(Fragment, null, drawn.map((call, index) => {
+    const key = call.callId ?? index
+    return h(Fragment, { key }, safeRenderCard(
+      () => renderCall(call, env),
+      { key, name: toolName(call), resetKey: `${sessionId}:${key}`, actions },
+    ))
+  }))
 }
 
 // Map a local CLI activity/status line onto the same quiet status phrases DSH tools use.

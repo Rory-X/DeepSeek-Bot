@@ -49611,6 +49611,7 @@ function claimLines(claims) {
   return lines;
 }
 function GroupMessage({ bot, text, texts: texts2 = [text], files = [], openFile, room: room2, sessionId, roster, actions, msgKey, legacyMsgKeys, useUi, whole: whole2, time, duration, claims, changes, mentionRefsByText, mentionTimesByText, anchorSessionId, turn, messageId, messageIds }) {
+  const safeBot = bot && typeof bot === "object" ? bot : { id: "", name: t("a Bot"), color: "gray" };
   const ref = (0, import_react38.useRef)(null);
   (0, import_react38.useLayoutEffect)(() => {
     const el = ref.current;
@@ -49620,11 +49621,11 @@ function GroupMessage({ bot, text, texts: texts2 = [text], files = [], openFile,
     if (!flow) return void 0;
     scheduleGroupChains(flow);
     return () => scheduleGroupChains(flow);
-  }, [bot.id]);
+  }, [safeBot.id]);
   const lead = (0, import_react38.createElement)(
     "button",
-    { type: "button", className: "bt-lead", "aria-label": t("Open {name}'s chat", { name: bot.name }), onClick: () => actions.openSession(bot.id) },
-    (0, import_react38.createElement)(BotMark, { bot, size: 22 })
+    { type: "button", className: "bt-lead", "aria-label": t("Open {name}'s chat", { name: safeBot.name }), onClick: () => safeBot.id && actions.openSession(safeBot.id) },
+    (0, import_react38.createElement)(BotMark, { bot: safeBot, size: 22 })
   );
   const flat = layoutOf(roster.prefs) === "flat";
   const took = Number.isFinite(duration) && duration >= 1e3 ? elapsedLabel(duration) : void 0;
@@ -49636,20 +49637,20 @@ function GroupMessage({ bot, text, texts: texts2 = [text], files = [], openFile,
   const fileCards = fileList.length > 0 ? (0, import_react38.createElement)(PresentedFiles, { files: fileList, openFile, actions }) : null;
   return (0, import_react38.createElement)(
     "div",
-    { ref, className: "bt-group-msg", "data-bot-id": bot.id, ...messageAnchor(anchorSessionId, turn, "response", messageId, messageIds) },
+    { ref, className: "bt-group-msg", "data-bot-id": safeBot.id, ...messageAnchor(anchorSessionId, turn, "response", messageId, messageIds) },
     (0, import_react38.createElement)(
       "span",
-      { className: "bt-group-name", style: flat ? void 0 : { color: inkText(colorOf(bot)) } },
+      { className: "bt-group-name", style: flat ? void 0 : { color: inkText(colorOf(safeBot)) } },
       flat ? lead : null,
-      bot.name,
-      room2?.admin === bot.id ? (0, import_react38.createElement)("span", { className: "bt-group-role" }, t("Admin")) : null,
+      safeBot.name,
+      room2?.admin === safeBot.id ? (0, import_react38.createElement)("span", { className: "bt-group-role" }, t("Admin")) : null,
       Number.isFinite(time) ? (0, import_react38.createElement)("span", { className: "bt-group-time", title: clockLabel(time) }, messageClock(time)) : null,
       took ? (0, import_react38.createElement)("span", { className: "bt-group-took", title: t("Ran for {duration}", { duration: took }) }, took) : null
     ),
     filesOnly ? flat ? fileCards : (0, import_react38.createElement)("div", { className: "bt-pfiles-row" }, lead, fileCards) : (0, import_react38.createElement)(
       import_react38.Fragment,
       null,
-      (0, import_react38.createElement)(Bubbles, { texts: visibleTexts, roster, selfId: bot.id, actions, sessionId: quoteSession, msgKey, legacyMsgKeys, useUi, lead: flat ? null : lead, whole: whole2, mentionTime: time, mentionTimesByText, mentionRefsByText, textInteractionSource: true }),
+      (0, import_react38.createElement)(Bubbles, { texts: visibleTexts, roster, selfId: safeBot.id, actions, sessionId: quoteSession, msgKey, legacyMsgKeys, useUi, lead: flat ? null : lead, whole: whole2, mentionTime: time, mentionTimesByText, mentionRefsByText, textInteractionSource: true }),
       fileCards
     ),
     changes === void 0 ? null : (0, import_react38.createElement)(ChangesCard, { changes, actions }),
@@ -49864,7 +49865,10 @@ function ChatRows({ items, sessionId, roster, actions, useUi, clock: clock5 = fa
   let before;
   return rows2.flatMap((row, index) => {
     const key = rows2.length - index;
-    const shown = chatRow(row, key, { sessionId, selfId, roster, actions, useUi, onBtwDelete, claimedPostKeys, openFile, renderUserAttachments });
+    const shown = safeRenderCard(
+      () => chatRow(row, key, { sessionId, selfId, roster, actions, useUi, onBtwDelete, claimedPostKeys, openFile, renderUserAttachments }),
+      { key, name: row.kind === "post" ? "post" : row.kind, resetKey: `${sessionId}:${key}`, actions }
+    );
     if (row.kind === "divider") {
       before = void 0;
       return [shown];
@@ -50012,6 +50016,7 @@ function chatRow(row, key, { sessionId, selfId, roster, actions, useUi, onBtwDel
       return (0, import_react38.createElement)(GroupPostRow, { key, row, sessionId, roster, actions, useUi, onBtwDelete, claimedPostKeys, openFile });
     case "relay": {
       const reply = row.reply;
+      if (!reply || typeof reply !== "object") return null;
       const speaker = roster.byId[reply.botId] ?? { id: reply.botId, name: reply.name ?? t("a Bot"), color: reply.color ?? "gray" };
       return (0, import_react38.createElement)(RelayEvent, { key, reply, bot: speaker, sessionId, actions });
     }
@@ -50554,6 +50559,7 @@ function callTree(root) {
   const calls = [];
   const seen = /* @__PURE__ */ new Set();
   const visit = (call2) => {
+    if (!call2 || typeof call2 !== "object") return;
     const id = call2.callId ?? call2;
     if (seen.has(id)) return;
     seen.add(id);
@@ -50667,20 +50673,26 @@ function renderCall(call2, { sessionId, roster, actions, useUi, useWork, findBot
 function ToolCell({ node, sessionId, useRoster, useUi, useWork, useHeldCards, useBrowserHolds, useBrowserTabs, useBrowserPages, useComputer, actions, openFile }) {
   const roster = useRoster((value) => value);
   const heldCards = useHeldCards?.((state) => state[sessionId]);
-  const root = node.data.root;
-  const turn = node.location?.turn?.turn ?? root.turn;
+  const root = node.data?.root;
+  const turn = node.location?.turn?.turn ?? root?.turn;
   const hidden = isHiddenTurn(roster, sessionId, turn);
   const findBot = (nameOrId) => roster.byId[nameOrId] ?? roster.bots.find((bot) => bot.name.toLowerCase() === String(nameOrId ?? "").toLowerCase());
   const closed = roster.closedCards?.[sessionId];
   const calls = hidden ? callTree(root).filter((call2) => (toolName(call2) === "ask_user" || toolName(call2) === "show_view") && call2.callId && closed?.[call2.callId] !== void 0) : callTree(root);
   const drawn = calls.filter((call2) => DRAWN.has(toolName(call2)) || isComputerCall(toolName(call2)));
-  const running = root.kind === "tool-result" ? void 0 : calls.findLast((call2) => call2.kind !== "tool-result");
+  const running = root?.kind === "tool-result" ? void 0 : calls.findLast((call2) => call2.kind !== "tool-result");
   const note = running ? toolActivity(toolName(running), toolArgs(running).text, findBot, roster.byId[sessionId]) : null;
-  useLiveNote(actions, sessionId, `tool:${root.callId ?? node.key}`, note);
+  useLiveNote(actions, sessionId, `tool:${root?.callId ?? node.key}`, note);
   useShownCards(actions, sessionId, drawn.filter((call2) => (CARDS.has(toolName(call2)) || isComputerCall(toolName(call2))) && call2.callId).map((call2) => call2.callId));
   if (drawn.length === 0) return (0, import_react38.createElement)(CellEmpty);
   const env = { sessionId, roster, actions, useUi, useWork, findBot, heldCards, openFile, hooks: { useBrowserHolds, useBrowserTabs, useBrowserPages, useComputer } };
-  return (0, import_react38.createElement)(import_react38.Fragment, null, drawn.map((call2, index) => (0, import_react38.createElement)(import_react38.Fragment, { key: call2.callId ?? index }, renderCall(call2, env))));
+  return (0, import_react38.createElement)(import_react38.Fragment, null, drawn.map((call2, index) => {
+    const key = call2.callId ?? index;
+    return (0, import_react38.createElement)(import_react38.Fragment, { key }, safeRenderCard(
+      () => renderCall(call2, env),
+      { key, name: toolName(call2), resetKey: `${sessionId}:${key}`, actions }
+    ));
+  }));
 }
 function localActivityNote(raw, fallbackTool) {
   const line = String(raw ?? "").replace(/^\s*▸\s*/, "").replaceAll("`", "").replace(/\s+/g, " ").trim();
