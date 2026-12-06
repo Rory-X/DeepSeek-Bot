@@ -4,6 +4,7 @@ import { MarkdownText, writeClipboard } from './dsh-primitives.js'
 import { deferContent } from './progressive-content.js'
 import { inkText } from './inks.js'
 import { linkMentions, normalizeFileLinks, mentionTarget, dayLabel, contentText, stripHeader, stripToolCallTags, isHiddenTurn, isRelayContext, relaysBefore, relayPart, commRunOf, toolName, toolArgs, reminderPrompts, elapsedLabel, clockLabel, messageClock } from './text.js'
+import { metaToolTextName } from '../shared/meta-tools.js'
 import { splitQuote, QuoteCard } from './quote.js'
 import { SmileIcon, ReplyIcon, DotsIcon, CheckIcon, DownloadIcon, CopyIcon, GoalIcon, MemoryIcon } from './icons.js'
 import { ChangesCard } from './changes-card.js'
@@ -1447,4 +1448,32 @@ export function ToolCell({ node, sessionId, useRoster, useUi, useWork, useHeldCa
   if (drawn.length === 0) return h(CellEmpty)
   const env = { sessionId, roster, actions, useUi, useWork, findBot, heldCards, hooks: { useBrowserHolds, useBrowserTabs, useBrowserPages, useComputer } }
   return h(Fragment, null, drawn.map((call, index) => h(Fragment, { key: call.callId ?? index }, renderCall(call, env))))
+}
+
+// Map a local CLI activity/status line onto the same quiet status phrases DSH tools use.
+export function localActivityNote(raw, fallbackTool) {
+  const line = String(raw ?? '').replace(/^\s*▸\s*/, '').replaceAll('`', '').replace(/\s+/g, ' ').trim()
+  if (line === '') return fallbackTool ? { label: null, state: fallbackTool === 'read' ? 'searching' : 'working' } : null
+  const head = line.split(/[\s:()\[\]]+/)[0] ?? ''
+  if (metaToolTextName(line) !== undefined) return { label: null, state: 'working' }
+  const waitMany = /^waiting on (\d+) subagents\b/i.exec(line)
+  if (waitMany) return { label: t('Waiting on {count} subagents', { count: Number(waitMany[1]) }), state: 'waiting', waiting: true }
+  const waitOne = /^waiting on subagent(?:\s*[·:]\s*(.+))?$/i.exec(line)
+  if (waitOne) {
+    const role = waitOne[1]?.trim()
+    return { label: role ? t('Waiting on subagent · {role}', { role }) : t('Waiting on subagent'), state: 'waiting', waiting: true }
+  }
+  if (/^(?:subagent|invoke_subagent|subagent_fork|spawn_(?:sub)?agent|swarm)\b/i.test(head)
+    || /^(?:run\s+)?invoke_subagent\b/i.test(line)) {
+    const roleMatch = /^subagent\s*\((.+?)\)(?:\s*:|$)/i.exec(line)
+    const role = roleMatch?.[1]?.split('·')[0]?.trim()
+    return { label: role ? t('Running subagent · {role}', { role }) : t('Running subagent'), state: 'working' }
+  }
+  if (/^(?:web_?search|search_?web)$/i.test(head)) return { label: t('Searching online'), state: 'searching' }
+  if (/^(?:fetch|web_?fetch|browse|browser)$/i.test(head)) return { label: t('Reading a page'), state: 'searching' }
+  if (/^(?:run|shell|bash|pwsh|powershell|exec|command|terminal)$/i.test(head)) return { label: t('Running shell commands'), state: 'working' }
+  if (/^(?:read|view|cat|open|notebookread)$/i.test(head)) return { label: t('Opening a file'), state: 'searching' }
+  if (/^(?:search|grep|glob|list|ls|find|list_dir)$/i.test(head)) return { label: t('Looking through files'), state: 'searching' }
+  if (/^(?:edit|write|patch|apply|replace|search_replace|delete|move|update)$/i.test(head)) return { label: t('Writing changes'), state: 'working' }
+  return { label: null, state: fallbackTool === 'read' ? 'searching' : 'working' }
 }

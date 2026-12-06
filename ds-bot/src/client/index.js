@@ -13,6 +13,8 @@ import { themeCss, shellTokens, registry, registerShape, registerTheme, allTheme
 import { readSkinSurfaceVars, writeSkinSurfaceVars } from './skin.js'
 import { MENTION_ORIGIN, currentPart } from './text.js'
 import { SHELL_CSS, CONVERSATION_CSS, botOwnCss, installStyles, installCompiledStyles, RETURN_TOKENS } from './styles.js'
+import { UI_CSS } from './ui/index.js'
+import { DSH_SHELL_CSS, DSH_CONVERSATION_CSS } from './styles-dsh.js'
 import { APP_TILE_CSS } from './app-tiles.js'
 import { lookOf } from './mark.js'
 import { TeamSidebar, YouAvatar, AccountLauncher, FooterAccount, BrandMark, BrandName, BotReturn, SIDEBAR_CSS, RETURN_CSS, holdShellShortcuts } from './sidebar.js'
@@ -73,7 +75,16 @@ import { TASKS_CSS } from './bot-tasks.js'
 import { BotMention, USER_MESSAGE_CSS, UserMessageCell, canDrawUserMessages, installUserBubble } from './user-message.js'
 import { BOT_MENTION_ID, installBotMentionRule } from './user-text-rule.js'
 import { QueueDock, QUEUE_CSS } from './queue-dock.js'
-import { PASTE_CSS, PasteDock, PasteGuard } from './paste-card.js'
+import { PASTE_CSS } from './paste-card.js'
+import { PasteDock, PasteGuard, DSH_PASTE_CSS } from './paste-card-dsh.js'
+import { APPEARANCE_PAGE_CSS } from './appearance-page.js'
+import { CONNECTORS_PAGE_CSS } from './connectors-page.js'
+import { PRIVACY_CSS } from './privacy-page.js'
+import { SHORTCUTS_PAGE_CSS } from './shortcuts-page.js'
+import { DELEGATIONS_CSS } from './group-delegations.js'
+import { INBOX_CSS } from './inbox.js'
+import { AGENT_PRESET_CSS } from './agent-preset-menu.js'
+import { PERMISSION_CSS } from './permission-picker.js'
 import { pruneDrafts } from './draft-keep.js'
 import { OPENING_CSS, bindOpeningWait } from './opening.js'
 import { noticeApprovals } from './approval-notices.js'
@@ -1580,9 +1591,11 @@ export function apply(ctx) {
   // so a surface change withdraws the whole group and the outlets re-render.
   // The shell group's sheets. Strip and panel styles also serve the side-chat tabs, which need no bridge.
   const SHELL_SHEETS = [
-    [SHELL_CSS + APP_TILE_CSS, 'shell'],
+    [UI_CSS + SHELL_CSS + APP_TILE_CSS, 'shell'],
+    [DSH_SHELL_CSS, 'dsh-shell'],
     [SIDEBAR_CSS, 'sidebar'],
     [BOARD_CSS, 'project-board'],
+    [INBOX_CSS, 'inbox'],
     [SECRET_CSS + PROVIDERS_CSS, 'secrets'],
     [LEARNING_CSS, 'learning'],
     [MODEL_CSS + FOLDER_CSS + BOT_SETTINGS_CSS + BOT_MODELS_CSS + AGENT_CARDS_CSS + GROUP_SETTINGS_CSS + AVATAR_LIBRARY_CSS, 'models'],
@@ -1591,9 +1604,16 @@ export function apply(ctx) {
     [FEEDBACK_CSS, 'feedback'],
     [HINT_CSS, 'hint'],
     [ABOUT_CSS, 'about'],
+    [APPEARANCE_PAGE_CSS, 'appearance-page'],
+    [SHORTCUTS_PAGE_CSS, 'shortcuts-page'],
+    [PRIVACY_CSS, 'privacy'],
+    [CONNECTORS_PAGE_CSS, 'connectors-page'],
+    [AGENT_PRESET_CSS, 'agent-presets'],
+    [PERMISSION_CSS, 'permissions'],
     [MEMBER_CSS, 'members'],
     [TASK_CSS, 'tasks'],
-    [PASTE_CSS, 'paste'],
+    [DELEGATIONS_CSS, 'delegations'],
+    [PASTE_CSS + DSH_PASTE_CSS, 'paste'],
     [OPENING_CSS, 'opening'],
     [IM_CSS, 'im'],
     [GOAL_CSS, 'goal'],
@@ -1656,6 +1676,7 @@ export function apply(ctx) {
   ]
   const installConversation = () => [
     () => installCompiledStyles(CONVERSATION_CSS, 'conversation'),
+    () => installCompiledStyles(DSH_CONVERSATION_CSS, 'dsh-conversation'),
     () => installCompiledStyles(TURN_ERROR_CSS, 'turn-errors'),
     () => installCompiledStyles(QUEUE_CSS, 'queue'),
     () => installCompiledStyles(ANNOTATION_CSS, 'text-annotation'),

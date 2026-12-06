@@ -4,6 +4,7 @@ import { FishLogo } from './dsh-primitives.js'
 
 import { isMainOf } from './sources.js'
 import { currentPart, previewOf, relativeShort } from './text.js'
+import { orderedTeamEntries } from './sidebar-order.js'
 import { PlusIcon, SearchIcon, SidebarIcon, GaugeIcon, ClockIcon, GearIcon, PinMarkIcon, ConnectorIcon, PlugIcon, SwitchIcon, CloudDownloadIcon, SignInIcon, SignOutIcon, SlidersIcon } from './icons.js'
 import { lookOf, MAIN_LOOK } from './characters.js'
 import { botState, BotMark, BotAvatar, RoomAvatar } from './mark.js'
@@ -96,7 +97,8 @@ const waitingFor = (roster, waits) => {
 function BotRow({ bot, roster, actions, useSessions, useSessionStatus, useSessionRetainInfo, useActivity, useWork, useComputer, wide, marked, time, onDragStart }) {
   const id = bot.id
   const part = currentPart(bot)
-  const preview = useSessions(list => previewOf(list, part, roster.exchangeTurns[part], roster.chatSummaries?.[part]))
+  const livePreview = useSessions(list => previewOf(list, part, roster.exchangeTurns[part], roster.chatSummaries?.[part]))
+  const preview = livePreview || roster.botTails?.[id]?.preview
   const running = useSessionStatus(map => map.get(part)?.running === true)
   const active = useSessionRetainInfo(part, info => (info?.retainedBy?.mainView ?? 0) > 0)
   const unread = useSessionStatus(map => map.get(part)?.completionUnread === true || map.get(part)?.pendingInteraction !== undefined) || (marked && !active)
@@ -358,13 +360,13 @@ function LeftColumn({ mode, width, onGrip, leaving, children }) {
 // Windows title bar it takes the shell's own place in the title band; elsewhere
 // it shows only while the column is hidden, since the column's own top row
 // carries it otherwise.
-function TitleToggle({ hidden, onToggle }) {
+function TitleToggle({ hidden, mode, onToggle }) {
   if (typeof document === 'undefined') return null
   const titlebar = document.documentElement.hasAttribute('data-windows-titlebar')
   if (!titlebar && !hidden) return null
   const label = t(hidden ? 'Expand sidebar' : 'Collapse sidebar')
   return createPortal(h('button', {
-    type: 'button', className: titlebar ? 'bt-title-toggle' : 'bt-round bt-title-toggle', 'aria-label': label, title: label, onClick: onToggle,
+    type: 'button', className: titlebar ? 'bt-title-toggle' : 'bt-round bt-title-toggle', 'data-left': mode, 'aria-label': label, title: label, onClick: onToggle,
   }, h(SidebarIcon)), document.body)
 }
 
@@ -415,6 +417,7 @@ export function TeamSidebar(props) {
   })
   // A drag of the column's edge shows where it would land, live.
   const [drag, setDrag] = useState(null)
+  const activeDrag = useRef(null)
   const mode = drag?.left ?? layout.left
   // A hidden column stays mounted for its slide out; `shown` is the mode it last had.
   const [held, leaving] = useLinger(mode === 'hidden' ? null : mode, SPRING_SHAPE.duration)
@@ -427,21 +430,7 @@ export function TeamSidebar(props) {
   })
   const order = useMemo(() => {
     const stamps = JSON.parse(updated)
-    // A Session's list time only moves for messages the user typed, so a Bot answering another
-    // Bot never moved its row. The team view carries the newest message in or out of each Bot
-    // and group; that is what the list moves on, with the Session time and the creation time as
-    // the floor so a missing field never sends a row to the end.
-    const activity = (item, id) => {
-      const seen = typeof item.lastActivity === 'number' ? item.lastActivity : 0
-      return Math.max(seen, stamps[id] ?? 0, item.createdAt ?? 0)
-    }
-    const entries = [
-      ...roster.bots.filter(bot => !isMainOf(roster, bot.id)).map(bot => ({ kind: 'bot', item: bot, at: activity(bot, currentPart(bot)) })),
-      ...roster.rooms.map(room => ({ kind: 'room', item: room, at: activity(room, room.id) })),
-      // The Agent sorts by its most recent Session, falling back to when it was added.
-      ...(roster.agents ?? []).map(agent => ({ kind: 'agent', item: agent, at: Math.max(0, ...agent.sessions.map(id => stamps[id] ?? 0)) || agent.createdAt })),
-    ]
-    return entries.sort((a, b) => Number(Boolean(b.item.pinned)) - Number(Boolean(a.item.pinned)) || b.at - a.at)
+    return orderedTeamEntries(roster, id => stamps[id])
   }, [roster, updated])
   const mains = useMemo(() => (roster.mainBotIds ?? []).map(id => roster.byId[id]).filter(Boolean), [roster])
   // The rail shows one Main Bot above the list; a team with several shows the first.
@@ -467,7 +456,11 @@ export function TeamSidebar(props) {
     if (typeof document === 'undefined') return
     chatRoom.setLeft(Math.max(0, pushed - (frameSnap.collapsedWidth ?? 0)))
   }, [pushed, frameSnap.collapsedWidth])
-  useEffect(() => () => { if (typeof document !== 'undefined') chatRoom.setLeft(null) }, [])
+  useEffect(() => () => { activeDrag.current?.abort(); if (typeof document !== 'undefined') chatRoom.setLeft(null) }, [])
+  // An explicit hide or a yielding panel aborts whatever drag or settle is still running.
+  useLayoutEffect(() => {
+    if (layout.left === 'hidden' || panelYield) activeDrag.current?.abort()
+  }, [layout.left, panelYield])
 
   // The edge drag: live while the pointer moves, the column's new state on release.
   // Per frame the drag writes the column's own inline style and each conversation
@@ -521,12 +514,16 @@ export function TeamSidebar(props) {
       clearTimeout(springTimer.current)
       springTimer.current = setTimeout(springOff, SPRING_SHAPE.duration)
     }
-    const track = (x) => {
+    const track = (x, fromEnd = false) => {
       last = dragColumn(x, window.innerWidth)
       if (last.left !== liveLeft) {
         liveLeft = last.left
         if (!reducedMotion()) springOn()
         setDrag(last)
+      } else if (springUntil > 0 && !fromEnd) {
+        // The drag keeps going on the new side: it owns the width now, so the
+        // switch's spring lag is no longer wanted.
+        springOff()
       }
       write(last)
     }
@@ -543,12 +540,32 @@ export function TeamSidebar(props) {
       column.style.removeProperty('--bt-lc-w')
       delete column.dataset.folding
       chatRoom.hold(false)
+      if (activeDrag.current === dragState) activeDrag.current = null
     }
+    const dragState = {
+      abort: () => {
+        done = true
+        clearTimeout(settleTimer.current)
+        settleTimer.current = 0
+        clearTimeout(springTimer.current)
+        springTimer.current = 0
+        grip.removeEventListener('pointermove', onMove)
+        for (const name of ends) grip.removeEventListener(name, onEnd)
+        for (const col of columns) { col.style.removeProperty('margin-left'); col.style.removeProperty('transition') }
+        column.style.removeProperty('--bt-lc-w')
+        column.style.removeProperty('width')
+        delete column.dataset.folding
+        chatRoom.hold(false)
+        setDrag(null)
+        if (activeDrag.current === dragState) activeDrag.current = null
+      },
+    }
+    activeDrag.current = dragState
     const ends = ['pointerup', 'pointercancel', 'lostpointercapture']
     const onEnd = (end) => {
       if (done) return
       done = true
-      if (end.type === 'pointerup') track(end.clientX)
+      if (end.type === 'pointerup') track(end.clientX, true)
       grip.removeEventListener('pointermove', onMove)
       for (const name of ends) grip.removeEventListener(name, onEnd)
       setDrag(null)
@@ -711,7 +728,7 @@ export function TeamSidebar(props) {
     BotList({ listRef, mains, order, roster, markedUnread, rowProps, bootFailed }),
     foot)
   return h(Fragment, null,
-    h(TitleToggle, { hidden: mode === 'hidden', onToggle }),
+    h(TitleToggle, { hidden: mode === 'hidden', mode, onToggle }),
     shown === 'hidden' ? null : h(LeftColumn, { mode: shown, width: ourWidth, onGrip: startDrag, leaving }, content))
 }
 

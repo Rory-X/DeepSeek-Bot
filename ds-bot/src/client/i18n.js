@@ -2,6 +2,7 @@
 // `ja`, `ko`, `es`, `fr` and `de` map them. Copy is looked up at render time and every
 // slot outlet re-renders on a language switch, so nothing caches a translated string.
 import { convertDict, convertHostErrors, toTraditional } from './locales/zh-tw.js'
+import { FORK_EXTRA_ZH, FORK_EXTRA_HOST_ERRORS } from './locales/fork-extra-zh.js'
 import { DSH_JA, HOST_ERRORS_JA, JA } from './locales/ja.js'
 import { DSH_KO, HOST_ERRORS_KO, KO } from './locales/ko.js'
 import { DSH_ES, HOST_ERRORS_ES, ES } from './locales/es.js'
@@ -2032,6 +2033,9 @@ const HOST_ERRORS = [
   [/^(.+) is required$/, '请填写 $1'],
   [/^(.+) must be text$/, '$1 必须是文本'],
 ]
+// Upstream 0.4.7 host-error copy fills patterns this fork's older table does not know.
+HOST_ERRORS.push(...FORK_EXTRA_HOST_ERRORS)
+
 const HOST_ZH = {
   'The Server address must start with ws:// or wss://': '服务器地址必须以 ws:// 或 wss:// 开头',
   'Turn on phone access first': '请先打开手机访问',
@@ -2225,6 +2229,7 @@ const HOST_ZH = {
   '{name} · foreground': '{name} · 前台',
   '{name} waits for the computer': '{name} 等你停手',
 }
+Object.assign(ZH, FORK_EXTRA_ZH)
 Object.assign(ZH, HOST_ZH)
 
 const ZH_TW = convertDict(ZH)
@@ -2256,6 +2261,25 @@ for (const locale of ['ja', 'ko', 'es', 'fr', 'de']) {
   const dict = DICTIONARY[locale]
   for (const key of Object.keys(ZH)) if (!Object.hasOwn(dict, key)) dict[key] = key
 }
+
+// Compatibility surface for callers written against the upstream lazy-locale i18n:
+// this fork ships every locale in the bundle, so "loading" is already done.
+export function isLocaleLoaded(tag) {
+  const lang = resolveLangKey(tag)
+  return lang === 'en' || Object.hasOwn(DICTIONARY, lang)
+}
+
+export function ensureLocale(tag) {
+  return Promise.resolve(DICTIONARY[resolveLangKey(tag)] ?? null)
+}
+
+export function loadAllLocales() {
+  return Promise.resolve()
+}
+
+export function registerLocalePack() {}
+
+export function setLocaleTestHooks() {}
 
 const HOST_ERROR_TABLE = {
   zh: HOST_ERRORS,
@@ -2401,6 +2425,12 @@ export function t(key, params) {
 }
 
 // A message from the host, in the interface language.
+// The host owns built-in preset copy, including languages DS Bot does not translate.
+export function presetText(key) {
+  const value = service?.bind('settings.agentPreset')(key)
+  return typeof value === 'string' && value !== key ? value : undefined
+}
+
 export function hostText(message) {
   const lang = resolveLangKey(language())
   if (lang === 'en') return message
@@ -2412,6 +2442,12 @@ export function hostText(message) {
 }
 
 // The active DSH language tag, for dates and times.
+// Monotonic token covering the active language; the static fork dictionary has no
+// async pack revisions, so the language name is the whole key.
+export function localeKey() {
+  return language()
+}
+
 export function language() {
   const active = service?.getLocale?.().active
   return typeof active === 'string' ? active : 'en'

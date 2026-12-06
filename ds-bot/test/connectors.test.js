@@ -96,6 +96,13 @@ function capture(ctx) {
   ctx.connection.fetch.register = (route) => { ctx.route = route; return register(route) }
 }
 
+// The OAuth flow registers its callback on the same web server branding also uses.
+function oauthRoute(webServer) {
+  const route = webServer.routes.find(item => item.path === '/oauth/ds-bot')
+  if (route === undefined) throw new Error('OAuth callback route was not registered')
+  return route
+}
+
 // Calls the /api/bot route the way the client does.
 async function call(ctx, endpoint, payload, headers = {}) {
   const response = await ctx.route.fetch(new Request('http://localhost/api/bot', { method: 'POST', headers, body: JSON.stringify({ endpoint, payload }) }))
@@ -241,8 +248,8 @@ test('replacing the saved Vercel token re-reads the account and its team', async
 
   const view = await until(async () => {
     const item = (await call(ctx, 'state', {})).value.connectors[0]
-    return item?.account === 'other' ? item : undefined
-  }, 'the new token to bring its account')
+    return item?.account === 'other' && item.state === 'ready' ? item : undefined
+  }, 'the new token to remount its account')
   assert.equal(view.state, 'ready')
   const saved = JSON.parse(readFileSync(join(home, 'state.json'), 'utf8'))
   assert.deepEqual([saved.connectors.vercel.username, saved.connectors.vercel.teamId], ['other', 'team_2'])
@@ -354,7 +361,18 @@ test('vercel_call asks on the approval card for a write target; blocked targets 
     const item = (await call(ctx, 'state', {})).value.connectors[0]
     return item?.state === 'ready' && item.toolbox === true ? item : undefined
   }, 'the toolbox to connect')
-  const [gate] = ctx.listeners.get('tools/pre-execute')
+  // Several modules register a tools/pre-execute gate; pick the one that owns
+  // connector targets instead of assuming it is the first listener.
+  const gates = ctx.listeners.get('tools/pre-execute') ?? []
+  let gate
+  for (const candidate of gates) {
+    const result = await candidate(
+      { name: 'vercel_call', arguments: { tool: 'get_project_env' } },
+      () => Promise.resolve({ kind: 'allow' }),
+    )
+    if (result?.kind === 'deny') { gate = candidate; break }
+  }
+  assert.ok(gate, 'a connector gate must deny blocked targets')
   let passed = 0
   const next = () => { passed += 1; return Promise.resolve({ kind: 'allow' }) }
 
@@ -552,7 +570,7 @@ test('an OAuth connector connects in the browser, mounts its read tools and refr
   assert.equal(authorizeUrl.searchParams.get('scope'), 'user:read account:read')
   const state = authorizeUrl.searchParams.get('state')
   const { res, done } = fakeResponse()
-  webServer.routes[0].handler({ method: 'GET', url: `/oauth/ds-bot/vercel?code=auth-code&state=${encodeURIComponent(state)}` }, res)
+  oauthRoute(webServer).handler({ method: 'GET', url: `/oauth/ds-bot/vercel?code=auth-code&state=${encodeURIComponent(state)}` }, res)
   const page = await done
   assert.equal(page.statusCode, 200)
   assert.match(page.body, /Vercel is connected/)
@@ -701,7 +719,7 @@ test('Cloudflare connects read-only, mounts exactly its whitelist, names the acc
 
   const state = authorizeUrl.searchParams.get('state')
   const { res, done } = fakeResponse()
-  webServer.routes[0].handler({ method: 'GET', url: `/oauth/ds-bot/cloudflare?code=auth-code&state=${encodeURIComponent(state)}` }, res)
+  oauthRoute(webServer).handler({ method: 'GET', url: `/oauth/ds-bot/cloudflare?code=auth-code&state=${encodeURIComponent(state)}` }, res)
   const page = await done
   assert.equal(page.statusCode, 200)
   assert.match(page.body, /Cloudflare is connected/)
@@ -775,7 +793,7 @@ test('the Cloudflare toolbox runs reads directly, asks for each write and never 
   const started = await call(ctx, 'connector-oauth-start', { id: 'cloudflare', level: 'write' }, { origin: 'https://dsh.test' })
   const authorizeUrl = new URL(started.value.authorizeUrl)
   const { res, done } = fakeResponse()
-  webServer.routes[0].handler({ method: 'GET', url: `/oauth/ds-bot/cloudflare?code=auth-code&state=${encodeURIComponent(authorizeUrl.searchParams.get('state'))}` }, res)
+  oauthRoute(webServer).handler({ method: 'GET', url: `/oauth/ds-bot/cloudflare?code=auth-code&state=${encodeURIComponent(authorizeUrl.searchParams.get('state'))}` }, res)
   assert.equal((await done).statusCode, 200)
   await until(async () => (registered.includes('cloudflare_whoami') ? true : undefined), 'the Cloudflare mount')
 
@@ -830,8 +848,18 @@ test('the Cloudflare toolbox runs reads directly, asks for each write and never 
   await assert.rejects(denied, /denied Cloudflare's delete_zones_by_zone_id/)
   assert.equal(mcpCalls.length, callsBefore + 1)
 
-  // A credential endpoint is refused before a card can even be made.
-  const [gate] = ctx.listeners.get('tools/pre-execute')
+  // A credential endpoint is refused before a card can even be made. Several
+  // modules register a tools/pre-execute gate; pick the connector's.
+  const gates = ctx.listeners.get('tools/pre-execute') ?? []
+  let gate
+  for (const candidate of gates) {
+    const result = await candidate(
+      { name: 'cloudflare_call', arguments: { tool: 'post_user_tokens' } },
+      () => Promise.resolve({ kind: 'allow' }),
+    )
+    if (result?.kind === 'deny') { gate = candidate; break }
+  }
+  assert.ok(gate, 'a connector gate must deny credential endpoints')
   let passed = 0
   const next = () => { passed += 1; return Promise.resolve({ kind: 'allow' }) }
   const blocked = await gate({ name: 'cloudflare_call', arguments: { tool: 'post_user_tokens' } }, next)
@@ -902,7 +930,7 @@ test('an OAuth grant records the chosen level, and a level change asks for a new
   assert.equal(started.ok, true, JSON.stringify(started))
   const authorizeUrl = new URL(started.value.authorizeUrl)
   const { res, done } = fakeResponse()
-  webServer.routes[0].handler({ method: 'GET', url: `/oauth/ds-bot/cloudflare?code=auth-code&state=${encodeURIComponent(authorizeUrl.searchParams.get('state'))}` }, res)
+  oauthRoute(webServer).handler({ method: 'GET', url: `/oauth/ds-bot/cloudflare?code=auth-code&state=${encodeURIComponent(authorizeUrl.searchParams.get('state'))}` }, res)
   assert.equal((await done).statusCode, 200)
   await until(async () => (credentials.records.has('ds-bot/connector-cloudflare') ? true : undefined), 'the grant')
 
@@ -1295,7 +1323,7 @@ test('a new instance authorizes through its own callback and keeps its own grant
   const authorizeUrl = new URL(started.authorizeUrl)
   assert.equal(authorizeUrl.searchParams.get('redirect_uri'), 'https://dsh.test/oauth/ds-bot/demo-2')
   const { res, done } = fakeResponse()
-  webServer.routes[0].handler({ method: 'GET', url: `/oauth/ds-bot/demo-2?code=auth-code&state=${encodeURIComponent(authorizeUrl.searchParams.get('state'))}` }, res)
+  oauthRoute(webServer).handler({ method: 'GET', url: `/oauth/ds-bot/demo-2?code=auth-code&state=${encodeURIComponent(authorizeUrl.searchParams.get('state'))}` }, res)
   assert.equal((await done).statusCode, 200)
   await until(async () => (rowOf(rt, 'demo-2')?.state === 'ready' ? true : undefined), 'the new instance to mount')
 

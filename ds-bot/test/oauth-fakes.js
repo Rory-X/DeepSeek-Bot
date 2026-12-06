@@ -25,9 +25,18 @@ export function fakeCredentials() {
 
 export function fakeWebServer(port = 19387) {
   const routes = []
+  const indexTransforms = []
   return {
     port,
     routes,
+    indexTransforms,
+    tapIndex(transform) {
+      indexTransforms.push(transform)
+      return () => {
+        const at = indexTransforms.indexOf(transform)
+        if (at >= 0) indexTransforms.splice(at, 1)
+      }
+    },
     register(route) {
       routes.push(route)
       return () => {

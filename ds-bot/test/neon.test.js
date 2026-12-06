@@ -37,6 +37,13 @@ const ADDRESS = neon.mcpUrl
 // The flow and the mount read `url`; the registry turns the module's `mcpUrl` into it.
 const mounted = () => ({ ...neon, url: ADDRESS })
 
+// Branding registers its PWA routes on the same web server; find the OAuth one.
+function oauthRoute(webServer) {
+  const route = webServer.routes.find(item => item.path === OAUTH_PREFIX)
+  if (route === undefined) throw new Error('OAuth callback route was not registered')
+  return route
+}
+
 const tool = name => ({ name, description: `Neon ${name}`, inputSchema: { type: 'object', properties: {} } })
 const mcpAnswer = (id, value) => ({
   status: 200,
@@ -231,7 +238,7 @@ test('Neon authorizes with the read-only address and the read scope only', async
   assert.equal(authorizeUrl.searchParams.get('code_challenge_method'), 'S256')
 
   const { res, done } = fakeResponse()
-  webServer.routes[0].handler({ method: 'GET', url: `${OAUTH_PREFIX}/neon?code=auth-code&state=${encodeURIComponent(authorizeUrl.searchParams.get('state'))}` }, res)
+  oauthRoute(webServer).handler({ method: 'GET', url: `${OAUTH_PREFIX}/neon?code=auth-code&state=${encodeURIComponent(authorizeUrl.searchParams.get('state'))}` }, res)
   const page = await done
   assert.equal(page.statusCode, 200, page.body)
   assert.match(page.body, /Neon is connected/)
@@ -583,7 +590,7 @@ test('each Neon card keeps its own grant, and disconnecting one leaves the other
     const started = await flow.start(id, { origin: 'https://dsh.test', level, settings })
     const state = new URL(started.authorizeUrl).searchParams.get('state')
     const { res, done } = fakeResponse()
-    webServer.routes[0].handler({ method: 'GET', url: `${OAUTH_PREFIX}/${id}?code=code-${id}&state=${encodeURIComponent(state)}` }, res)
+    oauthRoute(webServer).handler({ method: 'GET', url: `${OAUTH_PREFIX}/${id}?code=code-${id}&state=${encodeURIComponent(state)}` }, res)
     const page = await done
     assert.equal(page.statusCode, 200, page.body)
     return started
@@ -636,7 +643,7 @@ test('a write level that is not ready never takes the instance grant away', asyn
   const started = await flow.start('neon', { origin: 'https://dsh.test', level: 'read', settings: {} })
   const state = new URL(started.authorizeUrl).searchParams.get('state')
   const { res, done } = fakeResponse()
-  webServer.routes[0].handler({ method: 'GET', url: `${OAUTH_PREFIX}/neon?code=code-neon&state=${encodeURIComponent(state)}` }, res)
+  oauthRoute(webServer).handler({ method: 'GET', url: `${OAUTH_PREFIX}/neon?code=code-neon&state=${encodeURIComponent(state)}` }, res)
   assert.equal((await done).statusCode, 200)
   const saved = credentials.records.get('ds-bot/connector-neon')
 
@@ -787,7 +794,7 @@ test('two Neon cards mount from their own grants, and disconnecting one leaves t
     const url = new URL(started.value.authorizeUrl)
     assert.equal(url.searchParams.get('redirect_uri').endsWith(`/oauth/ds-bot/${id}`), true)
     const { res, done } = fakeResponse()
-    webServer.routes[0].handler({ method: 'GET', url: `/oauth/ds-bot/${id}?code=code-${id}&state=${encodeURIComponent(url.searchParams.get('state'))}` }, res)
+    oauthRoute(webServer).handler({ method: 'GET', url: `/oauth/ds-bot/${id}?code=code-${id}&state=${encodeURIComponent(url.searchParams.get('state'))}` }, res)
     assert.equal((await done).statusCode, 200)
     return url
   }

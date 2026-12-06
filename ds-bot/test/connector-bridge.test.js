@@ -33,7 +33,11 @@ test('a bridge with an upstream host appends only the fork-only rows and routes 
   }
   const bridge = createBridgeHost(rt, { upstream, legacy })
   assert.deepEqual(bridge.connectorsView(), {
-    connectors: [{ id: 'github', name: 'GitHub' }, { id: 'telegram', name: 'GitHub Telegram?' }, { id: 'ima', name: 'ima' }],
+    connectors: [
+      { id: 'github', name: 'GitHub', level: 'read', levels: ['read', 'write'] },
+      { id: 'telegram', name: 'GitHub Telegram?' },
+      { id: 'ima', name: 'ima', category: 'docs', auth: { kind: 'none' } },
+    ],
     mail: { accounts: [], google: false },
   })
   assert.deepEqual(await bridge.connectorEndpoint('connector-set', { id: 'telegram' }), ['legacy', 'connector-set', { id: 'telegram' }, undefined])

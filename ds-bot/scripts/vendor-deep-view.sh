@@ -8,7 +8,8 @@
 #      verifies its sha1 against the expected value for the version,
 #   2. copies only LICENSE, package.json, src/core/, src/react/ into
 #      ds-bot/vendor/deep-view/ (its client.js and cordis patch are not used),
-#   3. rewrites the six external import sites to relative vendor paths,
+#   3. rewrites every external import site (currently 14 lines across 13 files,
+#      upstream v0.4.7 included) to relative vendor paths,
 #   4. drops `deep-view` from package.json dependencies (the zero-dependency gate
 #      depends on this) and adds `vendor/` to files,
 #   5. verifies: no bare `deep-view` specifier left anywhere in src/ or test/,
@@ -84,13 +85,24 @@ rewrite() {
     if (text.includes(from)) fs.writeFileSync(file, text.split(from).join(to))
   ' "$file" "$old" "$new"
 }
-rewrite "$PLUGIN/src/host/parts.js"         deep-view/core  ../../vendor/deep-view/src/core/index.js
-rewrite "$PLUGIN/src/host/tools.js"         deep-view/core  ../../vendor/deep-view/src/core/index.js
-rewrite "$PLUGIN/src/host/channel.js"       deep-view/core  ../../vendor/deep-view/src/core/index.js
-rewrite "$PLUGIN/src/client/widget-cell.js" deep-view/react ../../vendor/deep-view/src/react/index.js
-rewrite "$PLUGIN/src/client/widget-cell.js" deep-view/core  ../../vendor/deep-view/src/core/index.js
-rewrite "$PLUGIN/test/history.test.js"      deep-view/core  ../vendor/deep-view/src/core/index.js
-rewrite "$PLUGIN/test/view-reply.test.js"   deep-view/core  ../vendor/deep-view/src/core/index.js
+# host files at src/host/*.js (two levels below ds-bot/)
+rewrite "$PLUGIN/src/host/parts.js"          deep-view/core  ../../vendor/deep-view/src/core/index.js
+rewrite "$PLUGIN/src/host/tools.js"          deep-view/core  ../../vendor/deep-view/src/core/index.js
+rewrite "$PLUGIN/src/host/channel.js"        deep-view/core  ../../vendor/deep-view/src/core/index.js
+rewrite "$PLUGIN/src/host/issue-report.js"   deep-view/core  ../../vendor/deep-view/src/core/index.js
+# host files under src/host/api/ or src/host/im/ (three levels below ds-bot/)
+rewrite "$PLUGIN/src/host/api/runs.js"       deep-view/core  ../../../vendor/deep-view/src/core/index.js
+rewrite "$PLUGIN/src/host/im/view-choices.js" deep-view/core ../../../vendor/deep-view/src/core/index.js
+rewrite "$PLUGIN/src/host/im/view-form.js"   deep-view/core  ../../../vendor/deep-view/src/core/index.js
+# client files bundled into client.js by scripts/build-client.mjs
+rewrite "$PLUGIN/src/client/inbox.js"        deep-view/react ../../vendor/deep-view/src/react/index.js
+rewrite "$PLUGIN/src/client/questions.js"    deep-view/react ../../vendor/deep-view/src/react/index.js
+rewrite "$PLUGIN/src/client/view-card.js"    deep-view/react ../../vendor/deep-view/src/react/index.js
+rewrite "$PLUGIN/src/client/widget-cell.js"  deep-view/react ../../vendor/deep-view/src/react/index.js
+rewrite "$PLUGIN/src/client/widget-cell.js"  deep-view/core  ../../vendor/deep-view/src/core/index.js
+# tests
+rewrite "$PLUGIN/test/history.test.js"       deep-view/core  ../vendor/deep-view/src/core/index.js
+rewrite "$PLUGIN/test/view-reply.test.js"    deep-view/core  ../vendor/deep-view/src/core/index.js
 
 # 4. package.json: zero dependencies again, vendor/ in files
 node -e '

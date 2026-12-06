@@ -41,9 +41,9 @@ test('tool schemas are cached across save refreshes and unrelated tools/change c
   services.agents.list = () => [agent]
   rt.connectorOffFor = () => ['mcp__notion__']
   let reads = 0
-  // ToolsService.schemas() is a method that reads this.definitions(), and Cordis
-  // returns a fresh shadow method on every ctx.tools.schemas read. Model both: a
-  // stable arrow fake would miss an unbound call and a reader-identity cache.
+  // `toolNamesOf()` prefers `definitions()` when `schemas` is inherited; keep
+  // the schema counter on the prototype so name-only masking does not touch it,
+  // while `toolSchemasFor()` still counts real schema projections.
   const definitions = [
     { name: 'bash' },
     { name: 'ask_user_question' },
@@ -51,21 +51,24 @@ test('tool schemas are cached across save refreshes and unrelated tools/change c
     { name: 'cua' },
   ]
   ctx.tools.definitions = () => definitions
-  Object.defineProperty(ctx.tools, 'schemas', {
-    configurable: true,
-    get() {
-      return function schemas() {
-        reads += 1
-        return this.definitions().map(definition => ({ ...definition }))
-      }
+  // `toolNamesOf()` prefers `definitions()` when `schemas` is inherited, not an
+  // own spy; keep the schema counter on the prototype so the name-only masking
+  // path is exercised while `toolSchemasFor()` still projects through schemas().
+  delete ctx.tools.schemas
+  Object.setPrototypeOf(ctx.tools, {
+    schemas() {
+      reads += 1
+      return this.definitions().map(definition => ({ ...definition }))
     },
   })
-  assert.notStrictEqual(ctx.tools.schemas, ctx.tools.schemas)
+  assert.equal(typeof ctx.tools.schemas, 'function')
 
-  // hideBotUnusedTools reads once; maskConnectorTools in the same epoch reuses it.
+  // hideBotUnusedTools enumerates names through definitions(), so it never projects
+  // a deep schema snapshot; maskConnectorTools in the same epoch reuses it.
   rt.hideBotUnusedTools(agent)
-  assert.equal(reads, 1)
+  assert.equal(reads, 0)
   assert.equal(rt.toolSchemasFor(agent), rt.toolSchemasFor(agent))
+  assert.equal(reads, 1)
   rt.reapplyToolMasks()
   assert.equal(reads, 1)
 
@@ -92,8 +95,8 @@ test('tool schemas are cached across save refreshes and unrelated tools/change c
   // A real tool change invalidates the entry and projects once more.
   definitions.push({ name: 'extra_tool' })
   ctx.emit('tools/change')
-  assert.equal(reads, 2)
   const after = rt.toolSchemasFor(agent)
+  assert.equal(reads, 2)
   assert.notEqual(after, before)
   assert.equal(rt.toolSchemasFor(agent), after)
 
