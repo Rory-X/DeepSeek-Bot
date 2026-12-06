@@ -2,6 +2,7 @@ import { createElement as h, Fragment, useEffect, useRef, useState } from 'react
 import * as ui from './dsh-primitives.js'
 import { imPlatform } from '../shared/im-platforms.js'
 import { mentionSpans } from '../shared/mentions.js'
+import { detectSecrets, maskSecrets, projectSecretsToSlice } from '../shared/secret-mask.js'
 import { presentedFileName } from '../shared/group-replies.js'
 import { call } from './api.js'
 import { BotMark } from './mark.js'
@@ -177,12 +178,37 @@ export const ViaTag = ({ via }) => {
   return h('span', { className: 'bt-uvia' }, t('via {platform}', { platform: t(imPlatform(via)?.name ?? via) }))
 }
 
+// Credential-like spans stay masked in a projected bubble until the reader reveals them.
+function MaskedUserText({ text, spans, revealed, onToggle }) {
+  const nodes = []
+  let cursor = 0
+  const open = revealed instanceof Set ? revealed : new Set()
+  spans.forEach((span, index) => {
+    if (span.start > cursor) nodes.push(text.slice(cursor, span.start))
+    const shown = open.has(span.key) ? span.raw : span.masked
+    nodes.push(h('span', { key: `secret:${index}`, className: 'dsb-secret', 'data-secret-masked': open.has(span.key) ? undefined : '' },
+      h('span', { className: 'dsb-secret-val' }, shown),
+      h('button', {
+        key: 'toggle', type: 'button', className: 'dsb-secret-toggle',
+        'aria-label': open.has(span.key) ? t('Hide secret') : t('Reveal secret'),
+        title: open.has(span.key) ? t('Hide secret') : t('Reveal secret'),
+        onClick: event => { event?.stopPropagation?.(); onToggle?.(span.key) },
+      }, open.has(span.key) ? '−' : '+')))
+    cursor = span.end
+  })
+  if (cursor < text.length) nodes.push(text.slice(cursor))
+  return h('div', { className: 'bt-umasked', style: { whiteSpace: 'pre-wrap' } }, nodes)
+}
+
 // Before DSH 0.2.1-alpha.3: DS Bot draws the attachments, the text and the other blocks.
-function ProjectedContent({ data, text, shown, folded, control, quote, roster, sessionId, actions, renderMessageImages, openFile, openSkill, onClick }) {
+function ProjectedContent({ data, text, fullText, shown, folded, control, quote, roster, sessionId, actions, renderMessageImages, openFile, openSkill, onClick, revealedSecrets, onToggleSecret }) {
   const { attachments, rest } = contentParts(data.content)
   const referenceLabels = data.referenceLabels ?? []
   const references = openFile && openSkill ? { openFile, openSkill } : undefined
-  const body = h(UserText, { text: shown, bots: mentionableBots(roster, sessionId), referenceLabels, skillNames: data.skillNames ?? [], references, actions })
+  const secretSpans = projectSecretsToSlice(fullText ?? text, shown, detectSecrets(fullText ?? text))
+  const body = secretSpans.length > 0
+    ? MaskedUserText({ text: shown, spans: secretSpans, revealed: revealedSecrets, onToggle: onToggleSecret })
+    : h(UserText, { text: shown, bots: mentionableBots(roster, sessionId), referenceLabels, skillNames: data.skillNames ?? [], references, actions })
   return h(Fragment, null,
     quote ? h(QuoteCard, { quote, roster }) : null,
     attachments.length > 0 ? h(Attachments, { attachments, renderMessageImages }) : null,
@@ -325,6 +351,7 @@ export function UserMessageCell({ node, sessionId, useRoster, actions, renderMes
   const data = node.data ?? {}
   const prepared = projects ? undefined : hostContent(data.content, data)
   const text = prepared?.text ?? contentParts(data.content).text
+  const [revealedSecrets, setRevealedSecrets] = useState(new Set())
   const steering = node.kind === 'steering'
   const sentAt = Number.isFinite(data.time) ? messageClock(data.time) : undefined
   const via = useRoster(value => {
@@ -358,14 +385,16 @@ export function UserMessageCell({ node, sessionId, useRoster, actions, renderMes
     closeOtherToolbars(toolsId.current)
     setToolsOpen(true)
   }
-  const fold = { data, text: words, shown, folded, control, quote: quoted?.quote, roster, onClick: tapTools }
+  const toggleSecret = key => setRevealedSecrets(prev => { const next = new Set(prev); if (next.has(key)) next.delete(key); else next.add(key); return next })
+  const fold = { data, text: words, fullText: text, shown, folded, control, quote: quoted?.quote, roster, onClick: tapTools, revealedSecrets, onToggleSecret: toggleSecret }
+  const copyRevealed = revealedSecrets
   return h('div', { ref: row, className: 'bt-umsg', 'data-steering': steering || undefined },
     h('div', { className: 'bt-ustack' },
       prepared === undefined
         ? h(ProjectedContent, { ...fold, roster, sessionId, actions, renderMessageImages, openFile, openSkill })
         : h(HostContent, { ...fold, prepared, loadImage, renderFactorySlot }),
       (sentAt || via) ? h('div', { className: 'bt-utime', title: clockLabel(data.time) }, ...(via ? [h(ViaTag, { key: 'via', via })] : []), sentAt) : null),
-    text === '' ? null : h('div', { className: 'bt-utools', 'data-open': toolsOpen || undefined }, h(CopyButton, { text })))
+    text === '' ? null : h('div', { className: 'bt-utools', 'data-open': toolsOpen || undefined }, h(CopyButton, { text: maskSecrets(text, copyRevealed) })))
 }
 
 export const USER_MESSAGE_CSS = `

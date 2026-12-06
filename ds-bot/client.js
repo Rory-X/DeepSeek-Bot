@@ -26835,394 +26835,6 @@ function installNavHistory({ mobileNav, navLevel, onLeave, onEnter }) {
   };
 }
 
-// src/client/read-page.js
-var READ_LIMITS = {
-  chars: 4e5,
-  nodes: 15e4,
-  depth: 400,
-  ms: 1500,
-  items: 3e3,
-  tableRows: 5e3,
-  tableCols: 30,
-  frameDepth: 3
-};
-function readPage(limits) {
-  const started = performance.now();
-  const SKIP = /* @__PURE__ */ new Set(["script", "style", "noscript", "template", "head", "title", "meta", "link", "svg", "object", "embed", "audio", "video", "source", "track", "map", "datalist", "option", "optgroup"]);
-  const ITEM = 'a[href], button, input:not([type=hidden]), textarea, select, summary, [role=button], [role=link], [role=tab], [role=menuitem], [role=checkbox], [role=switch], [role=radio], [contenteditable=""], [contenteditable=true]';
-  const ROLES = { a: "link", button: "button", select: "select", textarea: "textbox", summary: "button" };
-  const INPUT_ROLES = { checkbox: "checkbox", radio: "radio", submit: "button", button: "button", reset: "button", image: "button", search: "searchbox", range: "slider", file: "button", color: "button" };
-  const NO_VALUE_TYPES = /* @__PURE__ */ new Set(["checkbox", "radio", "submit", "button", "reset", "image", "file", "color"]);
-  const SECRET_HINT = /(^|[-_\s])(cvv|cvc|csc|cc-?(num|number|csc|exp)|card-?(num|number)|otp|one-?time-?code|pin)([-_\s]|$)/i;
-  const BLOCK_DISPLAY = /^(block|flex|grid|list-item|table|flow-root|table-caption|table-row-group|table-header-group|table-footer-group|table-row|-webkit-box)$/;
-  const INLINE_BLOCK = /^(inline-block|inline-flex|inline-grid|inline-table|table-cell|-webkit-inline-box)$/;
-  const SEMANTIC = /^(ul|ol|table|pre|blockquote|h[1-6]|code|details)$/;
-  const items = [];
-  const stash = [];
-  const stats = { nodes: 0, frames: 0 };
-  let chars = 0;
-  let stop = "";
-  const collapse = (value) => String(value || "").replace(/\s+/g, " ").trim();
-  const isSecret = (el) => {
-    if (el.localName !== "input" && el.localName !== "textarea") return false;
-    const auto = String(el.getAttribute("autocomplete") || "").toLowerCase();
-    return el.type === "password" || /(^|\s)(cc-|one-time-code)/.test(auto) || SECRET_HINT.test(`${el.getAttribute("name") || ""} ${el.id || ""}`);
-  };
-  const keep = (text2, end = "") => {
-    if (text2 === "") return "";
-    stash.push(text2);
-    return `
-
-${stash.length - 1}${end}
-
-`;
-  };
-  const expand = (text2) => text2.replace(/\u0001(\d+)[\u0002\u0003]/g, (_, index) => expand(stash[Number(index)]));
-  const flow = (text2) => text2.split("\n").map((line) => line.replace(/[ \t\f\v\u00a0\u2028\u2029]+/g, " ").trim().replace(/^· /, "")).join("\n").replace(/\n{3,}/g, "\n\n").replace(/\u0003\n\n(?=\u0001\d+\u0003)/g, "\n").trim();
-  const block = (text2) => expand(flow(text2));
-  const oneLine = (text2) => block(text2).replace(/\s*\n+\s*/g, " ").trim();
-  const styleOf = (el) => (el.ownerDocument.defaultView || window).getComputedStyle(el);
-  const childrenOf = (el) => {
-    if (el.shadowRoot) return el.shadowRoot.childNodes;
-    if (el.localName === "slot" && typeof el.assignedNodes === "function") {
-      const assigned = el.assignedNodes();
-      if (assigned.length > 0) return assigned;
-    }
-    return el.childNodes;
-  };
-  const over2 = () => {
-    if (stop) return true;
-    if (chars > limits.chars) stop = `the text passed ${limits.chars} characters`;
-    else if (stats.nodes > limits.nodes) stop = `the page has more than ${limits.nodes} nodes`;
-    else if (stats.nodes % 512 === 0 && performance.now() - started > limits.ms) stop = `reading took longer than ${limits.ms} ms`;
-    return stop !== "";
-  };
-  const roleOf = (el) => el.getAttribute("role") || ROLES[el.localName] || (el.localName === "input" ? INPUT_ROLES[el.type] || "textbox" : el.isContentEditable ? "textbox" : el.localName);
-  const sized2 = (el) => {
-    const box = el.getBoundingClientRect();
-    return box.width > 0 && box.height > 0;
-  };
-  const itemFor = (el, style) => {
-    if (items.length >= limits.items || style.visibility !== "visible" || !el.matches(ITEM) || !sized2(el)) return null;
-    const item = { role: roleOf(el) };
-    const secret = isSecret(el);
-    if (el.href) item.href = String(el.href);
-    if ((el.localName === "input" || el.localName === "textarea") && !secret && !NO_VALUE_TYPES.has(el.type) && el.value) item.value = String(el.value).slice(0, 120);
-    if (el.localName === "select" && el.selectedOptions?.length) item.value = collapse([...el.selectedOptions].map((option) => option.label || option.text).join(", ")).slice(0, 120);
-    if (el.checked) item.checked = true;
-    if (el.disabled) item.disabled = true;
-    items.push(item);
-    return { item, number: items.length, secret };
-  };
-  const nameOf2 = (el, text2, secret) => collapse(
-    el.getAttribute("aria-label") || text2 || (el.localName === "input" && !secret && NO_VALUE_TYPES.has(el.type) ? el.value : "") || el.getAttribute("placeholder") || el.title || el.getAttribute("alt") || el.querySelector?.("img[alt]")?.alt || el.getAttribute("name") || ""
-  ).slice(0, 80);
-  const fenced = (code, lang) => {
-    const longest = Math.max(2, ...(code.match(/`{3,}/g) || []).map((run2) => run2.length));
-    const fence = "`".repeat(longest + 1);
-    return `${fence}${lang}
-${code.replace(/\n+$/, "")}
-${fence}`;
-  };
-  const langOf = (el) => {
-    const names = `${el.className || ""} ${el.querySelector?.("code")?.className || ""}`;
-    return /(?:^|\s)(?:lang|language)-([\w+#.-]+)/.exec(names)?.[1] || "";
-  };
-  const list = (el, ctx) => {
-    const ordered = el.localName === "ol";
-    let number = ordered ? Number(el.getAttribute("start") || 1) || 1 : 1;
-    const lines = [];
-    for (const child of childrenOf(el)) {
-      if (over2()) break;
-      if (child.nodeType !== 1 || child.localName !== "li") {
-        const loose = block(render(child, ctx));
-        if (loose) lines.push(loose);
-        continue;
-      }
-      const style = styleOf(child);
-      if (style.display === "none") continue;
-      let body2 = block(children(child, { ...ctx, depth: ctx.depth + 1, shown: style.visibility === "visible" }));
-      if (!body2.includes("```")) body2 = body2.replace(/\n{2,}/g, "\n");
-      const marker = ordered ? `${number++}. ` : "- ";
-      if (body2 === "") continue;
-      const pad2 = " ".repeat(marker.length);
-      lines.push(body2.split("\n").map((line, index) => (index === 0 ? marker : line ? pad2 : "") + line).join("\n"));
-    }
-    return keep(lines.join("\n"));
-  };
-  const cellText3 = (cell, ctx) => block(children(cell, ctx)).replace(/\n+/g, " <br> ").replace(/\|/g, "\\|");
-  const layoutTable = (table, rows2) => {
-    const role = table.getAttribute("role");
-    if (role === "presentation" || role === "none") return true;
-    if (table.querySelector("table")) return true;
-    return !rows2.some((row) => row.cells.length > 1);
-  };
-  const tableMarkdown = (table, ctx) => {
-    const rows2 = [...table.rows].filter((row) => styleOf(row).display !== "none");
-    const caption = table.caption ? oneLine(children(table.caption, ctx)) : "";
-    if (layoutTable(table, rows2)) {
-      return rows2.map((row) => [...row.cells].map((cell) => `
-
-${children(cell, ctx)}
-
-`).join("")).join("");
-    }
-    const grid = [];
-    const carry = [];
-    let width = 0;
-    for (const row of rows2.slice(0, limits.tableRows + 1)) {
-      if (over2()) break;
-      const line = [];
-      let column = 0;
-      const place = () => {
-        while (carry[column]?.left > 0) {
-          line[column] = carry[column].text;
-          carry[column].left -= 1;
-          column += 1;
-        }
-      };
-      for (const cell of row.cells) {
-        place();
-        if (styleOf(cell).display === "none") continue;
-        const text2 = cellText3(cell, ctx);
-        const span = Math.max(1, Math.min(limits.tableCols, Number(cell.colSpan) || 1));
-        const down = Math.max(1, Math.min(limits.tableRows, Number(cell.rowSpan) || 1));
-        for (let offset = 0; offset < span; offset += 1) {
-          line[column] = offset === 0 ? text2 : "";
-          if (down > 1) carry[column] = { text: offset === 0 ? text2 : "", left: down - 1 };
-          column += 1;
-        }
-      }
-      place();
-      width = Math.max(width, line.length);
-      grid.push(line);
-    }
-    width = Math.min(width, limits.tableCols);
-    if (grid.length === 0 || width === 0) return caption ? `
-
-${caption}
-
-` : "";
-    const format = (cells) => `| ${Array.from({ length: width }, (_, index) => cells[index] ?? "").join(" | ")} |`;
-    const out = [format(grid[0]), `|${" --- |".repeat(width)}`, ...grid.slice(1).map(format)];
-    if (rows2.length > limits.tableRows + 1) out.push(`… (table cut: ${rows2.length - limits.tableRows - 1} more rows)`);
-    return `${caption ? `
-
-Table: ${caption}` : ""}${keep(out.join("\n"))}`;
-  };
-  const frame3 = (el, ctx) => {
-    let doc = null;
-    try {
-      doc = el.contentDocument;
-    } catch {
-      doc = null;
-    }
-    const address = (() => {
-      try {
-        return doc?.location?.href || el.src || el.getAttribute("src") || "about:blank";
-      } catch {
-        return el.src || "about:blank";
-      }
-    })();
-    if (!doc) return `
-
-[iframe (cross-origin, not readable): ${address}]
-
-`;
-    if (ctx.frames >= limits.frameDepth) return `
-
-[iframe (nested too deep, not read): ${address}]
-
-`;
-    stats.frames += 1;
-    const title = collapse(el.title || doc.title);
-    const body2 = doc.body ? block(children(doc.body, { ...ctx, frames: ctx.frames + 1, depth: ctx.depth + 1, shown: true, pre: false })) : "";
-    return keep(`[iframe: ${title ? `${title} (${address})` : address}]
-${body2 || "(no text)"}
-[iframe end]`);
-  };
-  function children(el, ctx) {
-    let out = "";
-    for (const child of childrenOf(el)) {
-      if (over2()) break;
-      out += render(child, ctx);
-    }
-    return out;
-  }
-  function render(node, ctx) {
-    stats.nodes += 1;
-    if (node.nodeType === 3) {
-      if (!ctx.shown) return "";
-      const data = node.data.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "");
-      const text2 = ctx.pre ? data : data.replace(/[\t\n\r ]+/g, " ");
-      chars += text2.length;
-      return text2;
-    }
-    if (node.nodeType !== 1) return "";
-    const el = node;
-    const tag = el.localName;
-    if (SKIP.has(tag) || ctx.depth > limits.depth || over2()) return "";
-    const style = styleOf(el);
-    const display = style.display;
-    if (display === "none" || style.contentVisibility === "hidden") return "";
-    const shown = style.visibility === "visible";
-    const keepsSpace = String(style.whiteSpace || "").startsWith("pre") || style.whiteSpace === "break-spaces";
-    const next = { ...ctx, depth: ctx.depth + 1, shown };
-    if (display === "contents" && !SEMANTIC.test(tag) && !el.matches(ITEM)) return children(el, next);
-    if (style.overflowX !== "visible" || style.overflowY !== "visible") {
-      const box = el.getBoundingClientRect();
-      if (box.width === 0 || box.height === 0) return "";
-    }
-    if (tag === "br") return "\n";
-    if (tag === "hr") return "\n\n---\n\n";
-    if (tag === "img") {
-      const alt = collapse(el.getAttribute("alt"));
-      return shown && alt ? `[image: ${alt}]` : "";
-    }
-    if (tag === "canvas") {
-      const box = el.getBoundingClientRect();
-      return box.width >= 200 && box.height >= 100 ? "\n\n[canvas: drawn content, not readable]\n\n" : "";
-    }
-    if (tag === "iframe" || tag === "frame") {
-      const box = el.getBoundingClientRect();
-      return tag === "iframe" && (box.width < 2 || box.height < 2) ? "" : frame3(el, next);
-    }
-    const found = itemFor(el, style);
-    const mark2 = found ? `[#${found.number}]` : "";
-    if (tag === "input" || tag === "textarea" || tag === "select") {
-      if (found) found.item.name = nameOf2(el, tag === "select" ? "" : el.labels?.[0] ? collapse(el.labels[0].textContent) : "", found.secret);
-      return mark2 ? ` ${mark2} ` : "";
-    }
-    let body2;
-    if (tag === "pre") {
-      const code = shown ? String(el.innerText || el.textContent || "") : "";
-      chars += code.length;
-      body2 = code.trim() ? keep(fenced(code, langOf(el))) : "";
-    } else if (tag === "table") {
-      body2 = tableMarkdown(el, next);
-    } else if (tag === "ul" || tag === "ol") {
-      body2 = list(el, next);
-    } else if (tag === "details" && !el.open) {
-      const summary = [...el.children].find((child) => child.localName === "summary");
-      body2 = summary ? render(summary, next) : "";
-    } else {
-      body2 = children(el, { ...next, pre: keepsSpace });
-    }
-    if (found) found.item.name = nameOf2(el, oneLine(body2), found.secret);
-    const level = /^h([1-6])$/.exec(tag)?.[1] || (el.getAttribute("role") === "heading" ? el.getAttribute("aria-level") || "2" : "");
-    if (level) {
-      const title = oneLine(body2);
-      return title ? `
-
-${"#".repeat(Math.min(6, Number(level) || 2))} ${title}${mark2}
-
-` : mark2;
-    }
-    if (tag === "code" && !ctx.pre) {
-      const code = oneLine(body2);
-      if (!code) return mark2;
-      const ticks = code.includes("`") ? "``" : "`";
-      return `${ticks}${code}${ticks}${mark2}`;
-    }
-    if (tag === "blockquote") {
-      const quoted2 = block(body2);
-      return quoted2 ? keep(quoted2.split("\n").map((line) => line ? `> ${line}` : ">").join("\n")) : "";
-    }
-    const end = body2.trimEnd().length;
-    const marked2 = mark2 ? `${body2.slice(0, end)}${mark2}${body2.slice(end)}` : body2;
-    if (ctx.pre && !BLOCK_DISPLAY.test(display)) return marked2;
-    if (keepsSpace && BLOCK_DISPLAY.test(display) && tag !== "pre") {
-      return keep(expand(marked2).replace(/[ \t]+$/gm, "").replace(/\n{3,}/g, "\n\n").replace(/^\n+|\s+$/g, ""), "");
-    }
-    if (BLOCK_DISPLAY.test(display)) return `
-
-${marked2}
-
-`;
-    if (INLINE_BLOCK.test(display)) return ` ${marked2} `;
-    if (tag === "li") return ` · ${marked2}`;
-    return marked2;
-  }
-  const body = document.body;
-  let text = "";
-  if (body) {
-    text = block(render(body, { depth: 0, frames: 0, shown: true, pre: false })).replace(/\u00a0/g, " ");
-  }
-  if (text.length > limits.chars) {
-    text = text.slice(0, limits.chars);
-    stop ||= `the text passed ${limits.chars} characters`;
-  }
-  const page = {
-    url: location.href,
-    title: document.title,
-    lang: document.documentElement.lang || "",
-    description: document.querySelector('meta[name="description"]')?.content || "",
-    selection: String(getSelection() || "").slice(0, 4e3),
-    format: "markdown",
-    text,
-    items,
-    stats: { ...stats, ms: Math.round(performance.now() - started) }
-  };
-  if (stop) page.truncated = stop;
-  return page;
-}
-var readPageScript = (limits = READ_LIMITS) => `(${readPage})(${JSON.stringify(limits)})`;
-var READ_PAGE_SCRIPT = readPageScript();
-
-// src/client/shared-map.js
-function sharedMap(key, storage = globalThis.localStorage) {
-  const read = (fallback = {}) => {
-    if (!storage) return fallback;
-    try {
-      const value = JSON.parse(storage.getItem(key) ?? "{}");
-      return value !== null && typeof value === "object" && !Array.isArray(value) ? value : {};
-    } catch {
-      return fallback;
-    }
-  };
-  const update = (change, fallback = {}) => {
-    const base = read(fallback);
-    const next = change(base);
-    if (next === base) return next;
-    try {
-      storage?.setItem(key, JSON.stringify(next));
-    } catch {
-    }
-    return next;
-  };
-  return { key, read, update };
-}
-function setEntry(map, id, value) {
-  if (value === void 0) {
-    if (!Object.hasOwn(map, id)) return map;
-    const { [id]: _, ...rest } = map;
-    return rest;
-  }
-  return { ...map, [id]: value };
-}
-function toggleReaction(reactions, key, index, emoji) {
-  const entry = { ...reactions[key] };
-  const list = entry[index] ?? [];
-  entry[index] = list.includes(emoji) ? list.filter((item) => item !== emoji) : [...list, emoji];
-  if (entry[index].length === 0) delete entry[index];
-  const next = { ...reactions };
-  if (Object.keys(entry).length) next[key] = entry;
-  else delete next[key];
-  return next;
-}
-function setUnread(unread, id, value) {
-  if (Boolean(unread[id]) === value) return unread;
-  const next = { ...unread };
-  if (value) next[id] = true;
-  else delete next[id];
-  return next;
-}
-function noteLeft(seen, ids, now2) {
-  const next = { ...seen };
-  for (const id of ids) next[id] = Math.max(Number(next[id]) || 0, now2);
-  return next;
-}
-
 // src/client/storage.js
 var STORAGE = {
   unread: "ds-bot:unread",
@@ -27291,683 +26903,6 @@ function migrateStorage(storage = globalThis.localStorage) {
     }
   } catch {
   }
-}
-
-// src/client/bot-browsers.js
-var STORE_KEY = STORAGE.browsers;
-var MAX_LIVE = 6;
-var READ_TIMEOUT_MS = 1e4;
-var PREVIEW_TIMEOUT_MS = 3e3;
-var RESIZE_LATER_MS = 200;
-var SEARCH_URL = "https://www.bing.com/search?q=";
-var PREVIEW_SCRIPT = `(() => {
-  const meta = key => document.querySelector('meta[name="' + key + '"],meta[property="' + key + '"]')?.content ?? ''
-  const paragraph = [...document.querySelectorAll('main p, article p, p')].map(node => node.innerText ?? '').find(text => text.trim().length > 40) ?? ''
-  const text = meta('description') || meta('og:description') || paragraph || document.body?.innerText || ''
-  return text.replace(/\\s+/g, ' ').trim().slice(0, 200)
-})()`;
-var EMPTY = { url: "", title: "", favicon: null, loading: false, canGoBack: false, canGoForward: false, error: null, live: false, excerpt: "" };
-var CLASSIC_BROWSER_OWNER = "classic";
-var normalizeGuestUrl = (url) => !url || url === "about:blank" || String(url).startsWith("about:blank#") ? "" : String(url);
-function createAppViewProxy(bridge3, botId, tabId) {
-  const listeners3 = /* @__PURE__ */ new Map();
-  const state = { url: "", title: "", loading: false, canGoBack: false, canGoForward: false };
-  let readyOnce = false;
-  const fire = (name, event = {}) => {
-    for (const listener of listeners3.get(name) ?? []) listener({ type: name, ...event });
-  };
-  return {
-    isAppViewProxy: true,
-    style: {},
-    dataset: {},
-    addEventListener(name, listener, options = {}) {
-      listeners3.set(name, [...listeners3.get(name) ?? [], listener]);
-      options.signal?.addEventListener("abort", () => this.removeEventListener(name, listener), { once: true });
-    },
-    removeEventListener(name, listener) {
-      listeners3.set(name, (listeners3.get(name) ?? []).filter((item) => item !== listener));
-    },
-    setAttribute() {
-    },
-    remove() {
-      void bridge3.views.place(tabId, null, false);
-    },
-    getURL() {
-      return state.url;
-    },
-    getTitle() {
-      return state.title;
-    },
-    isLoading() {
-      return state.loading;
-    },
-    canGoBack() {
-      return state.canGoBack;
-    },
-    canGoForward() {
-      return state.canGoForward;
-    },
-    loadURL(url) {
-      return bridge3.views.navigate(botId, tabId, url);
-    },
-    executeJavaScript(script) {
-      return bridge3.views.read(botId, tabId, script);
-    },
-    goBack() {
-      return bridge3.views.command(botId, tabId, "back");
-    },
-    goForward() {
-      return bridge3.views.command(botId, tabId, "forward");
-    },
-    reload() {
-      return bridge3.views.command(botId, tabId, "reload");
-    },
-    stop() {
-      return bridge3.views.command(botId, tabId, "stop");
-    },
-    focus() {
-      return bridge3.views.focus(botId, tabId);
-    },
-    update(next, { silent = false } = {}) {
-      const wasLoading = state.loading;
-      const prevUrl = state.url;
-      const prevTitle = state.title;
-      Object.assign(state, next);
-      if (silent) {
-        if (!state.loading && state.live !== false) readyOnce = true;
-        return;
-      }
-      if (!state.loading && !readyOnce) {
-        readyOnce = true;
-        fire("dom-ready");
-        return;
-      }
-      if (wasLoading && !state.loading) {
-        fire("did-stop-loading");
-        return;
-      }
-      if (state.url !== prevUrl) fire("did-navigate");
-      else if (state.title !== prevTitle) fire("page-title-updated");
-    }
-  };
-}
-var METADATA_HOST = /^(169\.254\.\d+\.\d+|\[fd00:ec2::254\]|metadata\.google\.internal)$/i;
-var BLOCKED = "Cloud metadata addresses do not open here.";
-var blockedAddress = (url) => URL.canParse(url) && METADATA_HOST.test(new URL(url).hostname);
-function browserAddress(input) {
-  const text = String(input ?? "").trim();
-  if (text === "") return null;
-  if (/^[a-z][a-z\d+.-]*:\/\//i.test(text)) return /^https?:\/\//i.test(text) && URL.canParse(text) ? new URL(text).href : null;
-  if (/^(about|javascript|data|file|blob|chrome|devtools|view-source):/i.test(text)) return null;
-  const host = text.split(/[/?#]/)[0];
-  const local = /^(localhost|127(\.\d+){3}|10(\.\d+){3}|192\.168(\.\d+){2}|172\.(1[6-9]|2\d|3[01])(\.\d+){2}|\[[\da-f:]+\])(:\d+)?$/i.test(host);
-  const looksLikeHost = !/\s/.test(text) && (local || /^[^\s.]+(\.[^\s.]+)+(:\d+)?$/.test(host));
-  if (looksLikeHost && URL.canParse(`http://${text}`)) return new URL(`${local ? "http" : "https"}://${text}`).href;
-  return `${SEARCH_URL}${encodeURIComponent(text)}`;
-}
-function createBotBrowsers({ bridge: bridge3, createSource: createSource2, storage = globalThis.localStorage, document: doc = globalThis.document, guestFactory }) {
-  const views = /* @__PURE__ */ new Map();
-  const owner = /* @__PURE__ */ new Map();
-  const previewing = /* @__PURE__ */ new Set();
-  const tabs = createSource2({});
-  const pages = createSource2({});
-  const holds = createSource2({});
-  const store = sharedMap(STORE_KEY, storage);
-  let saved = store.read();
-  const seen = /* @__PURE__ */ new Set();
-  let layer;
-  let shown = null;
-  let rect = null;
-  let visible = false;
-  let resizeLater = 0;
-  let disposed = false;
-  let serial2 = 0;
-  const makeGuest = guestFactory ?? (bridge3.views ? ({ botId, tabId }) => ({ element: createAppViewProxy(bridge3, botId, tabId), appView: true }) : ({ document: document2 }) => ({ element: document2.createElement("webview"), appView: false }));
-  const appViewEvents = bridge3.views?.subscribe?.((change) => {
-    const { botId, tabId } = change ?? {};
-    if (!botId || !tabId) return;
-    if (change.type === "closed") {
-      const entry2 = views.get(tabId);
-      entry2?.stop();
-      views.delete(tabId);
-      owner.delete(tabId);
-      tabs.set((snapshot) => {
-        const current2 = snapshot[botId];
-        if (!current2) return snapshot;
-        const ids = current2.ids.filter((id) => id !== tabId);
-        if (ids.length === 0) {
-          const next = { ...snapshot };
-          delete next[botId];
-          return next;
-        }
-        return { ...snapshot, [botId]: { ids, active: current2.active === tabId ? ids.at(-1) : current2.active } };
-      });
-      pages.set((snapshot) => {
-        const { [tabId]: _, ...rest } = snapshot;
-        return rest;
-      });
-      persist(botId);
-      return;
-    }
-    if (!owner.has(tabId)) owner.set(tabId, botId);
-    if (change.type === "created") {
-      ensureTabs(botId);
-      tabs.set((snapshot) => {
-        const own = snapshot[botId] ?? { ids: [], active: null };
-        if (own.ids.includes(tabId)) return snapshot;
-        return { ...snapshot, [botId]: { ids: [...own.ids, tabId], active: tabId } };
-      });
-      publish2(tabId, { url: normalizeGuestUrl(change.url), title: change.title ?? "", live: true });
-      persist(botId);
-      void open(tabId);
-    }
-    const cleanChange = "url" in change ? { ...change, url: normalizeGuestUrl(change.url) } : change;
-    const entry = views.get(tabId);
-    if (entry?.appView) {
-      const wasLoading = entry.element.isLoading();
-      const prevUrl = entry.element.getURL();
-      entry.botAttached = cleanChange.botAttached === true;
-      entry.ready = cleanChange.live !== false && cleanChange.loading !== true;
-      entry.element.update(cleanChange, { silent: true });
-      if (entry.ready) {
-        observe(entry, cleanChange);
-        const nextUrl = entry.element.getURL();
-        if (wasLoading || nextUrl !== prevUrl || entry.previewedUrl !== nextUrl) {
-          void preview(tabId);
-        }
-      } else {
-        publish2(tabId, cleanChange);
-      }
-      return;
-    }
-    publish2(tabId, cleanChange);
-  });
-  const savedTab = (botId, tabId) => saved[botId]?.tabs?.find((entry) => entry.id === tabId);
-  const publish2 = (tabId, patch) => pages.set((state) => {
-    const botId = owner.get(tabId);
-    return { ...state, [tabId]: { ...EMPTY, ...savedTab(botId, tabId), ...state[tabId], ...patch } };
-  });
-  const save = (botId, entry) => {
-    saved = store.update((stored) => setEntry(stored, botId, entry), saved);
-  };
-  const persist = (botId) => {
-    const state = tabs.getSnapshot()[botId];
-    const snapshot = pages.getSnapshot();
-    const next = state && {
-      tabs: state.ids.map((id) => ({ id, url: snapshot[id]?.url ?? "", title: snapshot[id]?.title ?? "" })),
-      active: state.active
-    };
-    if (JSON.stringify(saved[botId] ?? null) === JSON.stringify(next ?? null)) return;
-    save(botId, next);
-  };
-  const ensureTabs = (botId) => {
-    if (tabs.getSnapshot()[botId] !== void 0) return;
-    const entries2 = saved[botId]?.tabs ?? [];
-    const ids = entries2.map((entry) => entry.id);
-    const active = ids.includes(saved[botId]?.active) ? saved[botId].active : ids.at(-1) ?? null;
-    for (const entry of entries2) owner.set(entry.id, botId);
-    tabs.set((state) => ({ ...state, [botId]: { ids, active } }));
-    for (const entry of entries2) publish2(entry.id, { url: entry.url ?? "", title: entry.title ?? "", live: false });
-  };
-  const ensureLayer = () => {
-    if (layer?.isConnected) return layer;
-    layer = doc.createElement("div");
-    layer.className = "bt-browser-layer";
-    Object.assign(layer.style, {
-      position: "fixed",
-      top: "0",
-      left: "0",
-      width: "0",
-      height: "0",
-      zIndex: "41",
-      pointerEvents: "none",
-      webkitAppRegion: "initial"
-    });
-    doc.body.append(layer);
-    return layer;
-  };
-  const place = (entry) => {
-    const box = rect ?? { left: 0, top: 0, width: 800, height: 600 };
-    const onScreen = shown === entry.tabId && visible && Boolean(rect);
-    if (entry.appView) {
-      void bridge3.views.place(entry.tabId, box, onScreen);
-      return;
-    }
-    Object.assign(entry.element.style, {
-      left: `${box.left}px`,
-      top: `${box.top}px`,
-      width: `${box.width}px`,
-      height: `${box.height}px`,
-      visibility: onScreen ? "visible" : "hidden",
-      pointerEvents: onScreen ? "auto" : "none"
-    });
-  };
-  async function preview(tabId) {
-    const entry = views.get(tabId);
-    const url = entry?.element.getURL() ?? "";
-    if (entry === void 0 || !entry.ready || !/^https?:/i.test(url) || previewing.has(tabId)) return false;
-    previewing.add(tabId);
-    let timer2;
-    const timeout = new Promise((resolve2) => {
-      timer2 = setTimeout(() => resolve2(""), PREVIEW_TIMEOUT_MS);
-    });
-    try {
-      const excerpt = await Promise.race([entry.element.executeJavaScript(PREVIEW_SCRIPT), timeout]);
-      if (typeof excerpt !== "string" || excerpt === "" || views.get(tabId) !== entry) return false;
-      entry.previewedUrl = url;
-      publish2(tabId, { excerpt });
-      return true;
-    } catch {
-      return false;
-    } finally {
-      clearTimeout(timer2);
-      previewing.delete(tabId);
-    }
-  }
-  const observe = (entry, extra) => {
-    const { element } = entry;
-    if (!entry.ready) return;
-    const rawUrl = element.getURL();
-    if (rawUrl === "about:blank" || rawUrl.startsWith("about:blank#")) return;
-    const url = normalizeGuestUrl(rawUrl);
-    if (entry.fresh) {
-      element.clearHistory();
-      entry.fresh = false;
-    }
-    const title = element.getTitle();
-    const safeExtra = extra && "url" in extra ? { ...extra, url: normalizeGuestUrl(extra.url) } : extra;
-    publish2(entry.tabId, { ...safeExtra, url, title, loading: element.isLoading(), canGoBack: element.canGoBack(), canGoForward: element.canGoForward(), live: extra?.live ?? true });
-    persist(entry.botId);
-  };
-  async function create(tabId) {
-    const botId = owner.get(tabId);
-    const guest = await makeGuest({ bridge: bridge3, document: doc, botId, tabId });
-    const pending = pages.getSnapshot()[tabId]?.url || savedTab(botId, tabId)?.url;
-    const reservation = guest.appView ? void 0 : await bridge3.acquire(`bot:${botId}`);
-    if (disposed) {
-      if (reservation) await bridge3.release(reservation.lease).catch(() => {
-      });
-      else await bridge3.views.close(botId, tabId).catch(() => {
-      });
-      return void 0;
-    }
-    if (guest.appView) await bridge3.views.create(botId, tabId, pending ?? "");
-    const element = guest.element;
-    element.dataset.sidebarBrowserFrame = "webview";
-    Object.assign(element.style, { position: "fixed", display: "flex", border: "0", pointerEvents: "auto", background: "#fff" });
-    element.dataset.btBrowser = tabId;
-    if (!guest.appView) {
-      element.setAttribute("name", reservation.lease);
-      element.setAttribute("partition", reservation.partition);
-      element.setAttribute("allowpopups", "");
-      element.setAttribute("src", `about:blank#${reservation.lease}`);
-    }
-    const entry = { botId, tabId, element, lease: reservation?.lease, appView: guest.appView, botAttached: false, ready: false, fresh: !guest.appView, pending: guest.appView ? void 0 : pending, usedAt: Date.now() };
-    const lifetime = new AbortController();
-    entry.stop = () => lifetime.abort();
-    const { signal } = lifetime;
-    if (!guest.appView) {
-      const unsubscribe = bridge3.onOpenRequested(reservation.lease, (url) => void openTab(botId, url));
-      signal.addEventListener("abort", unsubscribe, { once: true });
-    }
-    element.addEventListener("dom-ready", () => {
-      entry.ready = true;
-      observe(entry);
-      if (entry.pending) {
-        const url = entry.pending;
-        entry.pending = void 0;
-        void element.loadURL(url).catch(() => {
-        });
-      }
-    }, { signal });
-    for (const name of ["did-navigate", "did-navigate-in-page", "did-start-loading", "did-stop-loading", "page-title-updated"]) {
-      element.addEventListener(name, () => observe(entry), { signal });
-    }
-    element.addEventListener("did-stop-loading", () => {
-      void preview(tabId);
-    }, { signal });
-    element.addEventListener("page-favicon-updated", (event) => {
-      const favicon = event.favicons?.[0];
-      if (typeof favicon === "string" && favicon.startsWith("data:")) publish2(tabId, { favicon });
-    }, { signal });
-    element.addEventListener("did-start-navigation", (event) => {
-      if (!event.isMainFrame) return;
-      if (blockedAddress(event.url)) {
-        element.stop();
-        publish2(tabId, { loading: false, error: BLOCKED });
-        return;
-      }
-      publish2(tabId, { loading: true, error: null });
-    }, { signal });
-    element.addEventListener("did-fail-load", (event) => {
-      if (event.isMainFrame && event.errorCode !== -3) publish2(tabId, { loading: false, error: event.errorDescription || `Error ${event.errorCode}` });
-    }, { signal });
-    element.addEventListener("render-process-gone", () => {
-      if (views.get(tabId) === void 0) return;
-      void release(tabId);
-      publish2(tabId, { loading: false, error: "The page crashed." });
-    }, { signal });
-    views.set(tabId, entry);
-    if (!guest.appView) ensureLayer().append(element);
-    place(entry);
-    publish2(tabId, { live: true, loading: Boolean(entry.pending) });
-    if (guest.appView) {
-      const state = (await bridge3.views.sync(botId)).find((view) => view.tabId === tabId);
-      if (state) {
-        const cleanState = "url" in state ? { ...state, url: normalizeGuestUrl(state.url) } : state;
-        entry.botAttached = cleanState.botAttached === true;
-        if (cleanState.live === false) {
-          entry.ready = false;
-          element.update(cleanState, { silent: true });
-          publish2(tabId, cleanState);
-        } else {
-          element.update(cleanState);
-        }
-      }
-    }
-    return entry;
-  }
-  const opening = /* @__PURE__ */ new Map();
-  function open(tabId) {
-    const entry = views.get(tabId);
-    if (entry) return Promise.resolve(entry);
-    let job = opening.get(tabId);
-    if (job === void 0) {
-      job = create(tabId).catch((error) => {
-        console.warn("[ds-bot] browser acquire", error);
-        publish2(tabId, { loading: false, error: String(error?.message ?? error) });
-        return void 0;
-      }).finally(() => opening.delete(tabId));
-      opening.set(tabId, job);
-      void job.then(() => trim());
-    }
-    return job;
-  }
-  function trim() {
-    const idle = [...views.values()].filter((entry) => !entry.appView && !entry.botAttached && entry.tabId !== shown).sort((a, b2) => a.usedAt - b2.usedAt);
-    while ([...views.values()].filter((entry) => !entry.appView).length > MAX_LIVE && idle.length > 0) void release(idle.shift().tabId);
-  }
-  async function release(tabId) {
-    const entry = views.get(tabId);
-    if (entry === void 0) return;
-    if (entry.appView) {
-      await bridge3.views.place(tabId, rect ?? { left: 0, top: 0, width: 800, height: 600 }, false);
-      return;
-    }
-    views.delete(tabId);
-    entry.stop();
-    entry.element.remove();
-    publish2(tabId, { live: false, loading: false });
-    await bridge3.release(entry.lease).catch((error) => console.warn("[ds-bot] browser release", error));
-  }
-  function openTab(botId, url) {
-    ensureTabs(botId);
-    const tabId = `t${Date.now().toString(36)}-${++serial2}`;
-    owner.set(tabId, botId);
-    tabs.set((state) => {
-      const own = state[botId] ?? { ids: [], active: null };
-      return { ...state, [botId]: { ids: [...own.ids, tabId], active: tabId } };
-    });
-    publish2(tabId, { url: "", title: "", live: false });
-    if (typeof url === "string" && url !== "") void navigate(tabId, url);
-    persist(botId);
-    return tabId;
-  }
-  async function closeTab(botId, tabId) {
-    const state = tabs.getSnapshot()[botId];
-    if (state === void 0 || !state.ids.includes(tabId)) return;
-    await opening.get(tabId)?.catch(() => {
-    });
-    if (shown === tabId) await show2(null);
-    if (views.get(tabId)?.appView) {
-      await bridge3.views.close(botId, tabId);
-      views.get(tabId)?.stop();
-      views.delete(tabId);
-    } else await release(tabId);
-    tabs.set((snapshot) => {
-      const current2 = snapshot[botId];
-      if (current2 === void 0 || !current2.ids.includes(tabId)) return snapshot;
-      const at2 = current2.ids.indexOf(tabId);
-      const ids = current2.ids.filter((id) => id !== tabId);
-      const active = current2.active === tabId ? ids[Math.min(at2, ids.length - 1)] ?? null : current2.active;
-      const next = { ...snapshot };
-      if (ids.length === 0) delete next[botId];
-      else next[botId] = { ids, active };
-      return next;
-    });
-    owner.delete(tabId);
-    pages.set((snapshot) => {
-      if (snapshot[tabId] === void 0) return snapshot;
-      const { [tabId]: _, ...rest } = snapshot;
-      return rest;
-    });
-    persist(botId);
-  }
-  function activate(botId, tabId) {
-    ensureTabs(botId);
-    const state = tabs.getSnapshot()[botId];
-    if (state === void 0 || !state.ids.includes(tabId) || state.active === tabId) return;
-    tabs.set((snapshot) => ({ ...snapshot, [botId]: { ...state, active: tabId } }));
-    persist(botId);
-  }
-  const activeTab = (botId) => tabs.getSnapshot()[botId]?.active ?? null;
-  async function show2(tabId, box = null) {
-    if (tabId !== null && tabId === shown && visible && box !== null) {
-      rect = box;
-      const entry2 = views.get(tabId);
-      if (entry2) place(entry2);
-      clearTimeout(resizeLater);
-      resizeLater = setTimeout(() => {
-        for (const other of views.values()) place(other);
-      }, RESIZE_LATER_MS);
-      return;
-    }
-    shown = tabId;
-    if (box) rect = box;
-    visible = tabId !== null && box !== null;
-    for (const entry2 of views.values()) place(entry2);
-    if (tabId === null) return;
-    if (box === null && !views.has(tabId)) {
-      const knownUrl = normalizeGuestUrl(pages.getSnapshot()[tabId]?.url || savedTab(owner.get(tabId), tabId)?.url);
-      if (!knownUrl) return;
-    }
-    const entry = await open(tabId);
-    if (entry === void 0 || shown !== tabId) return;
-    entry.usedAt = Date.now();
-    place(entry);
-  }
-  async function navigate(tabId, input) {
-    const url = browserAddress(input);
-    if (url === null || blockedAddress(url)) {
-      publish2(tabId, { error: url === null ? "Only http and https addresses open here." : BLOCKED });
-      return false;
-    }
-    const entry = await open(tabId);
-    if (entry === void 0) return false;
-    publish2(tabId, { url, loading: true, error: null });
-    persist(owner.get(tabId));
-    if (!entry.ready) entry.pending = url;
-    else void entry.element.loadURL(url).catch(() => {
-    });
-    return true;
-  }
-  async function forget(botId) {
-    ensureTabs(botId);
-    for (const tabId of tabs.getSnapshot()[botId]?.ids ?? []) {
-      await opening.get(tabId)?.catch(() => {
-      });
-      if (shown === tabId) await show2(null);
-      if (views.get(tabId)?.appView) {
-        await bridge3.views.close(botId, tabId);
-        views.get(tabId)?.stop();
-        views.delete(tabId);
-      } else await release(tabId);
-      owner.delete(tabId);
-      pages.set((snapshot) => {
-        if (snapshot[tabId] === void 0) return snapshot;
-        const { [tabId]: _, ...rest } = snapshot;
-        return rest;
-      });
-    }
-    tabs.set((snapshot) => {
-      if (snapshot[botId] === void 0) return snapshot;
-      const { [botId]: _, ...rest } = snapshot;
-      return rest;
-    });
-    save(botId, void 0);
-    seen.delete(botId);
-    await bridge3.forget?.(`bot:${botId}`)?.catch((error) => console.warn("[ds-bot] browser forget", error));
-  }
-  return {
-    tabs,
-    pages,
-    holds,
-    setHolds(value) {
-      holds.set(value && typeof value === "object" ? value : {});
-    },
-    /** Restore a Bot's saved strip (or an empty one) so the panel can render it. */
-    ensureTabs,
-    openTab,
-    closeTab,
-    activate,
-    preview,
-    show: show2,
-    navigate,
-    command(tabId, name) {
-      const entry = views.get(tabId);
-      if (!entry?.ready) return;
-      if (name === "back" && entry.element.canGoBack()) entry.element.goBack();
-      else if (name === "forward" && entry.element.canGoForward()) entry.element.goForward();
-      else if (name === "reload") entry.element.reload();
-      else if (name === "stop") entry.element.stop();
-    },
-    focus(tabId) {
-      views.get(tabId)?.element.focus();
-    },
-    /** Pages a read can reach: each Bot's active tab, live and showing a document. */
-    openPages() {
-      const open2 = {};
-      const snapshot = pages.getSnapshot();
-      for (const [botId, state] of Object.entries(tabs.getSnapshot())) {
-        if (botId === CLASSIC_BROWSER_OWNER) continue;
-        const tabId = state.active;
-        const entry = tabId ? views.get(tabId) : void 0;
-        const page = tabId ? snapshot[tabId] : void 0;
-        const url = normalizeGuestUrl(page?.url);
-        if (entry?.ready && page?.live !== false && url) open2[botId] = { url, title: page.title };
-      }
-      return open2;
-    },
-    /** A Bot's read reaches its active tab. */
-    async read(botId) {
-      const tabId = activeTab(botId);
-      const entry = tabId ? views.get(tabId) : void 0;
-      if (!entry?.ready) throw new Error("This Bot has no browser page open.");
-      let timer2;
-      const timeout = new Promise((_, reject) => {
-        timer2 = setTimeout(() => reject(new Error("The page took too long to read.")), READ_TIMEOUT_MS);
-      });
-      try {
-        return await Promise.race([entry.element.executeJavaScript(READ_PAGE_SCRIPT), timeout]);
-      } finally {
-        clearTimeout(timer2);
-      }
-    },
-    noteRead(botId) {
-      const tabId = activeTab(botId);
-      if (tabId) publish2(tabId, { readAt: Date.now() });
-    },
-    release,
-    forget,
-    /** Forget every Bot outside `botIds`, as when Bots were deleted from another window. */
-    retain(botIds) {
-      const keep = new Set(botIds);
-      const known = /* @__PURE__ */ new Set([...Object.keys(tabs.getSnapshot()), ...Object.keys(saved), ...owner.values(), ...seen]);
-      for (const entry of views.values()) known.add(entry.botId);
-      for (const botId of keep) seen.add(botId);
-      return Promise.all([...known].filter((botId) => !keep.has(botId)).map(forget));
-    },
-    dispose() {
-      disposed = true;
-      clearTimeout(resizeLater);
-      for (const entry of views.values()) {
-        if (entry.appView) void bridge3.views.place(entry.tabId, rect ?? { left: 0, top: 0, width: 800, height: 600 }, false);
-        else void release(entry.tabId);
-      }
-      appViewEvents?.();
-      layer?.remove();
-    }
-  };
-}
-var POLL_TIMEOUT_MS = 8e3;
-function serveBrowserReads({ browsers, post, clientId = globalThis.crypto.randomUUID(), retryMs = 1e3 }) {
-  let stopped = false;
-  let poll;
-  let stopBackoff;
-  let reported = "";
-  const answered = /* @__PURE__ */ new Map();
-  const answer = async ({ id, botId }) => {
-    let job = answered.get(id);
-    if (job === void 0) {
-      job = (async () => {
-        try {
-          const result = { id, ok: true, page: await browsers.read(botId) };
-          browsers.noteRead(botId);
-          return result;
-        } catch (error) {
-          return { id, ok: false, error: error instanceof Error ? error.message : String(error) };
-        }
-      })();
-      answered.set(id, job);
-      if (answered.size > 200) answered.delete(answered.keys().next().value);
-    }
-    await post("browser-result", await job).catch((error) => console.warn("[ds-bot] browser result", error));
-  };
-  const loop2 = async () => {
-    let failures = 0;
-    while (!stopped) {
-      const current2 = poll = new AbortController();
-      const open = browsers.openPages();
-      reported = JSON.stringify(open);
-      let expired2 = false;
-      const timeout = setTimeout(() => {
-        expired2 = true;
-        current2.abort();
-      }, POLL_TIMEOUT_MS);
-      try {
-        const response = await post("browser-wait", { clientId, open }, current2.signal);
-        browsers.setHolds?.(response?.holds);
-        failures = 0;
-        const requests = Array.isArray(response) ? response : response?.requests;
-        for (const request of Array.isArray(requests) ? requests : []) void answer(request);
-        continue;
-      } catch (error) {
-        if (stopped) return;
-        if (current2.signal.aborted && !expired2 && error?.code !== "HTTP_503") continue;
-        failures += 1;
-      } finally {
-        clearTimeout(timeout);
-      }
-      await new Promise((resolve2) => {
-        const timer2 = setTimeout(resolve2, Math.min(3e4, retryMs * 2 ** Math.min(failures, 5)));
-        stopBackoff = () => {
-          clearTimeout(timer2);
-          resolve2();
-        };
-      });
-      stopBackoff = void 0;
-    }
-  };
-  const offPages = browsers.pages.subscribe(() => {
-    if (JSON.stringify(browsers.openPages()) !== reported) poll?.abort();
-  });
-  void loop2();
-  return () => {
-    stopped = true;
-    offPages();
-    poll?.abort();
-    stopBackoff?.();
-  };
 }
 
 // src/shared/mentions.js
@@ -28989,6 +27924,1071 @@ function pruneDrafts(gone, storage = globalThis.localStorage) {
 function forgetKeptFiles() {
   keptFiles.clear();
   sentTexts.clear();
+}
+
+// src/client/read-page.js
+var READ_LIMITS = {
+  chars: 4e5,
+  nodes: 15e4,
+  depth: 400,
+  ms: 1500,
+  items: 3e3,
+  tableRows: 5e3,
+  tableCols: 30,
+  frameDepth: 3
+};
+function readPage(limits) {
+  const started = performance.now();
+  const SKIP = /* @__PURE__ */ new Set(["script", "style", "noscript", "template", "head", "title", "meta", "link", "svg", "object", "embed", "audio", "video", "source", "track", "map", "datalist", "option", "optgroup"]);
+  const ITEM = 'a[href], button, input:not([type=hidden]), textarea, select, summary, [role=button], [role=link], [role=tab], [role=menuitem], [role=checkbox], [role=switch], [role=radio], [contenteditable=""], [contenteditable=true]';
+  const ROLES = { a: "link", button: "button", select: "select", textarea: "textbox", summary: "button" };
+  const INPUT_ROLES = { checkbox: "checkbox", radio: "radio", submit: "button", button: "button", reset: "button", image: "button", search: "searchbox", range: "slider", file: "button", color: "button" };
+  const NO_VALUE_TYPES = /* @__PURE__ */ new Set(["checkbox", "radio", "submit", "button", "reset", "image", "file", "color"]);
+  const SECRET_HINT = /(^|[-_\s])(cvv|cvc|csc|cc-?(num|number|csc|exp)|card-?(num|number)|otp|one-?time-?code|pin)([-_\s]|$)/i;
+  const BLOCK_DISPLAY = /^(block|flex|grid|list-item|table|flow-root|table-caption|table-row-group|table-header-group|table-footer-group|table-row|-webkit-box)$/;
+  const INLINE_BLOCK = /^(inline-block|inline-flex|inline-grid|inline-table|table-cell|-webkit-inline-box)$/;
+  const SEMANTIC = /^(ul|ol|table|pre|blockquote|h[1-6]|code|details)$/;
+  const items = [];
+  const stash = [];
+  const stats = { nodes: 0, frames: 0 };
+  let chars = 0;
+  let stop = "";
+  const collapse = (value) => String(value || "").replace(/\s+/g, " ").trim();
+  const isSecret = (el) => {
+    if (el.localName !== "input" && el.localName !== "textarea") return false;
+    const auto = String(el.getAttribute("autocomplete") || "").toLowerCase();
+    return el.type === "password" || /(^|\s)(cc-|one-time-code)/.test(auto) || SECRET_HINT.test(`${el.getAttribute("name") || ""} ${el.id || ""}`);
+  };
+  const keep = (text2, end = "") => {
+    if (text2 === "") return "";
+    stash.push(text2);
+    return `
+
+${stash.length - 1}${end}
+
+`;
+  };
+  const expand = (text2) => text2.replace(/\u0001(\d+)[\u0002\u0003]/g, (_, index) => expand(stash[Number(index)]));
+  const flow = (text2) => text2.split("\n").map((line) => line.replace(/[ \t\f\v\u00a0\u2028\u2029]+/g, " ").trim().replace(/^· /, "")).join("\n").replace(/\n{3,}/g, "\n\n").replace(/\u0003\n\n(?=\u0001\d+\u0003)/g, "\n").trim();
+  const block = (text2) => expand(flow(text2));
+  const oneLine = (text2) => block(text2).replace(/\s*\n+\s*/g, " ").trim();
+  const styleOf = (el) => (el.ownerDocument.defaultView || window).getComputedStyle(el);
+  const childrenOf = (el) => {
+    if (el.shadowRoot) return el.shadowRoot.childNodes;
+    if (el.localName === "slot" && typeof el.assignedNodes === "function") {
+      const assigned = el.assignedNodes();
+      if (assigned.length > 0) return assigned;
+    }
+    return el.childNodes;
+  };
+  const over2 = () => {
+    if (stop) return true;
+    if (chars > limits.chars) stop = `the text passed ${limits.chars} characters`;
+    else if (stats.nodes > limits.nodes) stop = `the page has more than ${limits.nodes} nodes`;
+    else if (stats.nodes % 512 === 0 && performance.now() - started > limits.ms) stop = `reading took longer than ${limits.ms} ms`;
+    return stop !== "";
+  };
+  const roleOf = (el) => el.getAttribute("role") || ROLES[el.localName] || (el.localName === "input" ? INPUT_ROLES[el.type] || "textbox" : el.isContentEditable ? "textbox" : el.localName);
+  const sized2 = (el) => {
+    const box = el.getBoundingClientRect();
+    return box.width > 0 && box.height > 0;
+  };
+  const itemFor = (el, style) => {
+    if (items.length >= limits.items || style.visibility !== "visible" || !el.matches(ITEM) || !sized2(el)) return null;
+    const item = { role: roleOf(el) };
+    const secret = isSecret(el);
+    if (el.href) item.href = String(el.href);
+    if ((el.localName === "input" || el.localName === "textarea") && !secret && !NO_VALUE_TYPES.has(el.type) && el.value) item.value = String(el.value).slice(0, 120);
+    if (el.localName === "select" && el.selectedOptions?.length) item.value = collapse([...el.selectedOptions].map((option) => option.label || option.text).join(", ")).slice(0, 120);
+    if (el.checked) item.checked = true;
+    if (el.disabled) item.disabled = true;
+    items.push(item);
+    return { item, number: items.length, secret };
+  };
+  const nameOf2 = (el, text2, secret) => collapse(
+    el.getAttribute("aria-label") || text2 || (el.localName === "input" && !secret && NO_VALUE_TYPES.has(el.type) ? el.value : "") || el.getAttribute("placeholder") || el.title || el.getAttribute("alt") || el.querySelector?.("img[alt]")?.alt || el.getAttribute("name") || ""
+  ).slice(0, 80);
+  const fenced = (code, lang) => {
+    const longest = Math.max(2, ...(code.match(/`{3,}/g) || []).map((run2) => run2.length));
+    const fence = "`".repeat(longest + 1);
+    return `${fence}${lang}
+${code.replace(/\n+$/, "")}
+${fence}`;
+  };
+  const langOf = (el) => {
+    const names = `${el.className || ""} ${el.querySelector?.("code")?.className || ""}`;
+    return /(?:^|\s)(?:lang|language)-([\w+#.-]+)/.exec(names)?.[1] || "";
+  };
+  const list = (el, ctx) => {
+    const ordered = el.localName === "ol";
+    let number = ordered ? Number(el.getAttribute("start") || 1) || 1 : 1;
+    const lines = [];
+    for (const child of childrenOf(el)) {
+      if (over2()) break;
+      if (child.nodeType !== 1 || child.localName !== "li") {
+        const loose = block(render(child, ctx));
+        if (loose) lines.push(loose);
+        continue;
+      }
+      const style = styleOf(child);
+      if (style.display === "none") continue;
+      let body2 = block(children(child, { ...ctx, depth: ctx.depth + 1, shown: style.visibility === "visible" }));
+      if (!body2.includes("```")) body2 = body2.replace(/\n{2,}/g, "\n");
+      const marker = ordered ? `${number++}. ` : "- ";
+      if (body2 === "") continue;
+      const pad2 = " ".repeat(marker.length);
+      lines.push(body2.split("\n").map((line, index) => (index === 0 ? marker : line ? pad2 : "") + line).join("\n"));
+    }
+    return keep(lines.join("\n"));
+  };
+  const cellText3 = (cell, ctx) => block(children(cell, ctx)).replace(/\n+/g, " <br> ").replace(/\|/g, "\\|");
+  const layoutTable = (table, rows2) => {
+    const role = table.getAttribute("role");
+    if (role === "presentation" || role === "none") return true;
+    if (table.querySelector("table")) return true;
+    return !rows2.some((row) => row.cells.length > 1);
+  };
+  const tableMarkdown = (table, ctx) => {
+    const rows2 = [...table.rows].filter((row) => styleOf(row).display !== "none");
+    const caption = table.caption ? oneLine(children(table.caption, ctx)) : "";
+    if (layoutTable(table, rows2)) {
+      return rows2.map((row) => [...row.cells].map((cell) => `
+
+${children(cell, ctx)}
+
+`).join("")).join("");
+    }
+    const grid = [];
+    const carry = [];
+    let width = 0;
+    for (const row of rows2.slice(0, limits.tableRows + 1)) {
+      if (over2()) break;
+      const line = [];
+      let column = 0;
+      const place = () => {
+        while (carry[column]?.left > 0) {
+          line[column] = carry[column].text;
+          carry[column].left -= 1;
+          column += 1;
+        }
+      };
+      for (const cell of row.cells) {
+        place();
+        if (styleOf(cell).display === "none") continue;
+        const text2 = cellText3(cell, ctx);
+        const span = Math.max(1, Math.min(limits.tableCols, Number(cell.colSpan) || 1));
+        const down = Math.max(1, Math.min(limits.tableRows, Number(cell.rowSpan) || 1));
+        for (let offset = 0; offset < span; offset += 1) {
+          line[column] = offset === 0 ? text2 : "";
+          if (down > 1) carry[column] = { text: offset === 0 ? text2 : "", left: down - 1 };
+          column += 1;
+        }
+      }
+      place();
+      width = Math.max(width, line.length);
+      grid.push(line);
+    }
+    width = Math.min(width, limits.tableCols);
+    if (grid.length === 0 || width === 0) return caption ? `
+
+${caption}
+
+` : "";
+    const format = (cells) => `| ${Array.from({ length: width }, (_, index) => cells[index] ?? "").join(" | ")} |`;
+    const out = [format(grid[0]), `|${" --- |".repeat(width)}`, ...grid.slice(1).map(format)];
+    if (rows2.length > limits.tableRows + 1) out.push(`… (table cut: ${rows2.length - limits.tableRows - 1} more rows)`);
+    return `${caption ? `
+
+Table: ${caption}` : ""}${keep(out.join("\n"))}`;
+  };
+  const frame3 = (el, ctx) => {
+    let doc = null;
+    try {
+      doc = el.contentDocument;
+    } catch {
+      doc = null;
+    }
+    const address = (() => {
+      try {
+        return doc?.location?.href || el.src || el.getAttribute("src") || "about:blank";
+      } catch {
+        return el.src || "about:blank";
+      }
+    })();
+    if (!doc) return `
+
+[iframe (cross-origin, not readable): ${address}]
+
+`;
+    if (ctx.frames >= limits.frameDepth) return `
+
+[iframe (nested too deep, not read): ${address}]
+
+`;
+    stats.frames += 1;
+    const title = collapse(el.title || doc.title);
+    const body2 = doc.body ? block(children(doc.body, { ...ctx, frames: ctx.frames + 1, depth: ctx.depth + 1, shown: true, pre: false })) : "";
+    return keep(`[iframe: ${title ? `${title} (${address})` : address}]
+${body2 || "(no text)"}
+[iframe end]`);
+  };
+  function children(el, ctx) {
+    let out = "";
+    for (const child of childrenOf(el)) {
+      if (over2()) break;
+      out += render(child, ctx);
+    }
+    return out;
+  }
+  function render(node, ctx) {
+    stats.nodes += 1;
+    if (node.nodeType === 3) {
+      if (!ctx.shown) return "";
+      const data = node.data.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "");
+      const text2 = ctx.pre ? data : data.replace(/[\t\n\r ]+/g, " ");
+      chars += text2.length;
+      return text2;
+    }
+    if (node.nodeType !== 1) return "";
+    const el = node;
+    const tag = el.localName;
+    if (SKIP.has(tag) || ctx.depth > limits.depth || over2()) return "";
+    const style = styleOf(el);
+    const display = style.display;
+    if (display === "none" || style.contentVisibility === "hidden") return "";
+    const shown = style.visibility === "visible";
+    const keepsSpace = String(style.whiteSpace || "").startsWith("pre") || style.whiteSpace === "break-spaces";
+    const next = { ...ctx, depth: ctx.depth + 1, shown };
+    if (display === "contents" && !SEMANTIC.test(tag) && !el.matches(ITEM)) return children(el, next);
+    if (style.overflowX !== "visible" || style.overflowY !== "visible") {
+      const box = el.getBoundingClientRect();
+      if (box.width === 0 || box.height === 0) return "";
+    }
+    if (tag === "br") return "\n";
+    if (tag === "hr") return "\n\n---\n\n";
+    if (tag === "img") {
+      const alt = collapse(el.getAttribute("alt"));
+      return shown && alt ? `[image: ${alt}]` : "";
+    }
+    if (tag === "canvas") {
+      const box = el.getBoundingClientRect();
+      return box.width >= 200 && box.height >= 100 ? "\n\n[canvas: drawn content, not readable]\n\n" : "";
+    }
+    if (tag === "iframe" || tag === "frame") {
+      const box = el.getBoundingClientRect();
+      return tag === "iframe" && (box.width < 2 || box.height < 2) ? "" : frame3(el, next);
+    }
+    const found = itemFor(el, style);
+    const mark2 = found ? `[#${found.number}]` : "";
+    if (tag === "input" || tag === "textarea" || tag === "select") {
+      if (found) found.item.name = nameOf2(el, tag === "select" ? "" : el.labels?.[0] ? collapse(el.labels[0].textContent) : "", found.secret);
+      return mark2 ? ` ${mark2} ` : "";
+    }
+    let body2;
+    if (tag === "pre") {
+      const code = shown ? String(el.innerText || el.textContent || "") : "";
+      chars += code.length;
+      body2 = code.trim() ? keep(fenced(code, langOf(el))) : "";
+    } else if (tag === "table") {
+      body2 = tableMarkdown(el, next);
+    } else if (tag === "ul" || tag === "ol") {
+      body2 = list(el, next);
+    } else if (tag === "details" && !el.open) {
+      const summary = [...el.children].find((child) => child.localName === "summary");
+      body2 = summary ? render(summary, next) : "";
+    } else {
+      body2 = children(el, { ...next, pre: keepsSpace });
+    }
+    if (found) found.item.name = nameOf2(el, oneLine(body2), found.secret);
+    const level = /^h([1-6])$/.exec(tag)?.[1] || (el.getAttribute("role") === "heading" ? el.getAttribute("aria-level") || "2" : "");
+    if (level) {
+      const title = oneLine(body2);
+      return title ? `
+
+${"#".repeat(Math.min(6, Number(level) || 2))} ${title}${mark2}
+
+` : mark2;
+    }
+    if (tag === "code" && !ctx.pre) {
+      const code = oneLine(body2);
+      if (!code) return mark2;
+      const ticks = code.includes("`") ? "``" : "`";
+      return `${ticks}${code}${ticks}${mark2}`;
+    }
+    if (tag === "blockquote") {
+      const quoted2 = block(body2);
+      return quoted2 ? keep(quoted2.split("\n").map((line) => line ? `> ${line}` : ">").join("\n")) : "";
+    }
+    const end = body2.trimEnd().length;
+    const marked2 = mark2 ? `${body2.slice(0, end)}${mark2}${body2.slice(end)}` : body2;
+    if (ctx.pre && !BLOCK_DISPLAY.test(display)) return marked2;
+    if (keepsSpace && BLOCK_DISPLAY.test(display) && tag !== "pre") {
+      return keep(expand(marked2).replace(/[ \t]+$/gm, "").replace(/\n{3,}/g, "\n\n").replace(/^\n+|\s+$/g, ""), "");
+    }
+    if (BLOCK_DISPLAY.test(display)) return `
+
+${marked2}
+
+`;
+    if (INLINE_BLOCK.test(display)) return ` ${marked2} `;
+    if (tag === "li") return ` · ${marked2}`;
+    return marked2;
+  }
+  const body = document.body;
+  let text = "";
+  if (body) {
+    text = block(render(body, { depth: 0, frames: 0, shown: true, pre: false })).replace(/\u00a0/g, " ");
+  }
+  if (text.length > limits.chars) {
+    text = text.slice(0, limits.chars);
+    stop ||= `the text passed ${limits.chars} characters`;
+  }
+  const page = {
+    url: location.href,
+    title: document.title,
+    lang: document.documentElement.lang || "",
+    description: document.querySelector('meta[name="description"]')?.content || "",
+    selection: String(getSelection() || "").slice(0, 4e3),
+    format: "markdown",
+    text,
+    items,
+    stats: { ...stats, ms: Math.round(performance.now() - started) }
+  };
+  if (stop) page.truncated = stop;
+  return page;
+}
+var readPageScript = (limits = READ_LIMITS) => `(${readPage})(${JSON.stringify(limits)})`;
+var READ_PAGE_SCRIPT = readPageScript();
+
+// src/client/shared-map.js
+function sharedMap(key, storage = globalThis.localStorage) {
+  const read = (fallback = {}) => {
+    if (!storage) return fallback;
+    try {
+      const value = JSON.parse(storage.getItem(key) ?? "{}");
+      return value !== null && typeof value === "object" && !Array.isArray(value) ? value : {};
+    } catch {
+      return fallback;
+    }
+  };
+  const update = (change, fallback = {}) => {
+    const base = read(fallback);
+    const next = change(base);
+    if (next === base) return next;
+    try {
+      storage?.setItem(key, JSON.stringify(next));
+    } catch {
+    }
+    return next;
+  };
+  return { key, read, update };
+}
+function setEntry(map, id, value) {
+  if (value === void 0) {
+    if (!Object.hasOwn(map, id)) return map;
+    const { [id]: _, ...rest } = map;
+    return rest;
+  }
+  return { ...map, [id]: value };
+}
+function toggleReaction(reactions, key, index, emoji) {
+  const entry = { ...reactions[key] };
+  const list = entry[index] ?? [];
+  entry[index] = list.includes(emoji) ? list.filter((item) => item !== emoji) : [...list, emoji];
+  if (entry[index].length === 0) delete entry[index];
+  const next = { ...reactions };
+  if (Object.keys(entry).length) next[key] = entry;
+  else delete next[key];
+  return next;
+}
+function setUnread(unread, id, value) {
+  if (Boolean(unread[id]) === value) return unread;
+  const next = { ...unread };
+  if (value) next[id] = true;
+  else delete next[id];
+  return next;
+}
+function noteLeft(seen, ids, now2) {
+  const next = { ...seen };
+  for (const id of ids) next[id] = Math.max(Number(next[id]) || 0, now2);
+  return next;
+}
+
+// src/client/bot-browsers.js
+var STORE_KEY = STORAGE.browsers;
+var MAX_LIVE = 6;
+var READ_TIMEOUT_MS = 1e4;
+var PREVIEW_TIMEOUT_MS = 3e3;
+var RESIZE_LATER_MS = 200;
+var SEARCH_URL = "https://www.bing.com/search?q=";
+var PREVIEW_SCRIPT = `(() => {
+  const meta = key => document.querySelector('meta[name="' + key + '"],meta[property="' + key + '"]')?.content ?? ''
+  const paragraph = [...document.querySelectorAll('main p, article p, p')].map(node => node.innerText ?? '').find(text => text.trim().length > 40) ?? ''
+  const text = meta('description') || meta('og:description') || paragraph || document.body?.innerText || ''
+  return text.replace(/\\s+/g, ' ').trim().slice(0, 200)
+})()`;
+var EMPTY = { url: "", title: "", favicon: null, loading: false, canGoBack: false, canGoForward: false, error: null, live: false, excerpt: "" };
+var CLASSIC_BROWSER_OWNER = "classic";
+var normalizeGuestUrl = (url) => !url || url === "about:blank" || String(url).startsWith("about:blank#") ? "" : String(url);
+function createAppViewProxy(bridge3, botId, tabId) {
+  const listeners3 = /* @__PURE__ */ new Map();
+  const state = { url: "", title: "", loading: false, canGoBack: false, canGoForward: false };
+  let readyOnce = false;
+  const fire = (name, event = {}) => {
+    for (const listener of listeners3.get(name) ?? []) listener({ type: name, ...event });
+  };
+  return {
+    isAppViewProxy: true,
+    style: {},
+    dataset: {},
+    addEventListener(name, listener, options = {}) {
+      listeners3.set(name, [...listeners3.get(name) ?? [], listener]);
+      options.signal?.addEventListener("abort", () => this.removeEventListener(name, listener), { once: true });
+    },
+    removeEventListener(name, listener) {
+      listeners3.set(name, (listeners3.get(name) ?? []).filter((item) => item !== listener));
+    },
+    setAttribute() {
+    },
+    remove() {
+      void bridge3.views.place(tabId, null, false);
+    },
+    getURL() {
+      return state.url;
+    },
+    getTitle() {
+      return state.title;
+    },
+    isLoading() {
+      return state.loading;
+    },
+    canGoBack() {
+      return state.canGoBack;
+    },
+    canGoForward() {
+      return state.canGoForward;
+    },
+    loadURL(url) {
+      return bridge3.views.navigate(botId, tabId, url);
+    },
+    executeJavaScript(script) {
+      return bridge3.views.read(botId, tabId, script);
+    },
+    goBack() {
+      return bridge3.views.command(botId, tabId, "back");
+    },
+    goForward() {
+      return bridge3.views.command(botId, tabId, "forward");
+    },
+    reload() {
+      return bridge3.views.command(botId, tabId, "reload");
+    },
+    stop() {
+      return bridge3.views.command(botId, tabId, "stop");
+    },
+    focus() {
+      return bridge3.views.focus(botId, tabId);
+    },
+    update(next, { silent = false } = {}) {
+      const wasLoading = state.loading;
+      const prevUrl = state.url;
+      const prevTitle = state.title;
+      Object.assign(state, next);
+      if (silent) {
+        if (!state.loading && state.live !== false) readyOnce = true;
+        return;
+      }
+      if (!state.loading && !readyOnce) {
+        readyOnce = true;
+        fire("dom-ready");
+        return;
+      }
+      if (wasLoading && !state.loading) {
+        fire("did-stop-loading");
+        return;
+      }
+      if (state.url !== prevUrl) fire("did-navigate");
+      else if (state.title !== prevTitle) fire("page-title-updated");
+    }
+  };
+}
+var METADATA_HOST = /^(169\.254\.\d+\.\d+|\[fd00:ec2::254\]|metadata\.google\.internal)$/i;
+var BLOCKED = "Cloud metadata addresses do not open here.";
+var blockedAddress = (url) => URL.canParse(url) && METADATA_HOST.test(new URL(url).hostname);
+function browserAddress(input) {
+  const text = String(input ?? "").trim();
+  if (text === "") return null;
+  if (/^[a-z][a-z\d+.-]*:\/\//i.test(text)) return /^https?:\/\//i.test(text) && URL.canParse(text) ? new URL(text).href : null;
+  if (/^(about|javascript|data|file|blob|chrome|devtools|view-source):/i.test(text)) return null;
+  const host = text.split(/[/?#]/)[0];
+  const local = /^(localhost|127(\.\d+){3}|10(\.\d+){3}|192\.168(\.\d+){2}|172\.(1[6-9]|2\d|3[01])(\.\d+){2}|\[[\da-f:]+\])(:\d+)?$/i.test(host);
+  const looksLikeHost = !/\s/.test(text) && (local || /^[^\s.]+(\.[^\s.]+)+(:\d+)?$/.test(host));
+  if (looksLikeHost && URL.canParse(`http://${text}`)) return new URL(`${local ? "http" : "https"}://${text}`).href;
+  return `${SEARCH_URL}${encodeURIComponent(text)}`;
+}
+function createBotBrowsers({ bridge: bridge3, createSource: createSource2, storage = globalThis.localStorage, document: doc = globalThis.document, guestFactory }) {
+  const views = /* @__PURE__ */ new Map();
+  const owner = /* @__PURE__ */ new Map();
+  const previewing = /* @__PURE__ */ new Set();
+  const tabs = createSource2({});
+  const pages = createSource2({});
+  const holds = createSource2({});
+  const store = sharedMap(STORE_KEY, storage);
+  let saved = store.read();
+  const seen = /* @__PURE__ */ new Set();
+  let layer;
+  let shown = null;
+  let rect = null;
+  let visible = false;
+  let resizeLater = 0;
+  let disposed = false;
+  let serial2 = 0;
+  const makeGuest = guestFactory ?? (bridge3.views ? ({ botId, tabId }) => ({ element: createAppViewProxy(bridge3, botId, tabId), appView: true }) : ({ document: document2 }) => ({ element: document2.createElement("webview"), appView: false }));
+  const appViewEvents = bridge3.views?.subscribe?.((change) => {
+    const { botId, tabId } = change ?? {};
+    if (!botId || !tabId) return;
+    if (change.type === "closed") {
+      const entry2 = views.get(tabId);
+      entry2?.stop();
+      views.delete(tabId);
+      owner.delete(tabId);
+      tabs.set((snapshot) => {
+        const current2 = snapshot[botId];
+        if (!current2) return snapshot;
+        const ids = current2.ids.filter((id) => id !== tabId);
+        if (ids.length === 0) {
+          const next = { ...snapshot };
+          delete next[botId];
+          return next;
+        }
+        return { ...snapshot, [botId]: { ids, active: current2.active === tabId ? ids.at(-1) : current2.active } };
+      });
+      pages.set((snapshot) => {
+        const { [tabId]: _, ...rest } = snapshot;
+        return rest;
+      });
+      persist(botId);
+      return;
+    }
+    if (!owner.has(tabId)) owner.set(tabId, botId);
+    if (change.type === "created") {
+      ensureTabs(botId);
+      tabs.set((snapshot) => {
+        const own = snapshot[botId] ?? { ids: [], active: null };
+        if (own.ids.includes(tabId)) return snapshot;
+        return { ...snapshot, [botId]: { ids: [...own.ids, tabId], active: tabId } };
+      });
+      publish2(tabId, { url: normalizeGuestUrl(change.url), title: change.title ?? "", live: true });
+      persist(botId);
+      void open(tabId);
+    }
+    const cleanChange = "url" in change ? { ...change, url: normalizeGuestUrl(change.url) } : change;
+    const entry = views.get(tabId);
+    if (entry?.appView) {
+      const wasLoading = entry.element.isLoading();
+      const prevUrl = entry.element.getURL();
+      entry.botAttached = cleanChange.botAttached === true;
+      entry.ready = cleanChange.live !== false && cleanChange.loading !== true;
+      entry.element.update(cleanChange, { silent: true });
+      if (entry.ready) {
+        observe(entry, cleanChange);
+        const nextUrl = entry.element.getURL();
+        if (wasLoading || nextUrl !== prevUrl || entry.previewedUrl !== nextUrl) {
+          void preview(tabId);
+        }
+      } else {
+        publish2(tabId, cleanChange);
+      }
+      return;
+    }
+    publish2(tabId, cleanChange);
+  });
+  const savedTab = (botId, tabId) => saved[botId]?.tabs?.find((entry) => entry.id === tabId);
+  const publish2 = (tabId, patch) => pages.set((state) => {
+    const botId = owner.get(tabId);
+    return { ...state, [tabId]: { ...EMPTY, ...savedTab(botId, tabId), ...state[tabId], ...patch } };
+  });
+  const save = (botId, entry) => {
+    saved = store.update((stored) => setEntry(stored, botId, entry), saved);
+  };
+  const persist = (botId) => {
+    const state = tabs.getSnapshot()[botId];
+    const snapshot = pages.getSnapshot();
+    const next = state && {
+      tabs: state.ids.map((id) => ({ id, url: snapshot[id]?.url ?? "", title: snapshot[id]?.title ?? "" })),
+      active: state.active
+    };
+    if (JSON.stringify(saved[botId] ?? null) === JSON.stringify(next ?? null)) return;
+    save(botId, next);
+  };
+  const ensureTabs = (botId) => {
+    if (tabs.getSnapshot()[botId] !== void 0) return;
+    const entries2 = saved[botId]?.tabs ?? [];
+    const ids = entries2.map((entry) => entry.id);
+    const active = ids.includes(saved[botId]?.active) ? saved[botId].active : ids.at(-1) ?? null;
+    for (const entry of entries2) owner.set(entry.id, botId);
+    tabs.set((state) => ({ ...state, [botId]: { ids, active } }));
+    for (const entry of entries2) publish2(entry.id, { url: entry.url ?? "", title: entry.title ?? "", live: false });
+  };
+  const ensureLayer = () => {
+    if (layer?.isConnected) return layer;
+    layer = doc.createElement("div");
+    layer.className = "bt-browser-layer";
+    Object.assign(layer.style, {
+      position: "fixed",
+      top: "0",
+      left: "0",
+      width: "0",
+      height: "0",
+      zIndex: "41",
+      pointerEvents: "none",
+      webkitAppRegion: "initial"
+    });
+    doc.body.append(layer);
+    return layer;
+  };
+  const place = (entry) => {
+    const box = rect ?? { left: 0, top: 0, width: 800, height: 600 };
+    const onScreen = shown === entry.tabId && visible && Boolean(rect);
+    if (entry.appView) {
+      void bridge3.views.place(entry.tabId, box, onScreen);
+      return;
+    }
+    Object.assign(entry.element.style, {
+      left: `${box.left}px`,
+      top: `${box.top}px`,
+      width: `${box.width}px`,
+      height: `${box.height}px`,
+      visibility: onScreen ? "visible" : "hidden",
+      pointerEvents: onScreen ? "auto" : "none"
+    });
+  };
+  async function preview(tabId) {
+    const entry = views.get(tabId);
+    const url = entry?.element.getURL() ?? "";
+    if (entry === void 0 || !entry.ready || !/^https?:/i.test(url) || previewing.has(tabId)) return false;
+    previewing.add(tabId);
+    let timer2;
+    const timeout = new Promise((resolve2) => {
+      timer2 = setTimeout(() => resolve2(""), PREVIEW_TIMEOUT_MS);
+    });
+    try {
+      const excerpt = await Promise.race([entry.element.executeJavaScript(PREVIEW_SCRIPT), timeout]);
+      if (typeof excerpt !== "string" || excerpt === "" || views.get(tabId) !== entry) return false;
+      entry.previewedUrl = url;
+      publish2(tabId, { excerpt });
+      return true;
+    } catch {
+      return false;
+    } finally {
+      clearTimeout(timer2);
+      previewing.delete(tabId);
+    }
+  }
+  const observe = (entry, extra) => {
+    const { element } = entry;
+    if (!entry.ready) return;
+    const rawUrl = element.getURL();
+    if (rawUrl === "about:blank" || rawUrl.startsWith("about:blank#")) return;
+    const url = normalizeGuestUrl(rawUrl);
+    if (entry.fresh) {
+      element.clearHistory();
+      entry.fresh = false;
+    }
+    const title = element.getTitle();
+    const safeExtra = extra && "url" in extra ? { ...extra, url: normalizeGuestUrl(extra.url) } : extra;
+    publish2(entry.tabId, { ...safeExtra, url, title, loading: element.isLoading(), canGoBack: element.canGoBack(), canGoForward: element.canGoForward(), live: extra?.live ?? true });
+    persist(entry.botId);
+  };
+  async function create(tabId) {
+    const botId = owner.get(tabId);
+    const guest = await makeGuest({ bridge: bridge3, document: doc, botId, tabId });
+    const pending = pages.getSnapshot()[tabId]?.url || savedTab(botId, tabId)?.url;
+    const reservation = guest.appView ? void 0 : await bridge3.acquire(`bot:${botId}`);
+    if (disposed) {
+      if (reservation) await bridge3.release(reservation.lease).catch(() => {
+      });
+      else await bridge3.views.close(botId, tabId).catch(() => {
+      });
+      return void 0;
+    }
+    if (guest.appView) await bridge3.views.create(botId, tabId, pending ?? "");
+    const element = guest.element;
+    element.dataset.sidebarBrowserFrame = "webview";
+    Object.assign(element.style, { position: "fixed", display: "flex", border: "0", pointerEvents: "auto", background: "#fff" });
+    element.dataset.btBrowser = tabId;
+    if (!guest.appView) {
+      element.setAttribute("name", reservation.lease);
+      element.setAttribute("partition", reservation.partition);
+      element.setAttribute("allowpopups", "");
+      element.setAttribute("src", `about:blank#${reservation.lease}`);
+    }
+    const entry = { botId, tabId, element, lease: reservation?.lease, appView: guest.appView, botAttached: false, ready: false, fresh: !guest.appView, pending: guest.appView ? void 0 : pending, usedAt: Date.now() };
+    const lifetime = new AbortController();
+    entry.stop = () => lifetime.abort();
+    const { signal } = lifetime;
+    if (!guest.appView) {
+      const unsubscribe = bridge3.onOpenRequested(reservation.lease, (url) => void openTab(botId, url));
+      signal.addEventListener("abort", unsubscribe, { once: true });
+    }
+    element.addEventListener("dom-ready", () => {
+      entry.ready = true;
+      observe(entry);
+      if (entry.pending) {
+        const url = entry.pending;
+        entry.pending = void 0;
+        void element.loadURL(url).catch(() => {
+        });
+      }
+    }, { signal });
+    for (const name of ["did-navigate", "did-navigate-in-page", "did-start-loading", "did-stop-loading", "page-title-updated"]) {
+      element.addEventListener(name, () => observe(entry), { signal });
+    }
+    element.addEventListener("did-stop-loading", () => {
+      void preview(tabId);
+    }, { signal });
+    element.addEventListener("page-favicon-updated", (event) => {
+      const favicon = event.favicons?.[0];
+      if (typeof favicon === "string" && favicon.startsWith("data:")) publish2(tabId, { favicon });
+    }, { signal });
+    element.addEventListener("did-start-navigation", (event) => {
+      if (!event.isMainFrame) return;
+      if (blockedAddress(event.url)) {
+        element.stop();
+        publish2(tabId, { loading: false, error: BLOCKED });
+        return;
+      }
+      publish2(tabId, { loading: true, error: null });
+    }, { signal });
+    element.addEventListener("did-fail-load", (event) => {
+      if (event.isMainFrame && event.errorCode !== -3) publish2(tabId, { loading: false, error: event.errorDescription || `Error ${event.errorCode}` });
+    }, { signal });
+    element.addEventListener("render-process-gone", () => {
+      if (views.get(tabId) === void 0) return;
+      void release(tabId);
+      publish2(tabId, { loading: false, error: "The page crashed." });
+    }, { signal });
+    views.set(tabId, entry);
+    if (!guest.appView) ensureLayer().append(element);
+    place(entry);
+    publish2(tabId, { live: true, loading: Boolean(entry.pending) });
+    if (guest.appView) {
+      const state = (await bridge3.views.sync(botId)).find((view) => view.tabId === tabId);
+      if (state) {
+        const cleanState = "url" in state ? { ...state, url: normalizeGuestUrl(state.url) } : state;
+        entry.botAttached = cleanState.botAttached === true;
+        if (cleanState.live === false) {
+          entry.ready = false;
+          element.update(cleanState, { silent: true });
+          publish2(tabId, cleanState);
+        } else {
+          element.update(cleanState);
+        }
+      }
+    }
+    return entry;
+  }
+  const opening = /* @__PURE__ */ new Map();
+  function open(tabId) {
+    const entry = views.get(tabId);
+    if (entry) return Promise.resolve(entry);
+    let job = opening.get(tabId);
+    if (job === void 0) {
+      job = create(tabId).catch((error) => {
+        console.warn("[ds-bot] browser acquire", error);
+        publish2(tabId, { loading: false, error: String(error?.message ?? error) });
+        return void 0;
+      }).finally(() => opening.delete(tabId));
+      opening.set(tabId, job);
+      void job.then(() => trim());
+    }
+    return job;
+  }
+  function trim() {
+    const idle = [...views.values()].filter((entry) => !entry.appView && !entry.botAttached && entry.tabId !== shown).sort((a, b2) => a.usedAt - b2.usedAt);
+    while ([...views.values()].filter((entry) => !entry.appView).length > MAX_LIVE && idle.length > 0) void release(idle.shift().tabId);
+  }
+  async function release(tabId) {
+    const entry = views.get(tabId);
+    if (entry === void 0) return;
+    if (entry.appView) {
+      await bridge3.views.place(tabId, rect ?? { left: 0, top: 0, width: 800, height: 600 }, false);
+      return;
+    }
+    views.delete(tabId);
+    entry.stop();
+    entry.element.remove();
+    publish2(tabId, { live: false, loading: false });
+    await bridge3.release(entry.lease).catch((error) => console.warn("[ds-bot] browser release", error));
+  }
+  function openTab(botId, url) {
+    ensureTabs(botId);
+    const tabId = `t${Date.now().toString(36)}-${++serial2}`;
+    owner.set(tabId, botId);
+    tabs.set((state) => {
+      const own = state[botId] ?? { ids: [], active: null };
+      return { ...state, [botId]: { ids: [...own.ids, tabId], active: tabId } };
+    });
+    publish2(tabId, { url: "", title: "", live: false });
+    if (typeof url === "string" && url !== "") void navigate(tabId, url);
+    persist(botId);
+    return tabId;
+  }
+  async function closeTab(botId, tabId) {
+    const state = tabs.getSnapshot()[botId];
+    if (state === void 0 || !state.ids.includes(tabId)) return;
+    await opening.get(tabId)?.catch(() => {
+    });
+    if (shown === tabId) await show2(null);
+    if (views.get(tabId)?.appView) {
+      await bridge3.views.close(botId, tabId);
+      views.get(tabId)?.stop();
+      views.delete(tabId);
+    } else await release(tabId);
+    tabs.set((snapshot) => {
+      const current2 = snapshot[botId];
+      if (current2 === void 0 || !current2.ids.includes(tabId)) return snapshot;
+      const at2 = current2.ids.indexOf(tabId);
+      const ids = current2.ids.filter((id) => id !== tabId);
+      const active = current2.active === tabId ? ids[Math.min(at2, ids.length - 1)] ?? null : current2.active;
+      const next = { ...snapshot };
+      if (ids.length === 0) delete next[botId];
+      else next[botId] = { ids, active };
+      return next;
+    });
+    owner.delete(tabId);
+    pages.set((snapshot) => {
+      if (snapshot[tabId] === void 0) return snapshot;
+      const { [tabId]: _, ...rest } = snapshot;
+      return rest;
+    });
+    persist(botId);
+  }
+  function activate(botId, tabId) {
+    ensureTabs(botId);
+    const state = tabs.getSnapshot()[botId];
+    if (state === void 0 || !state.ids.includes(tabId) || state.active === tabId) return;
+    tabs.set((snapshot) => ({ ...snapshot, [botId]: { ...state, active: tabId } }));
+    persist(botId);
+  }
+  const activeTab = (botId) => tabs.getSnapshot()[botId]?.active ?? null;
+  async function show2(tabId, box = null) {
+    if (tabId !== null && tabId === shown && visible && box !== null) {
+      rect = box;
+      const entry2 = views.get(tabId);
+      if (entry2) place(entry2);
+      clearTimeout(resizeLater);
+      resizeLater = setTimeout(() => {
+        for (const other of views.values()) place(other);
+      }, RESIZE_LATER_MS);
+      return;
+    }
+    shown = tabId;
+    if (box) rect = box;
+    visible = tabId !== null && box !== null;
+    for (const entry2 of views.values()) place(entry2);
+    if (tabId === null) return;
+    if (box === null && !views.has(tabId)) {
+      const knownUrl = normalizeGuestUrl(pages.getSnapshot()[tabId]?.url || savedTab(owner.get(tabId), tabId)?.url);
+      if (!knownUrl) return;
+    }
+    const entry = await open(tabId);
+    if (entry === void 0 || shown !== tabId) return;
+    entry.usedAt = Date.now();
+    place(entry);
+  }
+  async function navigate(tabId, input) {
+    const url = browserAddress(input);
+    if (url === null || blockedAddress(url)) {
+      publish2(tabId, { error: url === null ? "Only http and https addresses open here." : BLOCKED });
+      return false;
+    }
+    const entry = await open(tabId);
+    if (entry === void 0) return false;
+    publish2(tabId, { url, loading: true, error: null });
+    persist(owner.get(tabId));
+    if (!entry.ready) entry.pending = url;
+    else void entry.element.loadURL(url).catch(() => {
+    });
+    return true;
+  }
+  async function forget(botId) {
+    ensureTabs(botId);
+    for (const tabId of tabs.getSnapshot()[botId]?.ids ?? []) {
+      await opening.get(tabId)?.catch(() => {
+      });
+      if (shown === tabId) await show2(null);
+      if (views.get(tabId)?.appView) {
+        await bridge3.views.close(botId, tabId);
+        views.get(tabId)?.stop();
+        views.delete(tabId);
+      } else await release(tabId);
+      owner.delete(tabId);
+      pages.set((snapshot) => {
+        if (snapshot[tabId] === void 0) return snapshot;
+        const { [tabId]: _, ...rest } = snapshot;
+        return rest;
+      });
+    }
+    tabs.set((snapshot) => {
+      if (snapshot[botId] === void 0) return snapshot;
+      const { [botId]: _, ...rest } = snapshot;
+      return rest;
+    });
+    save(botId, void 0);
+    seen.delete(botId);
+    await bridge3.forget?.(`bot:${botId}`)?.catch((error) => console.warn("[ds-bot] browser forget", error));
+  }
+  return {
+    tabs,
+    pages,
+    holds,
+    setHolds(value) {
+      holds.set(value && typeof value === "object" ? value : {});
+    },
+    /** Restore a Bot's saved strip (or an empty one) so the panel can render it. */
+    ensureTabs,
+    openTab,
+    closeTab,
+    activate,
+    preview,
+    show: show2,
+    navigate,
+    command(tabId, name) {
+      const entry = views.get(tabId);
+      if (!entry?.ready) return;
+      if (name === "back" && entry.element.canGoBack()) entry.element.goBack();
+      else if (name === "forward" && entry.element.canGoForward()) entry.element.goForward();
+      else if (name === "reload") entry.element.reload();
+      else if (name === "stop") entry.element.stop();
+    },
+    focus(tabId) {
+      views.get(tabId)?.element.focus();
+    },
+    /** Pages a read can reach: each Bot's active tab, live and showing a document. */
+    openPages() {
+      const open2 = {};
+      const snapshot = pages.getSnapshot();
+      for (const [botId, state] of Object.entries(tabs.getSnapshot())) {
+        if (botId === CLASSIC_BROWSER_OWNER) continue;
+        const tabId = state.active;
+        const entry = tabId ? views.get(tabId) : void 0;
+        const page = tabId ? snapshot[tabId] : void 0;
+        const url = normalizeGuestUrl(page?.url);
+        if (entry?.ready && page?.live !== false && url) open2[botId] = { url, title: page.title };
+      }
+      return open2;
+    },
+    /** A Bot's read reaches its active tab. */
+    async read(botId) {
+      const tabId = activeTab(botId);
+      const entry = tabId ? views.get(tabId) : void 0;
+      if (!entry?.ready) throw new Error("This Bot has no browser page open.");
+      let timer2;
+      const timeout = new Promise((_, reject) => {
+        timer2 = setTimeout(() => reject(new Error("The page took too long to read.")), READ_TIMEOUT_MS);
+      });
+      try {
+        return await Promise.race([entry.element.executeJavaScript(READ_PAGE_SCRIPT), timeout]);
+      } finally {
+        clearTimeout(timer2);
+      }
+    },
+    noteRead(botId) {
+      const tabId = activeTab(botId);
+      if (tabId) publish2(tabId, { readAt: Date.now() });
+    },
+    release,
+    forget,
+    /** Forget every Bot outside `botIds`, as when Bots were deleted from another window. */
+    retain(botIds) {
+      const keep = new Set(botIds);
+      const known = /* @__PURE__ */ new Set([...Object.keys(tabs.getSnapshot()), ...Object.keys(saved), ...owner.values(), ...seen]);
+      for (const entry of views.values()) known.add(entry.botId);
+      for (const botId of keep) seen.add(botId);
+      return Promise.all([...known].filter((botId) => !keep.has(botId)).map(forget));
+    },
+    dispose() {
+      disposed = true;
+      clearTimeout(resizeLater);
+      for (const entry of views.values()) {
+        if (entry.appView) void bridge3.views.place(entry.tabId, rect ?? { left: 0, top: 0, width: 800, height: 600 }, false);
+        else void release(entry.tabId);
+      }
+      appViewEvents?.();
+      layer?.remove();
+    }
+  };
+}
+var POLL_TIMEOUT_MS = 8e3;
+function serveBrowserReads({ browsers, post, clientId = globalThis.crypto.randomUUID(), retryMs = 1e3 }) {
+  let stopped = false;
+  let poll;
+  let stopBackoff;
+  let reported = "";
+  const answered = /* @__PURE__ */ new Map();
+  const answer = async ({ id, botId }) => {
+    let job = answered.get(id);
+    if (job === void 0) {
+      job = (async () => {
+        try {
+          const result = { id, ok: true, page: await browsers.read(botId) };
+          browsers.noteRead(botId);
+          return result;
+        } catch (error) {
+          return { id, ok: false, error: error instanceof Error ? error.message : String(error) };
+        }
+      })();
+      answered.set(id, job);
+      if (answered.size > 200) answered.delete(answered.keys().next().value);
+    }
+    await post("browser-result", await job).catch((error) => console.warn("[ds-bot] browser result", error));
+  };
+  const loop2 = async () => {
+    let failures = 0;
+    while (!stopped) {
+      const current2 = poll = new AbortController();
+      const open = browsers.openPages();
+      reported = JSON.stringify(open);
+      let expired2 = false;
+      const timeout = setTimeout(() => {
+        expired2 = true;
+        current2.abort();
+      }, POLL_TIMEOUT_MS);
+      try {
+        const response = await post("browser-wait", { clientId, open }, current2.signal);
+        browsers.setHolds?.(response?.holds);
+        failures = 0;
+        const requests = Array.isArray(response) ? response : response?.requests;
+        for (const request of Array.isArray(requests) ? requests : []) void answer(request);
+        continue;
+      } catch (error) {
+        if (stopped) return;
+        if (current2.signal.aborted && !expired2 && error?.code !== "HTTP_503") continue;
+        failures += 1;
+      } finally {
+        clearTimeout(timeout);
+      }
+      await new Promise((resolve2) => {
+        const timer2 = setTimeout(resolve2, Math.min(3e4, retryMs * 2 ** Math.min(failures, 5)));
+        stopBackoff = () => {
+          clearTimeout(timer2);
+          resolve2();
+        };
+      });
+      stopBackoff = void 0;
+    }
+  };
+  const offPages = browsers.pages.subscribe(() => {
+    if (JSON.stringify(browsers.openPages()) !== reported) poll?.abort();
+  });
+  void loop2();
+  return () => {
+    stopped = true;
+    offPages();
+    poll?.abort();
+    stopBackoff?.();
+  };
 }
 
 // src/client/dsh-offer.js
@@ -33831,7 +33831,7 @@ function startComputerBridge({
 }
 
 // src/client/team-actions.js
-function teamActions2({ call: call2, after, partFor, roster, ui, live, cards, heldCards, turnClock, panelFolded, foldWrites }) {
+function teamActions2({ call: call2, after, partFor, roster, ui, live, cards, heldCards, turnClock, panelFolded, questionDrafts, foldWrites }) {
   const memoryOf = (id) => roster.getSnapshot().roomsById[id] ? { roomId: id } : { botId: id };
   const subjectOf = (snap, id) => snap.byId?.[id]?.id ?? snap.roomsById?.[id]?.id ?? id;
   const sectionSaves = /* @__PURE__ */ new Map();
@@ -34353,6 +34353,15 @@ function teamActions2({ call: call2, after, partFor, roster, ui, live, cards, he
     noteHeldCard: (sessionId, kind, requestId, delta) => {
       if (sessionId !== void 0) heldCards.set((state) => countCards(state, sessionId, [heldCardKey(kind, requestId)], delta));
     },
+    readQuestionDraft: (kind, id, subId) => questionDrafts?.readDraft(kind, id, subId) ?? "",
+    noteQuestionDraft: (entry) => {
+      if (!questionDrafts) return;
+      const chatId = entry.chatId ?? chatOfSession(roster?.getSnapshot?.(), entry.sessionId)?.id ?? null;
+      questionDrafts.noteDraft({ ...entry, chatId });
+    },
+    beginQuestionSettle: (kind, id, outcome) => questionDrafts?.beginSettle(kind, id, outcome),
+    finishQuestionSettle: (kind, id, succeeded) => questionDrafts?.finishSettle(kind, id, succeeded),
+    consumeRescuedDraft: (chatId, sessionId, taken) => questionDrafts?.consumeRescue(chatId, sessionId, taken),
     clearLive: (sessionId) => live.set((state) => {
       if (!state[sessionId]) return state;
       const next = { ...state };
@@ -37151,6 +37160,14 @@ body[data-bt-effects=off] [class*="_centerCol"]{transition:none!important}
 body[data-bt-effects=off] :is([class^="bt-"],[class*=" bt-"]):not(.bt-spin):not(.bt-model-spin):not(.bt-mem-spin):not(.bt-loading-spin),body[data-bt-effects=off] :is([class^="bt-"],[class*=" bt-"]) *:not(.bt-spin):not(.bt-model-spin):not(.bt-mem-spin):not(.bt-loading-spin),body[data-bt-effects=off] :is([class^="bt-"],[class*=" bt-"])::before,body[data-bt-effects=off] :is([class^="bt-"],[class*=" bt-"])::after,body[data-bt-effects=off] :is([class^="bt-"],[class*=" bt-"]) *::before,body[data-bt-effects=off] :is([class^="bt-"],[class*=" bt-"]) *::after{animation:none!important;transition:none!important}
 body[data-bt-effects=off] :is(.bt-settings-layer,.bt-mem-layer,.bt-palette-layer,.bt-panel,.bt-dialog,.bt-scrim,.bt-menu,.bt-drop,.bt-toast,.bt-avedit,.bt-react-strip,.bt-app,.bt-us):not(.bt-spin):not(.bt-model-spin):not(.bt-mem-spin):not(.bt-loading-spin),body[data-bt-effects=off] :is(.bt-settings-layer,.bt-mem-layer,.bt-palette-layer,.bt-panel,.bt-dialog,.bt-scrim,.bt-menu,.bt-drop,.bt-toast,.bt-avedit,.bt-react-strip,.bt-app,.bt-us) *:not(.bt-spin):not(.bt-model-spin):not(.bt-mem-spin):not(.bt-loading-spin),body[data-bt-effects=off] :is(.bt-settings-layer,.bt-mem-layer,.bt-palette-layer,.bt-panel,.bt-dialog,.bt-scrim,.bt-menu,.bt-drop,.bt-toast,.bt-avedit,.bt-react-strip,.bt-app,.bt-us)::before,body[data-bt-effects=off] :is(.bt-settings-layer,.bt-mem-layer,.bt-palette-layer,.bt-panel,.bt-dialog,.bt-scrim,.bt-menu,.bt-drop,.bt-toast,.bt-avedit,.bt-react-strip,.bt-app,.bt-us)::after,body[data-bt-effects=off] :is(.bt-settings-layer,.bt-mem-layer,.bt-palette-layer,.bt-panel,.bt-dialog,.bt-scrim,.bt-menu,.bt-drop,.bt-toast,.bt-avedit,.bt-react-strip,.bt-app,.bt-us) *::before,body[data-bt-effects=off] :is(.bt-settings-layer,.bt-mem-layer,.bt-palette-layer,.bt-panel,.bt-dialog,.bt-scrim,.bt-menu,.bt-drop,.bt-toast,.bt-avedit,.bt-react-strip,.bt-app,.bt-us) *::after{animation:none!important;transition:none!important}
 body[data-bt-effects=off] :is(.bt-spin,.bt-model-spin,.bt-mem-spin,.bt-loading-spin){animation-timing-function:steps(8)!important;transition:none!important}
+@container (max-width:440px){.bt-set-row{flex-direction:column;align-items:stretch;gap:8px}}
+.bt-seg[data-layout=grid-2]{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+.bt-seg[data-layout=grid-3]{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
+.bt-seg[data-layout] button{flex:1 1 auto;min-width:0;height:auto;min-height:30px;padding:5px 8px;line-height:18px;white-space:normal;display:inline-flex;align-items:center;justify-content:safe center;text-align:center}
+.bt-drop-list{position:relative;display:flex;flex-direction:column;gap:2px;overflow:hidden;isolation:isolate;contain:layout paint}
+.bt-drop-list:not([data-glide])>.bt-option:not([aria-selected=true]):hover{background:var(--bt-hover)}
+.bt-palette-list>.bt-thumb,.bt-drop-list>.bt-thumb{will-change:transform}
+@media (prefers-reduced-motion:reduce){body[data-bt-motion=lively] .bt-badge-alert{animation:none}}
 `;
 var CONVERSATION_CSS = `
 /* The menus above the composer ("@", "/", and the picker a command such as /model
@@ -48349,6 +48366,212 @@ function BtwTurnTail({ turn, sessionId, useRoster, actions }) {
   return (0, import_react36.createElement)("div", { className: "bt-btw-stack" }, cards.map((card) => (0, import_react36.createElement)(BtwCardView, { key: card.id, card, sessionId, actions })));
 }
 
+// src/shared/secret-mask.js
+var VISIBLE_PREFIX_CHARS = 8;
+var WORD_CHAR = /[A-Za-z0-9_]/;
+var PEM_BEGIN_RE = /-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY-----/g;
+var PEM_END_RE = /-----END [A-Z0-9 ]{0,40}PRIVATE KEY-----/g;
+var URL_CRED_RE = /([a-z][a-z0-9+.-]{1,15}:\/\/[^\s/:@?#]{0,256}:)([^\s/@?#]+)@/g;
+var TOKEN_PATTERNS = [
+  // OpenAI / DeepSeek / Anthropic-style `sk-` keys: require at least one digit in the first 256 chars.
+  { kind: "token", re: /sk-[A-Za-z0-9_-]{20,}/g, check: (raw) => /\d/.test(raw.slice(0, 256)) },
+  // Google API keys (fixed 39-char length: `AIza` + 35 chars).
+  { kind: "token", re: /AIza[A-Za-z0-9_-]{35}/g },
+  // GitHub classic & fine-grained personal access tokens.
+  { kind: "token", re: /(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{36,}/g },
+  { kind: "token", re: /github_pat_[A-Za-z0-9_]{22,}/g },
+  // GitLab PAT, npm token, HuggingFace token.
+  { kind: "token", re: /glpat-[A-Za-z0-9_-]{20,}/g },
+  { kind: "token", re: /npm_[A-Za-z0-9]{36,}/g },
+  { kind: "token", re: /hf_[A-Za-z0-9]{30,}/g },
+  // AWS, Alibaba Cloud, and Tencent Cloud access key IDs.
+  { kind: "token", re: /(?:AKIA|ASIA)[A-Z0-9]{16}(?![A-Za-z0-9_])/g },
+  { kind: "token", re: /LTAI[A-Za-z0-9]{12,20}(?![A-Za-z0-9_])/g },
+  { kind: "token", re: /AKID[A-Za-z0-9]{28,36}(?![A-Za-z0-9_])/g },
+  // Slack tokens.
+  { kind: "token", re: /xox[abprs]-[A-Za-z0-9-]{10,}/g },
+  // Stripe live/test API keys and webhook signing secrets.
+  { kind: "token", re: /(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}/g },
+  { kind: "token", re: /whsec_[A-Za-z0-9]{24,}/g },
+  // JSON Web Tokens (three base64url segments starting with eyJ.eyJ.).
+  { kind: "jwt", re: /eyJ[A-Za-z0-9_-]{8,2048}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g }
+];
+function maskAllCodePoints(value) {
+  let out = "";
+  for (const ch of value) {
+    out += ch === "\n" || ch === "\r" ? ch : "*";
+  }
+  return out;
+}
+function maskPrefixedToken(raw, visible = VISIBLE_PREFIX_CHARS) {
+  let kept = "";
+  let stars = "";
+  let count = 0;
+  for (const ch of raw) {
+    if (count < visible) {
+      kept += ch;
+      count += 1;
+    } else {
+      stars += ch === "\n" || ch === "\r" ? ch : "*";
+    }
+  }
+  return kept + stars;
+}
+function maskPrivateKeyBlock(raw) {
+  PEM_BEGIN_RE.lastIndex = 0;
+  const begin = PEM_BEGIN_RE.exec(raw);
+  if (!begin) return maskAllCodePoints(raw);
+  const bodyStart = begin.index + begin[0].length;
+  PEM_END_RE.lastIndex = bodyStart;
+  const end = PEM_END_RE.exec(raw);
+  const bodyEnd = end ? end.index : raw.length;
+  return raw.slice(0, bodyStart) + maskAllCodePoints(raw.slice(bodyStart, bodyEnd)) + raw.slice(bodyEnd);
+}
+function maskSpan(raw, kind) {
+  if (kind === "private-key") return maskPrivateKeyBlock(raw);
+  if (kind === "url-password") return maskAllCodePoints(raw);
+  return maskPrefixedToken(raw);
+}
+function secretSpanKey(span) {
+  return `${span.start}:${span.raw}`;
+}
+function detectSecrets(text) {
+  if (typeof text !== "string" || text.length < 10) return [];
+  const rawSpans = [];
+  PEM_BEGIN_RE.lastIndex = 0;
+  let pem;
+  while ((pem = PEM_BEGIN_RE.exec(text)) !== null) {
+    const start = pem.index;
+    const afterBegin = start + pem[0].length;
+    PEM_END_RE.lastIndex = afterBegin;
+    const closing = PEM_END_RE.exec(text);
+    const end = closing ? closing.index + closing[0].length : text.length;
+    rawSpans.push({ start, end, kind: "private-key" });
+    PEM_BEGIN_RE.lastIndex = end;
+  }
+  URL_CRED_RE.lastIndex = 0;
+  let urlMatch;
+  while ((urlMatch = URL_CRED_RE.exec(text)) !== null) {
+    const fullStart = urlMatch.index;
+    if (fullStart > 0 && WORD_CHAR.test(text[fullStart - 1])) continue;
+    const pwStart = fullStart + urlMatch[1].length;
+    const pwEnd = pwStart + urlMatch[2].length;
+    if (pwEnd > pwStart) rawSpans.push({ start: pwStart, end: pwEnd, kind: "url-password" });
+  }
+  for (const { kind, re, check } of TOKEN_PATTERNS) {
+    re.lastIndex = 0;
+    let m;
+    while ((m = re.exec(text)) !== null) {
+      const start = m.index;
+      if (start > 0 && WORD_CHAR.test(text[start - 1])) continue;
+      const raw = m[0];
+      if (check && !check(raw)) continue;
+      rawSpans.push({ start, end: start + raw.length, kind });
+    }
+  }
+  if (rawSpans.length === 0) return [];
+  rawSpans.sort((a, b2) => a.start - b2.start || b2.end - a.end);
+  const merged = [];
+  for (const span of rawSpans) {
+    const prev = merged.at(-1);
+    if (prev && span.start < prev.end) {
+      if (span.end > prev.end) prev.end = span.end;
+      continue;
+    }
+    merged.push({ ...span });
+  }
+  return merged.map((span) => {
+    const raw = text.slice(span.start, span.end);
+    const masked = maskSpan(raw, span.kind);
+    return { ...span, raw, masked, key: `${span.start}:${raw}` };
+  });
+}
+function projectSecretsToRange(source, fullSpans, sliceStart, sliceEnd) {
+  if (typeof source !== "string" || !Array.isArray(fullSpans) || fullSpans.length === 0 || sliceEnd <= sliceStart) {
+    return [];
+  }
+  const projected = [];
+  for (const span of fullSpans) {
+    if (span.end <= sliceStart || span.start >= sliceEnd) continue;
+    const visStart = Math.max(span.start, sliceStart);
+    const visEnd = Math.min(span.end, sliceEnd);
+    const start = visStart - sliceStart;
+    const end = visEnd - sliceStart;
+    if (visStart === span.start && visEnd === span.end) {
+      projected.push({ ...span, start, end });
+      continue;
+    }
+    const raw = source.slice(visStart, visEnd);
+    const relStart = visStart - span.start;
+    let masked;
+    if (span.kind === "url-password") {
+      masked = maskAllCodePoints(raw);
+    } else if (span.kind === "private-key") {
+      masked = relStart === 0 ? maskPrivateKeyBlock(raw) : maskAllCodePoints(raw);
+    } else {
+      const remainingPrefix = Math.max(0, VISIBLE_PREFIX_CHARS - relStart);
+      masked = maskPrefixedToken(raw, remainingPrefix);
+    }
+    projected.push({
+      start,
+      end,
+      kind: span.kind,
+      raw,
+      masked,
+      key: span.key,
+      clipped: true
+    });
+  }
+  return projected;
+}
+function projectSecretsToSlice(fullText, shownText, fullSpans = null) {
+  if (typeof shownText !== "string" || shownText === "") return [];
+  const source = typeof fullText === "string" ? fullText : shownText;
+  const spans = Array.isArray(fullSpans) ? fullSpans : detectSecrets(source);
+  if (spans.length === 0) return [];
+  let sliceStart = 0;
+  if (shownText !== source) {
+    const strippedOffset = source.length - source.replace(/^(\s*\n)+/, "").length;
+    if (source.startsWith(shownText, strippedOffset)) {
+      sliceStart = strippedOffset;
+    } else {
+      const idx = source.indexOf(shownText);
+      if (idx === -1) return detectSecrets(shownText);
+      sliceStart = idx;
+    }
+  }
+  return projectSecretsToRange(source, spans, sliceStart, sliceStart + shownText.length);
+}
+function maskSecrets(text, revealedKeys = null) {
+  if (typeof text !== "string" || text === "") return "";
+  const spans = detectSecrets(text);
+  if (spans.length === 0) return text;
+  const hasReveal = revealedKeys instanceof Set && revealedKeys.size > 0;
+  let out = "";
+  let cursor = 0;
+  for (const span of spans) {
+    if (span.start > cursor) out += text.slice(cursor, span.start);
+    out += hasReveal && revealedKeys.has(span.key) ? span.raw : span.masked;
+    cursor = span.end;
+  }
+  if (cursor < text.length) out += text.slice(cursor);
+  return out;
+}
+function redactSecretsForLog(text) {
+  if (typeof text !== "string" || text === "") return "";
+  const spans = detectSecrets(text);
+  if (spans.length === 0) return text;
+  let out = "";
+  let cursor = 0;
+  for (const span of spans) {
+    if (span.start > cursor) out += text.slice(cursor, span.start);
+    out += span.raw.startsWith("sk-") ? "sk-[hidden]" : "[hidden]";
+    cursor = span.end;
+  }
+  if (cursor < text.length) out += text.slice(cursor);
+  return out;
+}
+
 // src/client/user-message.js
 var import_react37 = require("react");
 var projects = typeof import_dsh_client_ui_primitives.projectUserText === "function";
@@ -48486,11 +48709,40 @@ var ViaTag = ({ via }) => {
   }
   return (0, import_react37.createElement)("span", { className: "bt-uvia" }, t("via {platform}", { platform: t(imPlatform(via)?.name ?? via) }));
 };
-function ProjectedContent({ data, text, shown, folded, control, quote, roster, sessionId, actions, renderMessageImages, openFile, openSkill, onClick }) {
+function MaskedUserText({ text, spans, revealed, onToggle }) {
+  const nodes = [];
+  let cursor = 0;
+  const open = revealed instanceof Set ? revealed : /* @__PURE__ */ new Set();
+  spans.forEach((span, index) => {
+    if (span.start > cursor) nodes.push(text.slice(cursor, span.start));
+    const shown = open.has(span.key) ? span.raw : span.masked;
+    nodes.push((0, import_react37.createElement)(
+      "span",
+      { key: `secret:${index}`, className: "dsb-secret", "data-secret-masked": open.has(span.key) ? void 0 : "" },
+      (0, import_react37.createElement)("span", { className: "dsb-secret-val" }, shown),
+      (0, import_react37.createElement)("button", {
+        key: "toggle",
+        type: "button",
+        className: "dsb-secret-toggle",
+        "aria-label": open.has(span.key) ? t("Hide secret") : t("Reveal secret"),
+        title: open.has(span.key) ? t("Hide secret") : t("Reveal secret"),
+        onClick: (event) => {
+          event?.stopPropagation?.();
+          onToggle?.(span.key);
+        }
+      }, open.has(span.key) ? "−" : "+")
+    ));
+    cursor = span.end;
+  });
+  if (cursor < text.length) nodes.push(text.slice(cursor));
+  return (0, import_react37.createElement)("div", { className: "bt-umasked", style: { whiteSpace: "pre-wrap" } }, nodes);
+}
+function ProjectedContent({ data, text, fullText, shown, folded, control, quote, roster, sessionId, actions, renderMessageImages, openFile, openSkill, onClick, revealedSecrets, onToggleSecret }) {
   const { attachments, rest } = contentParts(data.content);
   const referenceLabels = data.referenceLabels ?? [];
   const references = openFile && openSkill ? { openFile, openSkill } : void 0;
-  const body = (0, import_react37.createElement)(UserText, { text: shown, bots: mentionableBots(roster, sessionId), referenceLabels, skillNames: data.skillNames ?? [], references, actions });
+  const secretSpans = projectSecretsToSlice(fullText ?? text, shown, detectSecrets(fullText ?? text));
+  const body = secretSpans.length > 0 ? MaskedUserText({ text: shown, spans: secretSpans, revealed: revealedSecrets, onToggle: onToggleSecret }) : (0, import_react37.createElement)(UserText, { text: shown, bots: mentionableBots(roster, sessionId), referenceLabels, skillNames: data.skillNames ?? [], references, actions });
   return (0, import_react37.createElement)(
     import_react37.Fragment,
     null,
@@ -48638,6 +48890,7 @@ function UserMessageCell({ node, sessionId, useRoster, actions, renderMessageIma
   const data = node.data ?? {};
   const prepared = projects ? void 0 : hostContent(data.content, data);
   const text = prepared?.text ?? contentParts(data.content).text;
+  const [revealedSecrets, setRevealedSecrets] = (0, import_react37.useState)(/* @__PURE__ */ new Set());
   const steering = node.kind === "steering";
   const sentAt = Number.isFinite(data.time) ? messageClock(data.time) : void 0;
   const via = useRoster((value) => {
@@ -48673,7 +48926,14 @@ function UserMessageCell({ node, sessionId, useRoster, actions, renderMessageIma
     closeOtherToolbars(toolsId.current);
     setToolsOpen(true);
   };
-  const fold = { data, text: words, shown, folded, control, quote: quoted2?.quote, roster, onClick: tapTools };
+  const toggleSecret = (key) => setRevealedSecrets((prev) => {
+    const next = new Set(prev);
+    if (next.has(key)) next.delete(key);
+    else next.add(key);
+    return next;
+  });
+  const fold = { data, text: words, fullText: text, shown, folded, control, quote: quoted2?.quote, roster, onClick: tapTools, revealedSecrets, onToggleSecret: toggleSecret };
+  const copyRevealed = revealedSecrets;
   return (0, import_react37.createElement)(
     "div",
     { ref: row, className: "bt-umsg", "data-steering": steering || void 0 },
@@ -48683,7 +48943,7 @@ function UserMessageCell({ node, sessionId, useRoster, actions, renderMessageIma
       prepared === void 0 ? (0, import_react37.createElement)(ProjectedContent, { ...fold, roster, sessionId, actions, renderMessageImages, openFile, openSkill }) : (0, import_react37.createElement)(HostContent, { ...fold, prepared, loadImage: loadImage2, renderFactorySlot }),
       sentAt || via ? (0, import_react37.createElement)("div", { className: "bt-utime", title: clockLabel(data.time) }, ...via ? [(0, import_react37.createElement)(ViaTag, { key: "via", via })] : [], sentAt) : null
     ),
-    text === "" ? null : (0, import_react37.createElement)("div", { className: "bt-utools", "data-open": toolsOpen || void 0 }, (0, import_react37.createElement)(CopyButton, { text }))
+    text === "" ? null : (0, import_react37.createElement)("div", { className: "bt-utools", "data-open": toolsOpen || void 0 }, (0, import_react37.createElement)(CopyButton, { text: maskSecrets(text, copyRevealed) }))
   );
 }
 var USER_MESSAGE_CSS = `
@@ -92211,212 +92471,6 @@ function installBotMentionRule(userText, roster) {
     offRoster();
     off?.();
   };
-}
-
-// src/shared/secret-mask.js
-var VISIBLE_PREFIX_CHARS = 8;
-var WORD_CHAR = /[A-Za-z0-9_]/;
-var PEM_BEGIN_RE = /-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY-----/g;
-var PEM_END_RE = /-----END [A-Z0-9 ]{0,40}PRIVATE KEY-----/g;
-var URL_CRED_RE = /([a-z][a-z0-9+.-]{1,15}:\/\/[^\s/:@?#]{0,256}:)([^\s/@?#]+)@/g;
-var TOKEN_PATTERNS = [
-  // OpenAI / DeepSeek / Anthropic-style `sk-` keys: require at least one digit in the first 256 chars.
-  { kind: "token", re: /sk-[A-Za-z0-9_-]{20,}/g, check: (raw) => /\d/.test(raw.slice(0, 256)) },
-  // Google API keys (fixed 39-char length: `AIza` + 35 chars).
-  { kind: "token", re: /AIza[A-Za-z0-9_-]{35}/g },
-  // GitHub classic & fine-grained personal access tokens.
-  { kind: "token", re: /(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{36,}/g },
-  { kind: "token", re: /github_pat_[A-Za-z0-9_]{22,}/g },
-  // GitLab PAT, npm token, HuggingFace token.
-  { kind: "token", re: /glpat-[A-Za-z0-9_-]{20,}/g },
-  { kind: "token", re: /npm_[A-Za-z0-9]{36,}/g },
-  { kind: "token", re: /hf_[A-Za-z0-9]{30,}/g },
-  // AWS, Alibaba Cloud, and Tencent Cloud access key IDs.
-  { kind: "token", re: /(?:AKIA|ASIA)[A-Z0-9]{16}(?![A-Za-z0-9_])/g },
-  { kind: "token", re: /LTAI[A-Za-z0-9]{12,20}(?![A-Za-z0-9_])/g },
-  { kind: "token", re: /AKID[A-Za-z0-9]{28,36}(?![A-Za-z0-9_])/g },
-  // Slack tokens.
-  { kind: "token", re: /xox[abprs]-[A-Za-z0-9-]{10,}/g },
-  // Stripe live/test API keys and webhook signing secrets.
-  { kind: "token", re: /(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}/g },
-  { kind: "token", re: /whsec_[A-Za-z0-9]{24,}/g },
-  // JSON Web Tokens (three base64url segments starting with eyJ.eyJ.).
-  { kind: "jwt", re: /eyJ[A-Za-z0-9_-]{8,2048}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g }
-];
-function maskAllCodePoints(value) {
-  let out = "";
-  for (const ch of value) {
-    out += ch === "\n" || ch === "\r" ? ch : "*";
-  }
-  return out;
-}
-function maskPrefixedToken(raw, visible = VISIBLE_PREFIX_CHARS) {
-  let kept = "";
-  let stars = "";
-  let count = 0;
-  for (const ch of raw) {
-    if (count < visible) {
-      kept += ch;
-      count += 1;
-    } else {
-      stars += ch === "\n" || ch === "\r" ? ch : "*";
-    }
-  }
-  return kept + stars;
-}
-function maskPrivateKeyBlock(raw) {
-  PEM_BEGIN_RE.lastIndex = 0;
-  const begin = PEM_BEGIN_RE.exec(raw);
-  if (!begin) return maskAllCodePoints(raw);
-  const bodyStart = begin.index + begin[0].length;
-  PEM_END_RE.lastIndex = bodyStart;
-  const end = PEM_END_RE.exec(raw);
-  const bodyEnd = end ? end.index : raw.length;
-  return raw.slice(0, bodyStart) + maskAllCodePoints(raw.slice(bodyStart, bodyEnd)) + raw.slice(bodyEnd);
-}
-function maskSpan(raw, kind) {
-  if (kind === "private-key") return maskPrivateKeyBlock(raw);
-  if (kind === "url-password") return maskAllCodePoints(raw);
-  return maskPrefixedToken(raw);
-}
-function secretSpanKey(span) {
-  return `${span.start}:${span.raw}`;
-}
-function detectSecrets(text) {
-  if (typeof text !== "string" || text.length < 10) return [];
-  const rawSpans = [];
-  PEM_BEGIN_RE.lastIndex = 0;
-  let pem;
-  while ((pem = PEM_BEGIN_RE.exec(text)) !== null) {
-    const start = pem.index;
-    const afterBegin = start + pem[0].length;
-    PEM_END_RE.lastIndex = afterBegin;
-    const closing = PEM_END_RE.exec(text);
-    const end = closing ? closing.index + closing[0].length : text.length;
-    rawSpans.push({ start, end, kind: "private-key" });
-    PEM_BEGIN_RE.lastIndex = end;
-  }
-  URL_CRED_RE.lastIndex = 0;
-  let urlMatch;
-  while ((urlMatch = URL_CRED_RE.exec(text)) !== null) {
-    const fullStart = urlMatch.index;
-    if (fullStart > 0 && WORD_CHAR.test(text[fullStart - 1])) continue;
-    const pwStart = fullStart + urlMatch[1].length;
-    const pwEnd = pwStart + urlMatch[2].length;
-    if (pwEnd > pwStart) rawSpans.push({ start: pwStart, end: pwEnd, kind: "url-password" });
-  }
-  for (const { kind, re, check } of TOKEN_PATTERNS) {
-    re.lastIndex = 0;
-    let m;
-    while ((m = re.exec(text)) !== null) {
-      const start = m.index;
-      if (start > 0 && WORD_CHAR.test(text[start - 1])) continue;
-      const raw = m[0];
-      if (check && !check(raw)) continue;
-      rawSpans.push({ start, end: start + raw.length, kind });
-    }
-  }
-  if (rawSpans.length === 0) return [];
-  rawSpans.sort((a, b2) => a.start - b2.start || b2.end - a.end);
-  const merged = [];
-  for (const span of rawSpans) {
-    const prev = merged.at(-1);
-    if (prev && span.start < prev.end) {
-      if (span.end > prev.end) prev.end = span.end;
-      continue;
-    }
-    merged.push({ ...span });
-  }
-  return merged.map((span) => {
-    const raw = text.slice(span.start, span.end);
-    const masked = maskSpan(raw, span.kind);
-    return { ...span, raw, masked, key: `${span.start}:${raw}` };
-  });
-}
-function projectSecretsToRange(source, fullSpans, sliceStart, sliceEnd) {
-  if (typeof source !== "string" || !Array.isArray(fullSpans) || fullSpans.length === 0 || sliceEnd <= sliceStart) {
-    return [];
-  }
-  const projected = [];
-  for (const span of fullSpans) {
-    if (span.end <= sliceStart || span.start >= sliceEnd) continue;
-    const visStart = Math.max(span.start, sliceStart);
-    const visEnd = Math.min(span.end, sliceEnd);
-    const start = visStart - sliceStart;
-    const end = visEnd - sliceStart;
-    if (visStart === span.start && visEnd === span.end) {
-      projected.push({ ...span, start, end });
-      continue;
-    }
-    const raw = source.slice(visStart, visEnd);
-    const relStart = visStart - span.start;
-    let masked;
-    if (span.kind === "url-password") {
-      masked = maskAllCodePoints(raw);
-    } else if (span.kind === "private-key") {
-      masked = relStart === 0 ? maskPrivateKeyBlock(raw) : maskAllCodePoints(raw);
-    } else {
-      const remainingPrefix = Math.max(0, VISIBLE_PREFIX_CHARS - relStart);
-      masked = maskPrefixedToken(raw, remainingPrefix);
-    }
-    projected.push({
-      start,
-      end,
-      kind: span.kind,
-      raw,
-      masked,
-      key: span.key,
-      clipped: true
-    });
-  }
-  return projected;
-}
-function projectSecretsToSlice(fullText, shownText, fullSpans = null) {
-  if (typeof shownText !== "string" || shownText === "") return [];
-  const source = typeof fullText === "string" ? fullText : shownText;
-  const spans = Array.isArray(fullSpans) ? fullSpans : detectSecrets(source);
-  if (spans.length === 0) return [];
-  let sliceStart = 0;
-  if (shownText !== source) {
-    const strippedOffset = source.length - source.replace(/^(\s*\n)+/, "").length;
-    if (source.startsWith(shownText, strippedOffset)) {
-      sliceStart = strippedOffset;
-    } else {
-      const idx = source.indexOf(shownText);
-      if (idx === -1) return detectSecrets(shownText);
-      sliceStart = idx;
-    }
-  }
-  return projectSecretsToRange(source, spans, sliceStart, sliceStart + shownText.length);
-}
-function maskSecrets(text, revealedKeys = null) {
-  if (typeof text !== "string" || text === "") return "";
-  const spans = detectSecrets(text);
-  if (spans.length === 0) return text;
-  const hasReveal = revealedKeys instanceof Set && revealedKeys.size > 0;
-  let out = "";
-  let cursor = 0;
-  for (const span of spans) {
-    if (span.start > cursor) out += text.slice(cursor, span.start);
-    out += hasReveal && revealedKeys.has(span.key) ? span.raw : span.masked;
-    cursor = span.end;
-  }
-  if (cursor < text.length) out += text.slice(cursor);
-  return out;
-}
-function redactSecretsForLog(text) {
-  if (typeof text !== "string" || text === "") return "";
-  const spans = detectSecrets(text);
-  if (spans.length === 0) return text;
-  let out = "";
-  let cursor = 0;
-  for (const span of spans) {
-    if (span.start > cursor) out += text.slice(cursor, span.start);
-    out += span.raw.startsWith("sk-") ? "sk-[hidden]" : "[hidden]";
-    cursor = span.end;
-  }
-  if (cursor < text.length) out += text.slice(cursor);
-  return out;
 }
 
 // src/client/queue-dock.js
