@@ -26835,9 +26835,7042 @@ function installNavHistory({ mobileNav, navLevel, onLeave, onEnter }) {
   };
 }
 
-// src/client/team-actions.js
-function teamActions({ call: call2, after, partFor, roster, ui, live, cards, heldCards, turnClock, panelFolded }) {
+// src/client/read-page.js
+var READ_LIMITS = {
+  chars: 4e5,
+  nodes: 15e4,
+  depth: 400,
+  ms: 1500,
+  items: 3e3,
+  tableRows: 5e3,
+  tableCols: 30,
+  frameDepth: 3
+};
+function readPage(limits) {
+  const started = performance.now();
+  const SKIP = /* @__PURE__ */ new Set(["script", "style", "noscript", "template", "head", "title", "meta", "link", "svg", "object", "embed", "audio", "video", "source", "track", "map", "datalist", "option", "optgroup"]);
+  const ITEM = 'a[href], button, input:not([type=hidden]), textarea, select, summary, [role=button], [role=link], [role=tab], [role=menuitem], [role=checkbox], [role=switch], [role=radio], [contenteditable=""], [contenteditable=true]';
+  const ROLES = { a: "link", button: "button", select: "select", textarea: "textbox", summary: "button" };
+  const INPUT_ROLES = { checkbox: "checkbox", radio: "radio", submit: "button", button: "button", reset: "button", image: "button", search: "searchbox", range: "slider", file: "button", color: "button" };
+  const NO_VALUE_TYPES = /* @__PURE__ */ new Set(["checkbox", "radio", "submit", "button", "reset", "image", "file", "color"]);
+  const SECRET_HINT = /(^|[-_\s])(cvv|cvc|csc|cc-?(num|number|csc|exp)|card-?(num|number)|otp|one-?time-?code|pin)([-_\s]|$)/i;
+  const BLOCK_DISPLAY = /^(block|flex|grid|list-item|table|flow-root|table-caption|table-row-group|table-header-group|table-footer-group|table-row|-webkit-box)$/;
+  const INLINE_BLOCK = /^(inline-block|inline-flex|inline-grid|inline-table|table-cell|-webkit-inline-box)$/;
+  const SEMANTIC = /^(ul|ol|table|pre|blockquote|h[1-6]|code|details)$/;
+  const items = [];
+  const stash = [];
+  const stats = { nodes: 0, frames: 0 };
+  let chars = 0;
+  let stop = "";
+  const collapse = (value) => String(value || "").replace(/\s+/g, " ").trim();
+  const isSecret = (el) => {
+    if (el.localName !== "input" && el.localName !== "textarea") return false;
+    const auto = String(el.getAttribute("autocomplete") || "").toLowerCase();
+    return el.type === "password" || /(^|\s)(cc-|one-time-code)/.test(auto) || SECRET_HINT.test(`${el.getAttribute("name") || ""} ${el.id || ""}`);
+  };
+  const keep = (text2, end = "") => {
+    if (text2 === "") return "";
+    stash.push(text2);
+    return `
+
+${stash.length - 1}${end}
+
+`;
+  };
+  const expand = (text2) => text2.replace(/\u0001(\d+)[\u0002\u0003]/g, (_, index) => expand(stash[Number(index)]));
+  const flow = (text2) => text2.split("\n").map((line) => line.replace(/[ \t\f\v\u00a0\u2028\u2029]+/g, " ").trim().replace(/^· /, "")).join("\n").replace(/\n{3,}/g, "\n\n").replace(/\u0003\n\n(?=\u0001\d+\u0003)/g, "\n").trim();
+  const block = (text2) => expand(flow(text2));
+  const oneLine = (text2) => block(text2).replace(/\s*\n+\s*/g, " ").trim();
+  const styleOf = (el) => (el.ownerDocument.defaultView || window).getComputedStyle(el);
+  const childrenOf = (el) => {
+    if (el.shadowRoot) return el.shadowRoot.childNodes;
+    if (el.localName === "slot" && typeof el.assignedNodes === "function") {
+      const assigned = el.assignedNodes();
+      if (assigned.length > 0) return assigned;
+    }
+    return el.childNodes;
+  };
+  const over2 = () => {
+    if (stop) return true;
+    if (chars > limits.chars) stop = `the text passed ${limits.chars} characters`;
+    else if (stats.nodes > limits.nodes) stop = `the page has more than ${limits.nodes} nodes`;
+    else if (stats.nodes % 512 === 0 && performance.now() - started > limits.ms) stop = `reading took longer than ${limits.ms} ms`;
+    return stop !== "";
+  };
+  const roleOf = (el) => el.getAttribute("role") || ROLES[el.localName] || (el.localName === "input" ? INPUT_ROLES[el.type] || "textbox" : el.isContentEditable ? "textbox" : el.localName);
+  const sized2 = (el) => {
+    const box = el.getBoundingClientRect();
+    return box.width > 0 && box.height > 0;
+  };
+  const itemFor = (el, style) => {
+    if (items.length >= limits.items || style.visibility !== "visible" || !el.matches(ITEM) || !sized2(el)) return null;
+    const item = { role: roleOf(el) };
+    const secret = isSecret(el);
+    if (el.href) item.href = String(el.href);
+    if ((el.localName === "input" || el.localName === "textarea") && !secret && !NO_VALUE_TYPES.has(el.type) && el.value) item.value = String(el.value).slice(0, 120);
+    if (el.localName === "select" && el.selectedOptions?.length) item.value = collapse([...el.selectedOptions].map((option) => option.label || option.text).join(", ")).slice(0, 120);
+    if (el.checked) item.checked = true;
+    if (el.disabled) item.disabled = true;
+    items.push(item);
+    return { item, number: items.length, secret };
+  };
+  const nameOf2 = (el, text2, secret) => collapse(
+    el.getAttribute("aria-label") || text2 || (el.localName === "input" && !secret && NO_VALUE_TYPES.has(el.type) ? el.value : "") || el.getAttribute("placeholder") || el.title || el.getAttribute("alt") || el.querySelector?.("img[alt]")?.alt || el.getAttribute("name") || ""
+  ).slice(0, 80);
+  const fenced = (code, lang) => {
+    const longest = Math.max(2, ...(code.match(/`{3,}/g) || []).map((run2) => run2.length));
+    const fence = "`".repeat(longest + 1);
+    return `${fence}${lang}
+${code.replace(/\n+$/, "")}
+${fence}`;
+  };
+  const langOf = (el) => {
+    const names = `${el.className || ""} ${el.querySelector?.("code")?.className || ""}`;
+    return /(?:^|\s)(?:lang|language)-([\w+#.-]+)/.exec(names)?.[1] || "";
+  };
+  const list = (el, ctx) => {
+    const ordered = el.localName === "ol";
+    let number = ordered ? Number(el.getAttribute("start") || 1) || 1 : 1;
+    const lines = [];
+    for (const child of childrenOf(el)) {
+      if (over2()) break;
+      if (child.nodeType !== 1 || child.localName !== "li") {
+        const loose = block(render(child, ctx));
+        if (loose) lines.push(loose);
+        continue;
+      }
+      const style = styleOf(child);
+      if (style.display === "none") continue;
+      let body2 = block(children(child, { ...ctx, depth: ctx.depth + 1, shown: style.visibility === "visible" }));
+      if (!body2.includes("```")) body2 = body2.replace(/\n{2,}/g, "\n");
+      const marker = ordered ? `${number++}. ` : "- ";
+      if (body2 === "") continue;
+      const pad2 = " ".repeat(marker.length);
+      lines.push(body2.split("\n").map((line, index) => (index === 0 ? marker : line ? pad2 : "") + line).join("\n"));
+    }
+    return keep(lines.join("\n"));
+  };
+  const cellText3 = (cell, ctx) => block(children(cell, ctx)).replace(/\n+/g, " <br> ").replace(/\|/g, "\\|");
+  const layoutTable = (table, rows2) => {
+    const role = table.getAttribute("role");
+    if (role === "presentation" || role === "none") return true;
+    if (table.querySelector("table")) return true;
+    return !rows2.some((row) => row.cells.length > 1);
+  };
+  const tableMarkdown = (table, ctx) => {
+    const rows2 = [...table.rows].filter((row) => styleOf(row).display !== "none");
+    const caption = table.caption ? oneLine(children(table.caption, ctx)) : "";
+    if (layoutTable(table, rows2)) {
+      return rows2.map((row) => [...row.cells].map((cell) => `
+
+${children(cell, ctx)}
+
+`).join("")).join("");
+    }
+    const grid = [];
+    const carry = [];
+    let width = 0;
+    for (const row of rows2.slice(0, limits.tableRows + 1)) {
+      if (over2()) break;
+      const line = [];
+      let column = 0;
+      const place = () => {
+        while (carry[column]?.left > 0) {
+          line[column] = carry[column].text;
+          carry[column].left -= 1;
+          column += 1;
+        }
+      };
+      for (const cell of row.cells) {
+        place();
+        if (styleOf(cell).display === "none") continue;
+        const text2 = cellText3(cell, ctx);
+        const span = Math.max(1, Math.min(limits.tableCols, Number(cell.colSpan) || 1));
+        const down = Math.max(1, Math.min(limits.tableRows, Number(cell.rowSpan) || 1));
+        for (let offset = 0; offset < span; offset += 1) {
+          line[column] = offset === 0 ? text2 : "";
+          if (down > 1) carry[column] = { text: offset === 0 ? text2 : "", left: down - 1 };
+          column += 1;
+        }
+      }
+      place();
+      width = Math.max(width, line.length);
+      grid.push(line);
+    }
+    width = Math.min(width, limits.tableCols);
+    if (grid.length === 0 || width === 0) return caption ? `
+
+${caption}
+
+` : "";
+    const format = (cells) => `| ${Array.from({ length: width }, (_, index) => cells[index] ?? "").join(" | ")} |`;
+    const out = [format(grid[0]), `|${" --- |".repeat(width)}`, ...grid.slice(1).map(format)];
+    if (rows2.length > limits.tableRows + 1) out.push(`… (table cut: ${rows2.length - limits.tableRows - 1} more rows)`);
+    return `${caption ? `
+
+Table: ${caption}` : ""}${keep(out.join("\n"))}`;
+  };
+  const frame3 = (el, ctx) => {
+    let doc = null;
+    try {
+      doc = el.contentDocument;
+    } catch {
+      doc = null;
+    }
+    const address = (() => {
+      try {
+        return doc?.location?.href || el.src || el.getAttribute("src") || "about:blank";
+      } catch {
+        return el.src || "about:blank";
+      }
+    })();
+    if (!doc) return `
+
+[iframe (cross-origin, not readable): ${address}]
+
+`;
+    if (ctx.frames >= limits.frameDepth) return `
+
+[iframe (nested too deep, not read): ${address}]
+
+`;
+    stats.frames += 1;
+    const title = collapse(el.title || doc.title);
+    const body2 = doc.body ? block(children(doc.body, { ...ctx, frames: ctx.frames + 1, depth: ctx.depth + 1, shown: true, pre: false })) : "";
+    return keep(`[iframe: ${title ? `${title} (${address})` : address}]
+${body2 || "(no text)"}
+[iframe end]`);
+  };
+  function children(el, ctx) {
+    let out = "";
+    for (const child of childrenOf(el)) {
+      if (over2()) break;
+      out += render(child, ctx);
+    }
+    return out;
+  }
+  function render(node, ctx) {
+    stats.nodes += 1;
+    if (node.nodeType === 3) {
+      if (!ctx.shown) return "";
+      const data = node.data.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "");
+      const text2 = ctx.pre ? data : data.replace(/[\t\n\r ]+/g, " ");
+      chars += text2.length;
+      return text2;
+    }
+    if (node.nodeType !== 1) return "";
+    const el = node;
+    const tag = el.localName;
+    if (SKIP.has(tag) || ctx.depth > limits.depth || over2()) return "";
+    const style = styleOf(el);
+    const display = style.display;
+    if (display === "none" || style.contentVisibility === "hidden") return "";
+    const shown = style.visibility === "visible";
+    const keepsSpace = String(style.whiteSpace || "").startsWith("pre") || style.whiteSpace === "break-spaces";
+    const next = { ...ctx, depth: ctx.depth + 1, shown };
+    if (display === "contents" && !SEMANTIC.test(tag) && !el.matches(ITEM)) return children(el, next);
+    if (style.overflowX !== "visible" || style.overflowY !== "visible") {
+      const box = el.getBoundingClientRect();
+      if (box.width === 0 || box.height === 0) return "";
+    }
+    if (tag === "br") return "\n";
+    if (tag === "hr") return "\n\n---\n\n";
+    if (tag === "img") {
+      const alt = collapse(el.getAttribute("alt"));
+      return shown && alt ? `[image: ${alt}]` : "";
+    }
+    if (tag === "canvas") {
+      const box = el.getBoundingClientRect();
+      return box.width >= 200 && box.height >= 100 ? "\n\n[canvas: drawn content, not readable]\n\n" : "";
+    }
+    if (tag === "iframe" || tag === "frame") {
+      const box = el.getBoundingClientRect();
+      return tag === "iframe" && (box.width < 2 || box.height < 2) ? "" : frame3(el, next);
+    }
+    const found = itemFor(el, style);
+    const mark2 = found ? `[#${found.number}]` : "";
+    if (tag === "input" || tag === "textarea" || tag === "select") {
+      if (found) found.item.name = nameOf2(el, tag === "select" ? "" : el.labels?.[0] ? collapse(el.labels[0].textContent) : "", found.secret);
+      return mark2 ? ` ${mark2} ` : "";
+    }
+    let body2;
+    if (tag === "pre") {
+      const code = shown ? String(el.innerText || el.textContent || "") : "";
+      chars += code.length;
+      body2 = code.trim() ? keep(fenced(code, langOf(el))) : "";
+    } else if (tag === "table") {
+      body2 = tableMarkdown(el, next);
+    } else if (tag === "ul" || tag === "ol") {
+      body2 = list(el, next);
+    } else if (tag === "details" && !el.open) {
+      const summary = [...el.children].find((child) => child.localName === "summary");
+      body2 = summary ? render(summary, next) : "";
+    } else {
+      body2 = children(el, { ...next, pre: keepsSpace });
+    }
+    if (found) found.item.name = nameOf2(el, oneLine(body2), found.secret);
+    const level = /^h([1-6])$/.exec(tag)?.[1] || (el.getAttribute("role") === "heading" ? el.getAttribute("aria-level") || "2" : "");
+    if (level) {
+      const title = oneLine(body2);
+      return title ? `
+
+${"#".repeat(Math.min(6, Number(level) || 2))} ${title}${mark2}
+
+` : mark2;
+    }
+    if (tag === "code" && !ctx.pre) {
+      const code = oneLine(body2);
+      if (!code) return mark2;
+      const ticks = code.includes("`") ? "``" : "`";
+      return `${ticks}${code}${ticks}${mark2}`;
+    }
+    if (tag === "blockquote") {
+      const quoted2 = block(body2);
+      return quoted2 ? keep(quoted2.split("\n").map((line) => line ? `> ${line}` : ">").join("\n")) : "";
+    }
+    const end = body2.trimEnd().length;
+    const marked2 = mark2 ? `${body2.slice(0, end)}${mark2}${body2.slice(end)}` : body2;
+    if (ctx.pre && !BLOCK_DISPLAY.test(display)) return marked2;
+    if (keepsSpace && BLOCK_DISPLAY.test(display) && tag !== "pre") {
+      return keep(expand(marked2).replace(/[ \t]+$/gm, "").replace(/\n{3,}/g, "\n\n").replace(/^\n+|\s+$/g, ""), "");
+    }
+    if (BLOCK_DISPLAY.test(display)) return `
+
+${marked2}
+
+`;
+    if (INLINE_BLOCK.test(display)) return ` ${marked2} `;
+    if (tag === "li") return ` · ${marked2}`;
+    return marked2;
+  }
+  const body = document.body;
+  let text = "";
+  if (body) {
+    text = block(render(body, { depth: 0, frames: 0, shown: true, pre: false })).replace(/\u00a0/g, " ");
+  }
+  if (text.length > limits.chars) {
+    text = text.slice(0, limits.chars);
+    stop ||= `the text passed ${limits.chars} characters`;
+  }
+  const page = {
+    url: location.href,
+    title: document.title,
+    lang: document.documentElement.lang || "",
+    description: document.querySelector('meta[name="description"]')?.content || "",
+    selection: String(getSelection() || "").slice(0, 4e3),
+    format: "markdown",
+    text,
+    items,
+    stats: { ...stats, ms: Math.round(performance.now() - started) }
+  };
+  if (stop) page.truncated = stop;
+  return page;
+}
+var readPageScript = (limits = READ_LIMITS) => `(${readPage})(${JSON.stringify(limits)})`;
+var READ_PAGE_SCRIPT = readPageScript();
+
+// src/client/shared-map.js
+function sharedMap(key, storage = globalThis.localStorage) {
+  const read = (fallback = {}) => {
+    if (!storage) return fallback;
+    try {
+      const value = JSON.parse(storage.getItem(key) ?? "{}");
+      return value !== null && typeof value === "object" && !Array.isArray(value) ? value : {};
+    } catch {
+      return fallback;
+    }
+  };
+  const update = (change, fallback = {}) => {
+    const base = read(fallback);
+    const next = change(base);
+    if (next === base) return next;
+    try {
+      storage?.setItem(key, JSON.stringify(next));
+    } catch {
+    }
+    return next;
+  };
+  return { key, read, update };
+}
+function setEntry(map, id, value) {
+  if (value === void 0) {
+    if (!Object.hasOwn(map, id)) return map;
+    const { [id]: _, ...rest } = map;
+    return rest;
+  }
+  return { ...map, [id]: value };
+}
+function toggleReaction(reactions, key, index, emoji) {
+  const entry = { ...reactions[key] };
+  const list = entry[index] ?? [];
+  entry[index] = list.includes(emoji) ? list.filter((item) => item !== emoji) : [...list, emoji];
+  if (entry[index].length === 0) delete entry[index];
+  const next = { ...reactions };
+  if (Object.keys(entry).length) next[key] = entry;
+  else delete next[key];
+  return next;
+}
+function setUnread(unread, id, value) {
+  if (Boolean(unread[id]) === value) return unread;
+  const next = { ...unread };
+  if (value) next[id] = true;
+  else delete next[id];
+  return next;
+}
+function noteLeft(seen, ids, now2) {
+  const next = { ...seen };
+  for (const id of ids) next[id] = Math.max(Number(next[id]) || 0, now2);
+  return next;
+}
+
+// src/client/storage.js
+var STORAGE = {
+  unread: "ds-bot:unread",
+  reactions: "ds-bot:reactions",
+  seen: "ds-bot:seen",
+  prefs: "ds-bot:prefs",
+  surface: "ds-bot:surface",
+  agentSessions: "ds-bot:agent-sessions",
+  agentForks: "ds-bot:pending-agent-forks",
+  browserWidth: "ds-bot:browser-width",
+  browserImportSource: "ds-bot:browser-import-source",
+  sidebar: "ds-bot:sidebar",
+  browsers: "ds-bot.browser.v2",
+  drafts: "ds-bot:drafts",
+  rescuedDrafts: "ds-bot:rescued-drafts"
+};
+var LEGACY_PREFIXES = ["dsh-bot:", "dsh-bot-team:"];
+var LEGACY_BROWSER_KEYS = ["ds-bot.browser.v1", "dsh-bot.browser.v1"];
+var LEGACY_THEMES = { grok: "mono", celadon: "fei" };
+function legacyKeys(key) {
+  if (key === STORAGE.browsers) return LEGACY_BROWSER_KEYS;
+  const name = key.slice(key.indexOf(":") + 1);
+  return LEGACY_PREFIXES.map((prefix) => `${prefix}${name}`);
+}
+var migrateBrowsers = (storage) => {
+  if (storage.getItem(STORAGE.browsers) !== null) {
+    for (const key of LEGACY_BROWSER_KEYS) storage.removeItem(key);
+    return;
+  }
+  for (const key of LEGACY_BROWSER_KEYS) {
+    try {
+      const value = storage.getItem(key);
+      if (value === null) continue;
+      const previous = JSON.parse(value) ?? {};
+      const tabs = Object.fromEntries(Object.entries(previous).filter(([, page]) => page && typeof page === "object").map(([botId, page]) => {
+        const tab = { id: `v1-${botId}`, url: page.url ?? "", title: page.title ?? "" };
+        return [botId, { tabs: [tab], active: tab.id }];
+      }));
+      storage.setItem(STORAGE.browsers, JSON.stringify(tabs));
+      for (const earlier of LEGACY_BROWSER_KEYS) storage.removeItem(earlier);
+      return;
+    } catch {
+    }
+  }
+};
+function migrateStorage(storage = globalThis.localStorage) {
+  for (const key of Object.values(STORAGE)) {
+    if (key === STORAGE.browsers) continue;
+    for (const legacy of legacyKeys(key)) {
+      try {
+        const value = storage.getItem(legacy);
+        if (value !== null && storage.getItem(key) === null) storage.setItem(key, value);
+        storage.removeItem(legacy);
+      } catch {
+      }
+    }
+  }
+  try {
+    migrateBrowsers(storage);
+  } catch {
+  }
+  try {
+    const prefs = JSON.parse(storage.getItem(STORAGE.prefs) ?? "null");
+    if (prefs && Object.hasOwn(LEGACY_THEMES, prefs.theme ?? "")) {
+      storage.setItem(STORAGE.prefs, JSON.stringify({ ...prefs, theme: LEGACY_THEMES[prefs.theme] }));
+    }
+  } catch {
+  }
+}
+
+// src/client/bot-browsers.js
+var STORE_KEY = STORAGE.browsers;
+var MAX_LIVE = 6;
+var READ_TIMEOUT_MS = 1e4;
+var PREVIEW_TIMEOUT_MS = 3e3;
+var RESIZE_LATER_MS = 200;
+var SEARCH_URL = "https://www.bing.com/search?q=";
+var PREVIEW_SCRIPT = `(() => {
+  const meta = key => document.querySelector('meta[name="' + key + '"],meta[property="' + key + '"]')?.content ?? ''
+  const paragraph = [...document.querySelectorAll('main p, article p, p')].map(node => node.innerText ?? '').find(text => text.trim().length > 40) ?? ''
+  const text = meta('description') || meta('og:description') || paragraph || document.body?.innerText || ''
+  return text.replace(/\\s+/g, ' ').trim().slice(0, 200)
+})()`;
+var EMPTY = { url: "", title: "", favicon: null, loading: false, canGoBack: false, canGoForward: false, error: null, live: false, excerpt: "" };
+var CLASSIC_BROWSER_OWNER = "classic";
+var normalizeGuestUrl = (url) => !url || url === "about:blank" || String(url).startsWith("about:blank#") ? "" : String(url);
+function createAppViewProxy(bridge3, botId, tabId) {
+  const listeners3 = /* @__PURE__ */ new Map();
+  const state = { url: "", title: "", loading: false, canGoBack: false, canGoForward: false };
+  let readyOnce = false;
+  const fire = (name, event = {}) => {
+    for (const listener of listeners3.get(name) ?? []) listener({ type: name, ...event });
+  };
+  return {
+    isAppViewProxy: true,
+    style: {},
+    dataset: {},
+    addEventListener(name, listener, options = {}) {
+      listeners3.set(name, [...listeners3.get(name) ?? [], listener]);
+      options.signal?.addEventListener("abort", () => this.removeEventListener(name, listener), { once: true });
+    },
+    removeEventListener(name, listener) {
+      listeners3.set(name, (listeners3.get(name) ?? []).filter((item) => item !== listener));
+    },
+    setAttribute() {
+    },
+    remove() {
+      void bridge3.views.place(tabId, null, false);
+    },
+    getURL() {
+      return state.url;
+    },
+    getTitle() {
+      return state.title;
+    },
+    isLoading() {
+      return state.loading;
+    },
+    canGoBack() {
+      return state.canGoBack;
+    },
+    canGoForward() {
+      return state.canGoForward;
+    },
+    loadURL(url) {
+      return bridge3.views.navigate(botId, tabId, url);
+    },
+    executeJavaScript(script) {
+      return bridge3.views.read(botId, tabId, script);
+    },
+    goBack() {
+      return bridge3.views.command(botId, tabId, "back");
+    },
+    goForward() {
+      return bridge3.views.command(botId, tabId, "forward");
+    },
+    reload() {
+      return bridge3.views.command(botId, tabId, "reload");
+    },
+    stop() {
+      return bridge3.views.command(botId, tabId, "stop");
+    },
+    focus() {
+      return bridge3.views.focus(botId, tabId);
+    },
+    update(next, { silent = false } = {}) {
+      const wasLoading = state.loading;
+      const prevUrl = state.url;
+      const prevTitle = state.title;
+      Object.assign(state, next);
+      if (silent) {
+        if (!state.loading && state.live !== false) readyOnce = true;
+        return;
+      }
+      if (!state.loading && !readyOnce) {
+        readyOnce = true;
+        fire("dom-ready");
+        return;
+      }
+      if (wasLoading && !state.loading) {
+        fire("did-stop-loading");
+        return;
+      }
+      if (state.url !== prevUrl) fire("did-navigate");
+      else if (state.title !== prevTitle) fire("page-title-updated");
+    }
+  };
+}
+var METADATA_HOST = /^(169\.254\.\d+\.\d+|\[fd00:ec2::254\]|metadata\.google\.internal)$/i;
+var BLOCKED = "Cloud metadata addresses do not open here.";
+var blockedAddress = (url) => URL.canParse(url) && METADATA_HOST.test(new URL(url).hostname);
+function browserAddress(input) {
+  const text = String(input ?? "").trim();
+  if (text === "") return null;
+  if (/^[a-z][a-z\d+.-]*:\/\//i.test(text)) return /^https?:\/\//i.test(text) && URL.canParse(text) ? new URL(text).href : null;
+  if (/^(about|javascript|data|file|blob|chrome|devtools|view-source):/i.test(text)) return null;
+  const host = text.split(/[/?#]/)[0];
+  const local = /^(localhost|127(\.\d+){3}|10(\.\d+){3}|192\.168(\.\d+){2}|172\.(1[6-9]|2\d|3[01])(\.\d+){2}|\[[\da-f:]+\])(:\d+)?$/i.test(host);
+  const looksLikeHost = !/\s/.test(text) && (local || /^[^\s.]+(\.[^\s.]+)+(:\d+)?$/.test(host));
+  if (looksLikeHost && URL.canParse(`http://${text}`)) return new URL(`${local ? "http" : "https"}://${text}`).href;
+  return `${SEARCH_URL}${encodeURIComponent(text)}`;
+}
+function createBotBrowsers({ bridge: bridge3, createSource: createSource2, storage = globalThis.localStorage, document: doc = globalThis.document, guestFactory }) {
+  const views = /* @__PURE__ */ new Map();
+  const owner = /* @__PURE__ */ new Map();
+  const previewing = /* @__PURE__ */ new Set();
+  const tabs = createSource2({});
+  const pages = createSource2({});
+  const holds = createSource2({});
+  const store = sharedMap(STORE_KEY, storage);
+  let saved = store.read();
+  const seen = /* @__PURE__ */ new Set();
+  let layer;
+  let shown = null;
+  let rect = null;
+  let visible = false;
+  let resizeLater = 0;
+  let disposed = false;
+  let serial2 = 0;
+  const makeGuest = guestFactory ?? (bridge3.views ? ({ botId, tabId }) => ({ element: createAppViewProxy(bridge3, botId, tabId), appView: true }) : ({ document: document2 }) => ({ element: document2.createElement("webview"), appView: false }));
+  const appViewEvents = bridge3.views?.subscribe?.((change) => {
+    const { botId, tabId } = change ?? {};
+    if (!botId || !tabId) return;
+    if (change.type === "closed") {
+      const entry2 = views.get(tabId);
+      entry2?.stop();
+      views.delete(tabId);
+      owner.delete(tabId);
+      tabs.set((snapshot) => {
+        const current2 = snapshot[botId];
+        if (!current2) return snapshot;
+        const ids = current2.ids.filter((id) => id !== tabId);
+        if (ids.length === 0) {
+          const next = { ...snapshot };
+          delete next[botId];
+          return next;
+        }
+        return { ...snapshot, [botId]: { ids, active: current2.active === tabId ? ids.at(-1) : current2.active } };
+      });
+      pages.set((snapshot) => {
+        const { [tabId]: _, ...rest } = snapshot;
+        return rest;
+      });
+      persist(botId);
+      return;
+    }
+    if (!owner.has(tabId)) owner.set(tabId, botId);
+    if (change.type === "created") {
+      ensureTabs(botId);
+      tabs.set((snapshot) => {
+        const own = snapshot[botId] ?? { ids: [], active: null };
+        if (own.ids.includes(tabId)) return snapshot;
+        return { ...snapshot, [botId]: { ids: [...own.ids, tabId], active: tabId } };
+      });
+      publish2(tabId, { url: normalizeGuestUrl(change.url), title: change.title ?? "", live: true });
+      persist(botId);
+      void open(tabId);
+    }
+    const cleanChange = "url" in change ? { ...change, url: normalizeGuestUrl(change.url) } : change;
+    const entry = views.get(tabId);
+    if (entry?.appView) {
+      const wasLoading = entry.element.isLoading();
+      const prevUrl = entry.element.getURL();
+      entry.botAttached = cleanChange.botAttached === true;
+      entry.ready = cleanChange.live !== false && cleanChange.loading !== true;
+      entry.element.update(cleanChange, { silent: true });
+      if (entry.ready) {
+        observe(entry, cleanChange);
+        const nextUrl = entry.element.getURL();
+        if (wasLoading || nextUrl !== prevUrl || entry.previewedUrl !== nextUrl) {
+          void preview(tabId);
+        }
+      } else {
+        publish2(tabId, cleanChange);
+      }
+      return;
+    }
+    publish2(tabId, cleanChange);
+  });
+  const savedTab = (botId, tabId) => saved[botId]?.tabs?.find((entry) => entry.id === tabId);
+  const publish2 = (tabId, patch) => pages.set((state) => {
+    const botId = owner.get(tabId);
+    return { ...state, [tabId]: { ...EMPTY, ...savedTab(botId, tabId), ...state[tabId], ...patch } };
+  });
+  const save = (botId, entry) => {
+    saved = store.update((stored) => setEntry(stored, botId, entry), saved);
+  };
+  const persist = (botId) => {
+    const state = tabs.getSnapshot()[botId];
+    const snapshot = pages.getSnapshot();
+    const next = state && {
+      tabs: state.ids.map((id) => ({ id, url: snapshot[id]?.url ?? "", title: snapshot[id]?.title ?? "" })),
+      active: state.active
+    };
+    if (JSON.stringify(saved[botId] ?? null) === JSON.stringify(next ?? null)) return;
+    save(botId, next);
+  };
+  const ensureTabs = (botId) => {
+    if (tabs.getSnapshot()[botId] !== void 0) return;
+    const entries2 = saved[botId]?.tabs ?? [];
+    const ids = entries2.map((entry) => entry.id);
+    const active = ids.includes(saved[botId]?.active) ? saved[botId].active : ids.at(-1) ?? null;
+    for (const entry of entries2) owner.set(entry.id, botId);
+    tabs.set((state) => ({ ...state, [botId]: { ids, active } }));
+    for (const entry of entries2) publish2(entry.id, { url: entry.url ?? "", title: entry.title ?? "", live: false });
+  };
+  const ensureLayer = () => {
+    if (layer?.isConnected) return layer;
+    layer = doc.createElement("div");
+    layer.className = "bt-browser-layer";
+    Object.assign(layer.style, {
+      position: "fixed",
+      top: "0",
+      left: "0",
+      width: "0",
+      height: "0",
+      zIndex: "41",
+      pointerEvents: "none",
+      webkitAppRegion: "initial"
+    });
+    doc.body.append(layer);
+    return layer;
+  };
+  const place = (entry) => {
+    const box = rect ?? { left: 0, top: 0, width: 800, height: 600 };
+    const onScreen = shown === entry.tabId && visible && Boolean(rect);
+    if (entry.appView) {
+      void bridge3.views.place(entry.tabId, box, onScreen);
+      return;
+    }
+    Object.assign(entry.element.style, {
+      left: `${box.left}px`,
+      top: `${box.top}px`,
+      width: `${box.width}px`,
+      height: `${box.height}px`,
+      visibility: onScreen ? "visible" : "hidden",
+      pointerEvents: onScreen ? "auto" : "none"
+    });
+  };
+  async function preview(tabId) {
+    const entry = views.get(tabId);
+    const url = entry?.element.getURL() ?? "";
+    if (entry === void 0 || !entry.ready || !/^https?:/i.test(url) || previewing.has(tabId)) return false;
+    previewing.add(tabId);
+    let timer2;
+    const timeout = new Promise((resolve2) => {
+      timer2 = setTimeout(() => resolve2(""), PREVIEW_TIMEOUT_MS);
+    });
+    try {
+      const excerpt = await Promise.race([entry.element.executeJavaScript(PREVIEW_SCRIPT), timeout]);
+      if (typeof excerpt !== "string" || excerpt === "" || views.get(tabId) !== entry) return false;
+      entry.previewedUrl = url;
+      publish2(tabId, { excerpt });
+      return true;
+    } catch {
+      return false;
+    } finally {
+      clearTimeout(timer2);
+      previewing.delete(tabId);
+    }
+  }
+  const observe = (entry, extra) => {
+    const { element } = entry;
+    if (!entry.ready) return;
+    const rawUrl = element.getURL();
+    if (rawUrl === "about:blank" || rawUrl.startsWith("about:blank#")) return;
+    const url = normalizeGuestUrl(rawUrl);
+    if (entry.fresh) {
+      element.clearHistory();
+      entry.fresh = false;
+    }
+    const title = element.getTitle();
+    const safeExtra = extra && "url" in extra ? { ...extra, url: normalizeGuestUrl(extra.url) } : extra;
+    publish2(entry.tabId, { ...safeExtra, url, title, loading: element.isLoading(), canGoBack: element.canGoBack(), canGoForward: element.canGoForward(), live: extra?.live ?? true });
+    persist(entry.botId);
+  };
+  async function create(tabId) {
+    const botId = owner.get(tabId);
+    const guest = await makeGuest({ bridge: bridge3, document: doc, botId, tabId });
+    const pending = pages.getSnapshot()[tabId]?.url || savedTab(botId, tabId)?.url;
+    const reservation = guest.appView ? void 0 : await bridge3.acquire(`bot:${botId}`);
+    if (disposed) {
+      if (reservation) await bridge3.release(reservation.lease).catch(() => {
+      });
+      else await bridge3.views.close(botId, tabId).catch(() => {
+      });
+      return void 0;
+    }
+    if (guest.appView) await bridge3.views.create(botId, tabId, pending ?? "");
+    const element = guest.element;
+    element.dataset.sidebarBrowserFrame = "webview";
+    Object.assign(element.style, { position: "fixed", display: "flex", border: "0", pointerEvents: "auto", background: "#fff" });
+    element.dataset.btBrowser = tabId;
+    if (!guest.appView) {
+      element.setAttribute("name", reservation.lease);
+      element.setAttribute("partition", reservation.partition);
+      element.setAttribute("allowpopups", "");
+      element.setAttribute("src", `about:blank#${reservation.lease}`);
+    }
+    const entry = { botId, tabId, element, lease: reservation?.lease, appView: guest.appView, botAttached: false, ready: false, fresh: !guest.appView, pending: guest.appView ? void 0 : pending, usedAt: Date.now() };
+    const lifetime = new AbortController();
+    entry.stop = () => lifetime.abort();
+    const { signal } = lifetime;
+    if (!guest.appView) {
+      const unsubscribe = bridge3.onOpenRequested(reservation.lease, (url) => void openTab(botId, url));
+      signal.addEventListener("abort", unsubscribe, { once: true });
+    }
+    element.addEventListener("dom-ready", () => {
+      entry.ready = true;
+      observe(entry);
+      if (entry.pending) {
+        const url = entry.pending;
+        entry.pending = void 0;
+        void element.loadURL(url).catch(() => {
+        });
+      }
+    }, { signal });
+    for (const name of ["did-navigate", "did-navigate-in-page", "did-start-loading", "did-stop-loading", "page-title-updated"]) {
+      element.addEventListener(name, () => observe(entry), { signal });
+    }
+    element.addEventListener("did-stop-loading", () => {
+      void preview(tabId);
+    }, { signal });
+    element.addEventListener("page-favicon-updated", (event) => {
+      const favicon = event.favicons?.[0];
+      if (typeof favicon === "string" && favicon.startsWith("data:")) publish2(tabId, { favicon });
+    }, { signal });
+    element.addEventListener("did-start-navigation", (event) => {
+      if (!event.isMainFrame) return;
+      if (blockedAddress(event.url)) {
+        element.stop();
+        publish2(tabId, { loading: false, error: BLOCKED });
+        return;
+      }
+      publish2(tabId, { loading: true, error: null });
+    }, { signal });
+    element.addEventListener("did-fail-load", (event) => {
+      if (event.isMainFrame && event.errorCode !== -3) publish2(tabId, { loading: false, error: event.errorDescription || `Error ${event.errorCode}` });
+    }, { signal });
+    element.addEventListener("render-process-gone", () => {
+      if (views.get(tabId) === void 0) return;
+      void release(tabId);
+      publish2(tabId, { loading: false, error: "The page crashed." });
+    }, { signal });
+    views.set(tabId, entry);
+    if (!guest.appView) ensureLayer().append(element);
+    place(entry);
+    publish2(tabId, { live: true, loading: Boolean(entry.pending) });
+    if (guest.appView) {
+      const state = (await bridge3.views.sync(botId)).find((view) => view.tabId === tabId);
+      if (state) {
+        const cleanState = "url" in state ? { ...state, url: normalizeGuestUrl(state.url) } : state;
+        entry.botAttached = cleanState.botAttached === true;
+        if (cleanState.live === false) {
+          entry.ready = false;
+          element.update(cleanState, { silent: true });
+          publish2(tabId, cleanState);
+        } else {
+          element.update(cleanState);
+        }
+      }
+    }
+    return entry;
+  }
+  const opening = /* @__PURE__ */ new Map();
+  function open(tabId) {
+    const entry = views.get(tabId);
+    if (entry) return Promise.resolve(entry);
+    let job = opening.get(tabId);
+    if (job === void 0) {
+      job = create(tabId).catch((error) => {
+        console.warn("[ds-bot] browser acquire", error);
+        publish2(tabId, { loading: false, error: String(error?.message ?? error) });
+        return void 0;
+      }).finally(() => opening.delete(tabId));
+      opening.set(tabId, job);
+      void job.then(() => trim());
+    }
+    return job;
+  }
+  function trim() {
+    const idle = [...views.values()].filter((entry) => !entry.appView && !entry.botAttached && entry.tabId !== shown).sort((a, b2) => a.usedAt - b2.usedAt);
+    while ([...views.values()].filter((entry) => !entry.appView).length > MAX_LIVE && idle.length > 0) void release(idle.shift().tabId);
+  }
+  async function release(tabId) {
+    const entry = views.get(tabId);
+    if (entry === void 0) return;
+    if (entry.appView) {
+      await bridge3.views.place(tabId, rect ?? { left: 0, top: 0, width: 800, height: 600 }, false);
+      return;
+    }
+    views.delete(tabId);
+    entry.stop();
+    entry.element.remove();
+    publish2(tabId, { live: false, loading: false });
+    await bridge3.release(entry.lease).catch((error) => console.warn("[ds-bot] browser release", error));
+  }
+  function openTab(botId, url) {
+    ensureTabs(botId);
+    const tabId = `t${Date.now().toString(36)}-${++serial2}`;
+    owner.set(tabId, botId);
+    tabs.set((state) => {
+      const own = state[botId] ?? { ids: [], active: null };
+      return { ...state, [botId]: { ids: [...own.ids, tabId], active: tabId } };
+    });
+    publish2(tabId, { url: "", title: "", live: false });
+    if (typeof url === "string" && url !== "") void navigate(tabId, url);
+    persist(botId);
+    return tabId;
+  }
+  async function closeTab(botId, tabId) {
+    const state = tabs.getSnapshot()[botId];
+    if (state === void 0 || !state.ids.includes(tabId)) return;
+    await opening.get(tabId)?.catch(() => {
+    });
+    if (shown === tabId) await show2(null);
+    if (views.get(tabId)?.appView) {
+      await bridge3.views.close(botId, tabId);
+      views.get(tabId)?.stop();
+      views.delete(tabId);
+    } else await release(tabId);
+    tabs.set((snapshot) => {
+      const current2 = snapshot[botId];
+      if (current2 === void 0 || !current2.ids.includes(tabId)) return snapshot;
+      const at2 = current2.ids.indexOf(tabId);
+      const ids = current2.ids.filter((id) => id !== tabId);
+      const active = current2.active === tabId ? ids[Math.min(at2, ids.length - 1)] ?? null : current2.active;
+      const next = { ...snapshot };
+      if (ids.length === 0) delete next[botId];
+      else next[botId] = { ids, active };
+      return next;
+    });
+    owner.delete(tabId);
+    pages.set((snapshot) => {
+      if (snapshot[tabId] === void 0) return snapshot;
+      const { [tabId]: _, ...rest } = snapshot;
+      return rest;
+    });
+    persist(botId);
+  }
+  function activate(botId, tabId) {
+    ensureTabs(botId);
+    const state = tabs.getSnapshot()[botId];
+    if (state === void 0 || !state.ids.includes(tabId) || state.active === tabId) return;
+    tabs.set((snapshot) => ({ ...snapshot, [botId]: { ...state, active: tabId } }));
+    persist(botId);
+  }
+  const activeTab = (botId) => tabs.getSnapshot()[botId]?.active ?? null;
+  async function show2(tabId, box = null) {
+    if (tabId !== null && tabId === shown && visible && box !== null) {
+      rect = box;
+      const entry2 = views.get(tabId);
+      if (entry2) place(entry2);
+      clearTimeout(resizeLater);
+      resizeLater = setTimeout(() => {
+        for (const other of views.values()) place(other);
+      }, RESIZE_LATER_MS);
+      return;
+    }
+    shown = tabId;
+    if (box) rect = box;
+    visible = tabId !== null && box !== null;
+    for (const entry2 of views.values()) place(entry2);
+    if (tabId === null) return;
+    if (box === null && !views.has(tabId)) {
+      const knownUrl = normalizeGuestUrl(pages.getSnapshot()[tabId]?.url || savedTab(owner.get(tabId), tabId)?.url);
+      if (!knownUrl) return;
+    }
+    const entry = await open(tabId);
+    if (entry === void 0 || shown !== tabId) return;
+    entry.usedAt = Date.now();
+    place(entry);
+  }
+  async function navigate(tabId, input) {
+    const url = browserAddress(input);
+    if (url === null || blockedAddress(url)) {
+      publish2(tabId, { error: url === null ? "Only http and https addresses open here." : BLOCKED });
+      return false;
+    }
+    const entry = await open(tabId);
+    if (entry === void 0) return false;
+    publish2(tabId, { url, loading: true, error: null });
+    persist(owner.get(tabId));
+    if (!entry.ready) entry.pending = url;
+    else void entry.element.loadURL(url).catch(() => {
+    });
+    return true;
+  }
+  async function forget(botId) {
+    ensureTabs(botId);
+    for (const tabId of tabs.getSnapshot()[botId]?.ids ?? []) {
+      await opening.get(tabId)?.catch(() => {
+      });
+      if (shown === tabId) await show2(null);
+      if (views.get(tabId)?.appView) {
+        await bridge3.views.close(botId, tabId);
+        views.get(tabId)?.stop();
+        views.delete(tabId);
+      } else await release(tabId);
+      owner.delete(tabId);
+      pages.set((snapshot) => {
+        if (snapshot[tabId] === void 0) return snapshot;
+        const { [tabId]: _, ...rest } = snapshot;
+        return rest;
+      });
+    }
+    tabs.set((snapshot) => {
+      if (snapshot[botId] === void 0) return snapshot;
+      const { [botId]: _, ...rest } = snapshot;
+      return rest;
+    });
+    save(botId, void 0);
+    seen.delete(botId);
+    await bridge3.forget?.(`bot:${botId}`)?.catch((error) => console.warn("[ds-bot] browser forget", error));
+  }
+  return {
+    tabs,
+    pages,
+    holds,
+    setHolds(value) {
+      holds.set(value && typeof value === "object" ? value : {});
+    },
+    /** Restore a Bot's saved strip (or an empty one) so the panel can render it. */
+    ensureTabs,
+    openTab,
+    closeTab,
+    activate,
+    preview,
+    show: show2,
+    navigate,
+    command(tabId, name) {
+      const entry = views.get(tabId);
+      if (!entry?.ready) return;
+      if (name === "back" && entry.element.canGoBack()) entry.element.goBack();
+      else if (name === "forward" && entry.element.canGoForward()) entry.element.goForward();
+      else if (name === "reload") entry.element.reload();
+      else if (name === "stop") entry.element.stop();
+    },
+    focus(tabId) {
+      views.get(tabId)?.element.focus();
+    },
+    /** Pages a read can reach: each Bot's active tab, live and showing a document. */
+    openPages() {
+      const open2 = {};
+      const snapshot = pages.getSnapshot();
+      for (const [botId, state] of Object.entries(tabs.getSnapshot())) {
+        if (botId === CLASSIC_BROWSER_OWNER) continue;
+        const tabId = state.active;
+        const entry = tabId ? views.get(tabId) : void 0;
+        const page = tabId ? snapshot[tabId] : void 0;
+        const url = normalizeGuestUrl(page?.url);
+        if (entry?.ready && page?.live !== false && url) open2[botId] = { url, title: page.title };
+      }
+      return open2;
+    },
+    /** A Bot's read reaches its active tab. */
+    async read(botId) {
+      const tabId = activeTab(botId);
+      const entry = tabId ? views.get(tabId) : void 0;
+      if (!entry?.ready) throw new Error("This Bot has no browser page open.");
+      let timer2;
+      const timeout = new Promise((_, reject) => {
+        timer2 = setTimeout(() => reject(new Error("The page took too long to read.")), READ_TIMEOUT_MS);
+      });
+      try {
+        return await Promise.race([entry.element.executeJavaScript(READ_PAGE_SCRIPT), timeout]);
+      } finally {
+        clearTimeout(timer2);
+      }
+    },
+    noteRead(botId) {
+      const tabId = activeTab(botId);
+      if (tabId) publish2(tabId, { readAt: Date.now() });
+    },
+    release,
+    forget,
+    /** Forget every Bot outside `botIds`, as when Bots were deleted from another window. */
+    retain(botIds) {
+      const keep = new Set(botIds);
+      const known = /* @__PURE__ */ new Set([...Object.keys(tabs.getSnapshot()), ...Object.keys(saved), ...owner.values(), ...seen]);
+      for (const entry of views.values()) known.add(entry.botId);
+      for (const botId of keep) seen.add(botId);
+      return Promise.all([...known].filter((botId) => !keep.has(botId)).map(forget));
+    },
+    dispose() {
+      disposed = true;
+      clearTimeout(resizeLater);
+      for (const entry of views.values()) {
+        if (entry.appView) void bridge3.views.place(entry.tabId, rect ?? { left: 0, top: 0, width: 800, height: 600 }, false);
+        else void release(entry.tabId);
+      }
+      appViewEvents?.();
+      layer?.remove();
+    }
+  };
+}
+var POLL_TIMEOUT_MS = 8e3;
+function serveBrowserReads({ browsers, post, clientId = globalThis.crypto.randomUUID(), retryMs = 1e3 }) {
+  let stopped = false;
+  let poll;
+  let stopBackoff;
+  let reported = "";
+  const answered = /* @__PURE__ */ new Map();
+  const answer = async ({ id, botId }) => {
+    let job = answered.get(id);
+    if (job === void 0) {
+      job = (async () => {
+        try {
+          const result = { id, ok: true, page: await browsers.read(botId) };
+          browsers.noteRead(botId);
+          return result;
+        } catch (error) {
+          return { id, ok: false, error: error instanceof Error ? error.message : String(error) };
+        }
+      })();
+      answered.set(id, job);
+      if (answered.size > 200) answered.delete(answered.keys().next().value);
+    }
+    await post("browser-result", await job).catch((error) => console.warn("[ds-bot] browser result", error));
+  };
+  const loop2 = async () => {
+    let failures = 0;
+    while (!stopped) {
+      const current2 = poll = new AbortController();
+      const open = browsers.openPages();
+      reported = JSON.stringify(open);
+      let expired2 = false;
+      const timeout = setTimeout(() => {
+        expired2 = true;
+        current2.abort();
+      }, POLL_TIMEOUT_MS);
+      try {
+        const response = await post("browser-wait", { clientId, open }, current2.signal);
+        browsers.setHolds?.(response?.holds);
+        failures = 0;
+        const requests = Array.isArray(response) ? response : response?.requests;
+        for (const request of Array.isArray(requests) ? requests : []) void answer(request);
+        continue;
+      } catch (error) {
+        if (stopped) return;
+        if (current2.signal.aborted && !expired2 && error?.code !== "HTTP_503") continue;
+        failures += 1;
+      } finally {
+        clearTimeout(timeout);
+      }
+      await new Promise((resolve2) => {
+        const timer2 = setTimeout(resolve2, Math.min(3e4, retryMs * 2 ** Math.min(failures, 5)));
+        stopBackoff = () => {
+          clearTimeout(timer2);
+          resolve2();
+        };
+      });
+      stopBackoff = void 0;
+    }
+  };
+  const offPages = browsers.pages.subscribe(() => {
+    if (JSON.stringify(browsers.openPages()) !== reported) poll?.abort();
+  });
+  void loop2();
+  return () => {
+    stopped = true;
+    offPages();
+    poll?.abort();
+    stopBackoff?.();
+  };
+}
+
+// src/shared/mentions.js
+var ALL_WORDS = ["all", "everyone", "所有人", "全体"];
+var USER_NAMES = ["user", "you"];
+var speakerOf = (line) => line.botId !== void 0 && USER_NAMES.includes(String(line.who ?? "").trim().toLowerCase()) ? `Bot "${line.who}"` : line.who;
+var NAME_GOES_ON = /^(?:[a-z0-9_\-/\\]|\.[a-z0-9_-])/i;
+var ADDRESS_BEFORE = /[a-z0-9_./]/i;
+var LITERAL = /```[\s\S]*?(?:```|$)|`[^`\n]*`|\[[^\]\n]*\]\([^)\s]*(?:\s+(?:"[^"\n]*"|'[^'\n]*'))?\)/g;
+var fitsAt = (text, at2, word) => text.slice(at2, at2 + word.length).toLowerCase() === word.toLowerCase() && !NAME_GOES_ON.test(text.slice(at2 + word.length));
+var overlaps = (spans, start, end) => spans.some((span) => start < span.end && span.start < end);
+function nameProblem(name) {
+  const text = String(name ?? "").trim();
+  if (text === "") return "A Bot needs a name";
+  if (/[@`\r\n]/.test(text)) return "A Bot name cannot contain @, ` or a line break";
+  if (ALL_WORDS.includes(text.toLowerCase())) return `"${text}" calls everyone in a group, so it cannot be a Bot name`;
+  if (USER_NAMES.includes(text.toLowerCase())) return `"${text}" stands for the user in a chat, so it cannot be a Bot name`;
+  return void 0;
+}
+function referenceSpans(text, labels2 = []) {
+  const spans = [];
+  for (const label of [...labels2].sort((a, b2) => b2.length - a.length)) {
+    const mention = `@${label}`;
+    for (let at2 = text.indexOf(mention); at2 !== -1; at2 = text.indexOf(mention, at2 + 1)) {
+      const end = at2 + mention.length;
+      if (at2 > 0 && ADDRESS_BEFORE.test(text[at2 - 1]) || NAME_GOES_ON.test(text.slice(end)) || overlaps(spans, at2, end)) continue;
+      spans.push({ start: at2, end, label });
+      break;
+    }
+  }
+  return spans.sort((a, b2) => a.start - b2.start);
+}
+function mentionSpans(text, bots, { references = [] } = {}) {
+  const value = String(text ?? "");
+  const skip = [
+    ...[...value.matchAll(LITERAL)].map((match) => ({ start: match.index, end: match.index + match[0].length })),
+    ...referenceSpans(value, references)
+  ];
+  const byLength = bots.filter((bot) => bot?.name).sort((a, b2) => b2.name.length - a.name.length);
+  const spans = [];
+  for (let at2 = value.indexOf("@"); at2 !== -1; at2 = value.indexOf("@", at2 + 1)) {
+    if (at2 > 0 && ADDRESS_BEFORE.test(value[at2 - 1]) || overlaps(skip, at2, at2 + 1)) continue;
+    const bot = byLength.find((candidate) => fitsAt(value, at2 + 1, candidate.name));
+    const all = bot ? void 0 : ALL_WORDS.find((word) => fitsAt(value, at2 + 1, word));
+    if (!bot && !all) continue;
+    const end = at2 + 1 + (bot ? bot.name.length : all.length);
+    spans.push(bot ? { start: at2, end, bot } : { start: at2, end, all: true });
+    at2 = end - 1;
+  }
+  return spans;
+}
+function historicalMentionSpans(text, bots, time, options) {
+  if (!Number.isFinite(time)) return mentionSpans(text, bots, options);
+  const names = [];
+  for (const bot of bots) {
+    if (!bot || Number.isFinite(bot.createdAt) && bot.createdAt > time) continue;
+    const prior = bot.mentionNames?.find((entry) => time < entry.until);
+    names.push(prior ? { name: prior.name, bot } : { name: bot.name, bot });
+  }
+  return mentionSpans(text, names, options).map((span) => span.bot ? { ...span, bot: span.bot.bot, renamed: span.bot.name !== span.bot.bot.name } : span);
+}
+var captureMentionRefs = (text, bots, options) => mentionSpans(text, bots, options).flatMap(({ start, end, bot }) => bot ? [{ start, end, botId: bot.id }] : []);
+var sliceMentionRefs = (refs, start, end) => refs?.flatMap((ref) => ref.start >= start && ref.end <= end ? [{ ...ref, start: ref.start - start, end: ref.end - start }] : []);
+function resolvedMentionSpans(text, bots, time, { references = [], refs } = {}) {
+  if (refs === void 0) return historicalMentionSpans(text, bots, time, { references });
+  const skip = referenceSpans(text, references);
+  return refs.flatMap(({ start, end, botId }) => {
+    if (end > text.length || text[start] !== "@" || overlaps(skip, start, end)) return [];
+    const bot = bots.find((item) => item?.id === botId);
+    return bot ? [{ start, end, bot, renamed: true }] : [];
+  });
+}
+
+// src/shared/assistant-text.js
+var DSML_CLOSING_TAG = /<\/DSML\s+(?:invoke|calls)\s*>/i;
+var DSML_EDGE_TOP = /^(?:[ \t]*<\/DSML\s+(?:invoke|calls)\s*>[ \t]*(?:\r?\n|$))+/i;
+var DSML_EDGE_END = /(?:\r?\n[ \t]*<\/DSML\s+(?:invoke|calls)\s*>[ \t]*)+$/i;
+var DSML_TAG_LINE = /\r?\n[ \t]*<\/DSML\s+(?:invoke|calls)\s*>[ \t]*(?=\r?\n)/gi;
+var DSML_TAG_INLINE = /[ \t]*<\/DSML\s+(?:invoke|calls)\s*>[ \t]*/gi;
+var stripLongNote = (text) => typeof text === "string" ? text.replace(/^\[A long message: \d+ characters\.[^\]\n]*\]\n/, "") : "";
+var stripToolCallTags = (text) => {
+  const value = String(text ?? "");
+  if (!DSML_CLOSING_TAG.test(value)) return value;
+  return value.replace(DSML_EDGE_TOP, "").replace(DSML_EDGE_END, "").replace(DSML_TAG_LINE, "").replace(DSML_TAG_INLINE, (match, offset, whole2) => {
+    const before = offset > 0 ? whole2[offset - 1] : "";
+    const after = whole2[offset + match.length] ?? "";
+    return before && after && !/\s/.test(before) && !/\s/.test(after) ? " " : "";
+  });
+};
+
+// src/client/text.js
+var MENTION_ORIGIN = "https://bots.local/";
+function linkMentions(text, bots, selfId, time, refs) {
+  if (!text || !text.includes("@")) return text;
+  let out = "";
+  let cursor = 0;
+  for (const span of resolvedMentionSpans(text, bots, time, { refs })) {
+    if (!span.bot || span.bot.id === selfId) continue;
+    const label = span.renamed ? span.bot.name : text.slice(span.start + 1, span.end);
+    out += `${text.slice(cursor, span.start)}[${label.replace(/[[\]\\]/g, "\\$&")}](${MENTION_ORIGIN}${span.bot.id})`;
+    cursor = span.end;
+  }
+  return cursor === 0 ? text : out + text.slice(cursor);
+}
+var DRIVE_BACKSLASH_PATH = /^[A-Za-z]:\\/;
+var isEscaped = (text, index) => {
+  let slashes = 0;
+  for (let i = index - 1; i >= 0 && text[i] === "\\"; i -= 1) slashes += 1;
+  return (slashes & 1) === 1;
+};
+var lineEnd = (text, from) => {
+  const nl = text.indexOf("\n", from);
+  return nl === -1 ? text.length : nl + 1;
+};
+var isBlankLine = (text, start, end) => /^[ \t]*\r?\n?$/.test(text.slice(start, end));
+function fenceOpen(line) {
+  const match = /^[ ]{0,3}(`{3,}|~{3,})([^\r\n]*)\r?\n?$/.exec(line);
+  if (!match) return null;
+  const marker = match[1];
+  if (marker[0] === "`" && match[2].includes("`")) return null;
+  return { char: marker[0], length: marker.length };
+}
+function fenceClose(line, fence) {
+  const match = /^[ ]{0,3}(`{3,}|~{3,})[ \t]*\r?\n?$/.exec(line);
+  return Boolean(match && match[1][0] === fence.char && match[1].length >= fence.length);
+}
+function findCodeSpanEnd(text, from, ticks) {
+  let i = from;
+  while (i < text.length) {
+    if (text[i] === "\n") {
+      const next = i + 1;
+      const nextEnd = lineEnd(text, next);
+      if (next < text.length && isBlankLine(text, next, nextEnd)) return -1;
+      i = next;
+      continue;
+    }
+    if (text[i] === "`") {
+      let end = i;
+      while (end < text.length && text[end] === "`") end += 1;
+      if (end - i === ticks) return end;
+      i = end;
+      continue;
+    }
+    i += 1;
+  }
+  return -1;
+}
+function skipLinkWs(text, from) {
+  let i = from;
+  while (i < text.length && (text[i] === " " || text[i] === "	")) i += 1;
+  if (text[i] === "\r" && text[i + 1] === "\n") i += 2;
+  else if (text[i] === "\n") i += 1;
+  else return i;
+  while (i < text.length && (text[i] === " " || text[i] === "	")) i += 1;
+  return i;
+}
+function skipOptionalTitleAndClose(text, from) {
+  let i = skipLinkWs(text, from);
+  if (i >= text.length) return -1;
+  if (text[i] === ")") return i + 1;
+  const open = text[i];
+  if (open !== '"' && open !== "'" && open !== "(") return -1;
+  if (i === from) return -1;
+  const close = open === "(" ? ")" : open;
+  i += 1;
+  while (i < text.length) {
+    const ch = text[i];
+    if (ch === "\\" && i + 1 < text.length) {
+      i += 2;
+      continue;
+    }
+    if (ch === "\n") {
+      const nextEnd = lineEnd(text, i + 1);
+      if (i + 1 < text.length && isBlankLine(text, i + 1, nextEnd)) return -1;
+      i += 1;
+      continue;
+    }
+    if (open === "(" && ch === "(") return -1;
+    if (ch === close) {
+      const after = skipLinkWs(text, i + 1);
+      return text[after] === ")" ? after + 1 : -1;
+    }
+    i += 1;
+  }
+  return -1;
+}
+function normalizeFileLinks(text) {
+  if (typeof text !== "string" || !text.includes("](") || !text.includes("\\")) return text;
+  let out = "";
+  let cursor = 0;
+  let i = 0;
+  let atLineStart = true;
+  let canIndentCode = true;
+  let fence = null;
+  while (i < text.length) {
+    if (atLineStart) {
+      const end = lineEnd(text, i);
+      const line = text.slice(i, end);
+      if (fence !== null) {
+        if (fenceClose(line, fence)) fence = null;
+        i = end;
+        canIndentCode = false;
+        continue;
+      }
+      if (isBlankLine(text, i, end)) {
+        i = end;
+        canIndentCode = true;
+        continue;
+      }
+      const opened = fenceOpen(line);
+      if (opened !== null) {
+        fence = opened;
+        i = end;
+        canIndentCode = false;
+        continue;
+      }
+      if (canIndentCode && /^(?: {4}|\t)/.test(line)) {
+        i = end;
+        continue;
+      }
+      atLineStart = false;
+      canIndentCode = false;
+    }
+    const ch = text[i];
+    if (ch === "\n") {
+      atLineStart = true;
+      i += 1;
+      continue;
+    }
+    if (ch === "`" && !isEscaped(text, i)) {
+      let ticksEnd = i;
+      while (ticksEnd < text.length && text[ticksEnd] === "`") ticksEnd += 1;
+      const spanEnd = findCodeSpanEnd(text, ticksEnd, ticksEnd - i);
+      if (spanEnd !== -1) {
+        i = spanEnd;
+        atLineStart = text[i - 1] === "\n";
+        continue;
+      }
+      i = ticksEnd;
+      continue;
+    }
+    if (ch === "]" && text[i + 1] === "(" && !isEscaped(text, i)) {
+      const destStart = skipLinkWs(text, i + 2);
+      let destInnerStart = destStart;
+      let destInnerEnd = -1;
+      let afterDest = -1;
+      if (text[destStart] === "<") {
+        destInnerStart = destStart + 1;
+        let j = destInnerStart;
+        while (j < text.length && text[j] !== ">" && text[j] !== "\n" && text[j] !== "\r") {
+          if (text[j] === "\\" && j + 1 < text.length && !DRIVE_BACKSLASH_PATH.test(text.slice(destInnerStart, destInnerStart + 3))) {
+            j += 2;
+            continue;
+          }
+          j += 1;
+        }
+        if (text[j] === ">") {
+          destInnerEnd = j;
+          afterDest = j + 1;
+        }
+      } else {
+        const isWinDrive = DRIVE_BACKSLASH_PATH.test(text.slice(destStart, destStart + 3));
+        let j = destStart;
+        let depth = 0;
+        while (j < text.length) {
+          const c = text[j];
+          if (c === " " || c === "	" || c === "\n" || c === "\r") break;
+          if (!isWinDrive && c === "\\" && j + 1 < text.length) {
+            j += 2;
+            continue;
+          }
+          if (c === "(") depth += 1;
+          else if (c === ")") {
+            if (depth === 0) break;
+            depth -= 1;
+          }
+          j += 1;
+        }
+        if (j > destStart && depth === 0) {
+          destInnerEnd = j;
+          afterDest = j;
+        }
+      }
+      if (afterDest !== -1) {
+        const linkEnd = skipOptionalTitleAndClose(text, afterDest);
+        if (linkEnd !== -1) {
+          const dest = text.slice(destInnerStart, destInnerEnd);
+          if (DRIVE_BACKSLASH_PATH.test(dest)) {
+            out += text.slice(cursor, destInnerStart) + dest.replace(/\\/g, "/");
+            cursor = destInnerEnd;
+          }
+          i = linkEnd;
+          atLineStart = text[i - 1] === "\n";
+          continue;
+        }
+      }
+    }
+    i += 1;
+  }
+  return cursor === 0 ? text : out + text.slice(cursor);
+}
+function mentionTarget(event) {
+  const anchor = event.target instanceof Element ? event.target.closest(`a[href^="${MENTION_ORIGIN}"]`) : null;
+  return anchor ? anchor.getAttribute("href").slice(MENTION_ORIGIN.length) : null;
+}
+var MAX_DATE_MS = 864e13;
+var dateFormatters = /* @__PURE__ */ new Map();
+function formatDateCached(ms, key, options) {
+  const value = ms instanceof Date ? ms.getTime() : ms;
+  if (typeof value !== "number" || !Number.isFinite(value) || Math.abs(value) > MAX_DATE_MS) return "Invalid Date";
+  const locale = dateLocale();
+  const cacheKey = `${locale}\0${key}`;
+  let fmt2 = dateFormatters.get(cacheKey);
+  if (fmt2 === void 0) {
+    fmt2 = new Intl.DateTimeFormat(locale, options);
+    if (dateFormatters.size > 32) dateFormatters.clear();
+    dateFormatters.set(cacheKey, fmt2);
+  }
+  return fmt2.format(value);
+}
+function clockTime(ms) {
+  return formatDateCached(ms, "hm", { hour: "numeric", minute: "2-digit" });
+}
+var clock = clockTime;
+var midnight = (value) => new Date(value.getFullYear(), value.getMonth(), value.getDate()).getTime();
+var daysBefore = (date, now2) => Math.round((midnight(new Date(now2)) - midnight(date)) / 864e5);
+function dayLabel(ms) {
+  const date = new Date(ms);
+  const today = /* @__PURE__ */ new Date();
+  const sameDay = date.toDateString() === today.toDateString();
+  return sameDay ? t("Today {time}", { time: clock(ms) }) : `${formatDateCached(date, "wmd", { weekday: "short", month: "short", day: "numeric" })} ${clock(ms)}`;
+}
+function clockLabel(time, now2 = Date.now()) {
+  const date = new Date(time);
+  const days = daysBefore(date, now2);
+  const stamp = clock(time);
+  if (days === 0) return t("Today {time}", { time: stamp });
+  if (days === 1) return t("Yesterday {time}", { time: stamp });
+  const sameYear = date.getFullYear() === new Date(now2).getFullYear();
+  const day = sameYear ? formatDateCached(date, "wmd", { weekday: "short", month: "short", day: "numeric" }) : formatDateCached(date, "wmdy", { weekday: "short", month: "short", day: "numeric", year: "numeric" });
+  return `${day} ${stamp}`;
+}
+function messageClock(time, now2 = Date.now()) {
+  return daysBefore(new Date(time), now2) === 0 ? clock(time) : clockLabel(time, now2);
+}
+function relativeShort(ms) {
+  const diff = Math.max(0, Date.now() - ms);
+  if (diff < 6e4) return t("just now");
+  if (diff < 36e5) return t("{n} min", { n: Math.floor(diff / 6e4) });
+  if (diff < 864e5) return t("{n} h", { n: Math.floor(diff / 36e5) });
+  if (diff < 30 * 864e5) return t("{n} d", { n: Math.floor(diff / 864e5) });
+  return formatDateCached(ms, "md", { month: "short", day: "numeric" });
+}
+function elapsedLabel(ms) {
+  const total = Math.max(0, Math.floor(ms / 1e3));
+  const hours = Math.floor(total / 3600);
+  return `${hours > 0 ? `${hours}h ` : ""}${total >= 60 ? `${Math.floor(total / 60) % 60}m ` : ""}${total % 60}s`;
+}
+var contentText = (content) => (content ?? []).filter((block) => block?.type === "text").map((block) => typeof block.text === "string" ? stripToolCallTags(block.text) : "").join("\n");
+var HEADER = /^\[(Message from|Reply from|Work(?:\s+#W\d+)?(?:\s+from|\s+completed\s+by|\s+cancelled\s+by|\s+·)|Note from|Stopped by|Waiting given up|Group chat|Group post from|Bot team setup|Handoff · part|Secret card)(?:[^\r\n]*\]\r?\n|[^\]\r\n]*\])/;
+var currentPart = (bot) => bot.sessionId ?? bot.id;
+function reminderPrompts(text) {
+  const one = /^reminder_prompt_json: (.*)$/m.exec(text);
+  const batch = /^reminders_json: (.*)$/m.exec(text);
+  try {
+    const prompts = [...one ? [JSON.parse(one[1])] : [], ...batch ? JSON.parse(batch[1]).map((entry) => entry.reminder_prompt) : []];
+    return prompts.filter((prompt) => typeof prompt === "string" && prompt.trim() !== "");
+  } catch {
+    return [];
+  }
+}
+var stripHeader = (text) => text.replace(HEADER, "");
+function latestMemoryChange(news, ids) {
+  const at2 = (id) => news?.[id]?.seen ? news[id].at ?? 0 : 0;
+  return ids.reduce((best, id) => at2(id) > at2(best) ? id : best, ids[0] ?? null);
+}
+function summaryBlocks(text) {
+  const blocks2 = [];
+  let paragraph = [];
+  const flush = () => {
+    if (paragraph.length > 0) blocks2.push({ kind: "p", text: paragraph.join(" ") });
+    paragraph = [];
+  };
+  for (const raw of String(text ?? "").split("\n")) {
+    const line = raw.trim().replace(/\*\*|__/g, "");
+    const heading = /^#{1,6}\s+(.+)$/.exec(line);
+    if (heading) {
+      flush();
+      blocks2.push({ kind: "h", text: heading[1].trim() });
+    } else if (line === "") {
+      flush();
+    } else {
+      paragraph.push(line.replace(/^[-*•]\s+/, ""));
+    }
+  }
+  flush();
+  return blocks2;
+}
+function isHiddenTurn(roster, sessionId, turn) {
+  if (sessionId === void 0 || turn === void 0) return false;
+  return (roster.exchangeTurns[sessionId] ?? []).includes(turn);
+}
+var toolName = (root) => root.name || root.call?.name;
+function toolArgs(root) {
+  if (typeof root.args?.text === "function") {
+    return { text: (key) => root.args.text(key) ?? void 0, value: (key) => typeof root.args.value === "function" ? root.args.value(key) : void 0 };
+  }
+  let parsed;
+  const object = () => {
+    if (parsed === void 0) {
+      try {
+        parsed = JSON.parse(root.argsRaw ?? root.call?.argsRaw ?? "");
+      } catch {
+        parsed = null;
+      }
+      if (typeof parsed !== "object" || Array.isArray(parsed)) parsed = null;
+    }
+    return parsed;
+  };
+  return {
+    text: (key) => {
+      const value = object()?.[key];
+      return typeof value === "string" ? value : void 0;
+    },
+    value: (key) => object()?.[key]
+  };
+}
+var RELAY_ROLES = /* @__PURE__ */ new Set(["request", "reply", "stopped", "ask_back", "answer"]);
+var isRelayContext = (data) => {
+  const source = data?.source;
+  if (source === null || typeof source !== "object" || source.kind !== "bot" || source.handoff === true) return false;
+  if (source.deferred === true || source.resumed === true || source.retried === true || source.silent === true) return false;
+  return RELAY_ROLES.has(source.role) && typeof source.senderSessionId === "string";
+};
+var stepShows = (step) => (step?.blocks ?? []).some((block) => {
+  if (block === void 0 || block.kind === "tool-call") return false;
+  return block.kind === "text" || block.kind === "reasoning" ? String(block.text ?? "").trim() !== "" : true;
+});
+var stepHasReasoning = (step) => (step?.blocks ?? []).some((block) => block?.kind === "reasoning" && String(block.text ?? "").trim() !== "");
+var relayPart = (data, groupPart) => groupPart === void 0 || (stepHasReasoning(data) ? groupPart === "reasoning" : groupPart === "response");
+function relaysBefore(contexts, steps, step) {
+  const index = steps.findIndex((entry) => entry?.step === step?.step);
+  if (index === -1) return [];
+  let prev = -Infinity;
+  for (let cursor = index - 1; cursor >= 0; cursor -= 1) {
+    if (stepShows(steps[cursor])) {
+      prev = steps[cursor].time;
+      break;
+    }
+  }
+  return (contexts ?? []).filter((data) => isRelayContext(data) && typeof data.time === "number" && data.time >= prev && data.time < step.time);
+}
+function commRunOf(order, peers, turn, hiddenTurns = []) {
+  const turns2 = [];
+  for (const entry of order) {
+    const peer = peers[entry];
+    const hidden = hiddenTurns.includes(entry);
+    if (hidden && peer === void 0) continue;
+    turns2.push({ turn: entry, peer, hidden });
+  }
+  const at2 = turns2.findIndex((entry) => entry.turn === turn);
+  if (at2 === -1 || turns2[at2].peer === void 0) return null;
+  const previous = turns2[at2 - 1];
+  if (previous?.peer !== void 0 && previous.hidden) return "folded";
+  let count = 0;
+  const peerIds = [];
+  for (let index = at2; index < turns2.length; index += 1) {
+    const entry = turns2[index];
+    if (entry.peer === void 0 || index > at2 && !turns2[index - 1].hidden) break;
+    count += entry.hidden ? 2 : 1;
+    if (!peerIds.includes(entry.peer)) peerIds.push(entry.peer);
+  }
+  return { count, peerIds };
+}
+function turnOutlineOf(list, id) {
+  return list.projectionsBySession?.[id]?.values?.turnOutline ?? list.byId[id]?.projectionValues?.turnOutline;
+}
+function previewOf(list, id, hiddenTurns = [], cached) {
+  if (cached?.preview && !hiddenTurns.includes(cached.turn)) return cached.preview;
+  const outline2 = turnOutlineOf(list, id);
+  if (!Array.isArray(outline2)) return "";
+  for (let index = outline2.length - 1; index >= 0; index -= 1) {
+    const entry = outline2[index];
+    if (hiddenTurns.includes(entry.turn)) continue;
+    const text = entry.response || entry.prompt || "";
+    if (text !== "") return stripHeader(text).replace(/\s+/g, " ").trim();
+  }
+  return "";
+}
+var formatTokens = (count) => count >= 1e6 ? `${(count / 1e6).toFixed(1)}M` : count >= 1e3 ? `${(count / 1e3).toFixed(1)}K` : String(count);
+function usageOf(list, ids) {
+  let input = 0;
+  let cacheRead = 0;
+  let output = 0;
+  for (const id of ids) {
+    const usage = list.projectionsBySession?.[id]?.values?.tokenUsage;
+    if (!usage) continue;
+    input += (usage.uncachedInputTokens ?? 0) + (usage.cacheReadTokens ?? 0) + (usage.cacheWriteTokens ?? 0);
+    cacheRead += usage.cacheReadTokens ?? 0;
+    output += usage.outputTokens ?? 0;
+  }
+  if (input + output === 0) return "";
+  const hit = input > 0 ? Math.round(cacheRead / input * 100) : 0;
+  return t("{tokens} tok · Cache hit {hit}%", { tokens: formatTokens(input + output), hit });
+}
+function percentText(part, whole2) {
+  if (part >= whole2) return "100";
+  for (let places = 0; places < 3; places += 1) {
+    const text = (part / whole2 * 100).toFixed(places);
+    if (Number(text) < 100) return text;
+  }
+  return "99.99";
+}
+function runStatsOf(values) {
+  const stats = values?.sessionStats;
+  const usage = values?.tokenUsage;
+  const pressure = values?.contextPressure;
+  const shown = [];
+  if (stats?.turns > 0) shown.push({ key: "turns", text: stats.turns === 1 ? t("1 turn") : t("{count} turns", { count: stats.turns }) });
+  if (stats?.decodeMs > 0 && stats.decodeTokens > 0) {
+    const speed = stats.decodeTokens / (stats.decodeMs / 1e3);
+    shown.push({ key: "speed", text: t("{speed} tok/s", { speed: speed >= 10 ? Math.round(speed) : Math.round(speed * 10) / 10 }) });
+  }
+  const prompt = (usage?.uncachedInputTokens ?? 0) + (usage?.cacheReadTokens ?? 0) + (usage?.cacheWriteTokens ?? 0);
+  if (prompt > 0) shown.push({ key: "cache", text: t("Cache hit {hit}%", { hit: percentText(usage.cacheReadTokens ?? 0, prompt) }) });
+  const used = pressure?.projectedTokens ?? pressure?.pressureTokens;
+  if (Number.isFinite(used) && pressure.contextWindow > 0) {
+    shown.push({
+      key: "context",
+      text: t("Context {percent}%", { percent: Math.min(100, Math.round(used / pressure.contextWindow * 100)) }),
+      title: t("{used} of {total} tokens of context in use", { used: formatTokens(used), total: formatTokens(pressure.contextWindow) })
+    });
+  }
+  return shown;
+}
+
+// src/client/draft-keep.js
+var NO_FILES = [];
+var keptFiles = /* @__PURE__ */ new Map();
+var storageCache = /* @__PURE__ */ new WeakMap();
+var listeningStorage = false;
+var parseTexts = (raw) => {
+  try {
+    const value = JSON.parse(raw ?? "{}");
+    return value !== null && typeof value === "object" && !Array.isArray(value) ? value : {};
+  } catch {
+    return {};
+  }
+};
+var mergeIncoming = (entry, raw) => {
+  const incoming = parseTexts(raw);
+  if (entry.dirtyKeys.size === 0) {
+    entry.raw = raw;
+    entry.texts = incoming;
+    return;
+  }
+  const merged = { ...incoming };
+  for (const key of entry.dirtyKeys) {
+    if (Object.prototype.hasOwnProperty.call(entry.texts, key)) merged[key] = entry.texts[key];
+    else delete merged[key];
+  }
+  entry.raw = raw;
+  entry.texts = merged;
+};
+var watchStorage = () => {
+  if (listeningStorage || typeof window === "undefined" || typeof window.addEventListener !== "function") return;
+  listeningStorage = true;
+  window.addEventListener("storage", (event) => {
+    if (event.key !== null && event.key !== STORAGE.drafts) return;
+    const local = globalThis.localStorage;
+    if (!local) return;
+    const entry = storageCache.get(local);
+    if (entry !== void 0) mergeIncoming(entry, event.newValue ?? null);
+  });
+};
+var entryFor = (storage, { sync = false } = {}) => {
+  if (!storage || typeof storage !== "object") return { texts: {}, raw: null, dirtyKeys: /* @__PURE__ */ new Set(), failedKeys: /* @__PURE__ */ new Set(), timer: 0 };
+  if (storage === globalThis.localStorage) watchStorage();
+  let entry = storageCache.get(storage);
+  if (entry === void 0) {
+    let raw = null;
+    try {
+      raw = storage.getItem(STORAGE.drafts) ?? null;
+    } catch {
+    }
+    entry = { texts: parseTexts(raw), raw, dirtyKeys: /* @__PURE__ */ new Set(), failedKeys: /* @__PURE__ */ new Set(), timer: 0 };
+    storageCache.set(storage, entry);
+    return entry;
+  }
+  if (sync) {
+    let raw = null;
+    try {
+      raw = storage.getItem(STORAGE.drafts) ?? null;
+    } catch {
+    }
+    if (raw !== entry.raw) {
+      mergeIncoming(entry, raw);
+      entry.failedKeys.clear();
+    }
+  }
+  return entry;
+};
+var writeEntry = (storage, entry) => {
+  if (entry.timer && typeof clearTimeout === "function") {
+    clearTimeout(entry.timer);
+    entry.timer = 0;
+  }
+  if (entry.dirtyKeys.size === 0) return true;
+  if (storage && typeof storage.getItem === "function") {
+    try {
+      const latestRaw = storage.getItem(STORAGE.drafts) ?? null;
+      if (latestRaw !== entry.raw) mergeIncoming(entry, latestRaw);
+    } catch {
+    }
+  }
+  const raw = JSON.stringify(entry.texts);
+  let wrote = false;
+  try {
+    if (storage && typeof storage.setItem === "function") {
+      storage.setItem(STORAGE.drafts, raw);
+      wrote = true;
+    }
+  } catch {
+  }
+  if (wrote) {
+    entry.raw = raw;
+    entry.failedKeys.clear();
+  } else {
+    for (const key of entry.dirtyKeys) entry.failedKeys.add(key);
+    let actualRaw = null;
+    try {
+      actualRaw = storage?.getItem?.(STORAGE.drafts) ?? null;
+    } catch {
+    }
+    entry.raw = actualRaw;
+    entry.texts = parseTexts(actualRaw);
+  }
+  entry.dirtyKeys.clear();
+  return wrote;
+};
+var textEntry = (value) => value !== null && typeof value === "object" && typeof value.part === "string" && typeof value.text === "string";
+var normalizeDraftQuotes = (quotes) => {
+  if (!Array.isArray(quotes) || quotes.length === 0) return [];
+  const out = [];
+  for (const item of quotes) {
+    const quote = typeof item?.quote === "string" ? item.quote.trim() : "";
+    if (quote === "") continue;
+    const note = typeof item?.note === "string" ? item.note.trim() : "";
+    out.push({ quote, note });
+  }
+  return out;
+};
+var draftQuotesEqual = (a, b2) => {
+  if (a.length !== b2.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i].quote !== b2[i].quote || a[i].note !== b2[i].note) return false;
+  }
+  return true;
+};
+function flushDrafts(storage = globalThis.localStorage) {
+  if (!storage || typeof storage !== "object") return;
+  const entry = storageCache.get(storage);
+  if (entry === void 0) return;
+  if (entry.timer && typeof clearTimeout === "function") {
+    clearTimeout(entry.timer);
+    entry.timer = 0;
+  }
+  if (entry.dirtyKeys.size > 0) writeEntry(storage, entry);
+}
+function readDraftText(chatId, storage = globalThis.localStorage) {
+  if (typeof chatId !== "string" || chatId === "") return "";
+  const entry = entryFor(storage, { sync: true }).texts[chatId];
+  return textEntry(entry) ? entry.text : "";
+}
+function readDraftQuotes(chatId, storage = globalThis.localStorage) {
+  if (typeof chatId !== "string" || chatId === "") return [];
+  const entry = entryFor(storage, { sync: true }).texts[chatId];
+  return textEntry(entry) ? normalizeDraftQuotes(entry.quotes) : [];
+}
+function chatOfSession(roster, sessionId) {
+  if (typeof sessionId !== "string" || sessionId === "") return void 0;
+  const bots = Object.values(roster?.byId ?? {});
+  const rooms = Object.values(roster?.roomsById ?? {});
+  const bot = roster?.byId?.[sessionId] ?? bots.find((item) => currentPart(item) === sessionId || item.parts?.includes(sessionId));
+  if (bot !== void 0) return { id: bot.id, part: currentPart(bot) };
+  const room2 = roster?.roomsById?.[sessionId] ?? rooms.find((item) => (item.sessionId ?? item.id) === sessionId || item.ownParts?.includes(sessionId));
+  if (room2 !== void 0) return { id: room2.id, part: room2.sessionId ?? room2.id };
+  if (roster?.agentOf?.[sessionId] !== void 0 || roster?.agents?.some?.((agent) => agent?.sessions?.includes?.(sessionId))) {
+    return { id: sessionId, part: sessionId };
+  }
+  return void 0;
+}
+function keepDraftFiles({ chatId, part, files }) {
+  if (files.length === 0) keptFiles.delete(chatId);
+  else keptFiles.set(chatId, { part, files: [...files] });
+}
+function hasKeptDraftFiles() {
+  for (const entry of keptFiles.values()) {
+    if (Array.isArray(entry?.files) && entry.files.length > 0) return true;
+  }
+  return false;
+}
+function keepDraftText({ chatId, part, text }, storage = globalThis.localStorage) {
+  const entry = entryFor(storage, { sync: true });
+  const texts2 = entry.texts;
+  const before = texts2[chatId];
+  const existingQuotes = textEntry(before) ? normalizeDraftQuotes(before.quotes) : [];
+  let changed = false;
+  if (text === "" && existingQuotes.length === 0) {
+    if (before !== void 0) {
+      delete texts2[chatId];
+      changed = true;
+    }
+  } else if (before?.part !== part || before?.text !== text) {
+    texts2[chatId] = existingQuotes.length > 0 ? { part, text, quotes: existingQuotes } : { part, text };
+    changed = true;
+  }
+  if (changed) {
+    entry.dirtyKeys.add(chatId);
+    writeEntry(storage, entry);
+  }
+}
+function keepDraft({ chatId, part, text, files, quotes }, storage = globalThis.localStorage, { deferMs = 0 } = {}) {
+  keepDraftFiles({ chatId, part, files });
+  const entry = entryFor(storage);
+  const texts2 = entry.texts;
+  const before = texts2[chatId];
+  const prevQuotes = textEntry(before) ? normalizeDraftQuotes(before.quotes) : [];
+  const nextQuotes = quotes === void 0 ? prevQuotes : normalizeDraftQuotes(quotes);
+  let changed = false;
+  if (text === "" && nextQuotes.length === 0) {
+    if (before !== void 0) {
+      delete texts2[chatId];
+      changed = true;
+    }
+  } else if (before?.part !== part || before?.text !== text || !draftQuotesEqual(prevQuotes, nextQuotes)) {
+    texts2[chatId] = nextQuotes.length > 0 ? { part, text, quotes: nextQuotes } : { part, text };
+    changed = true;
+  }
+  if (!changed) {
+    if (deferMs <= 0 && entry.dirtyKeys.size > 0) return writeEntry(storage, entry);
+    return !entry.failedKeys.has(chatId) && Boolean(storage && typeof storage.setItem === "function");
+  }
+  entry.dirtyKeys.add(chatId);
+  if (deferMs > 0 && typeof setTimeout === "function" && typeof clearTimeout === "function") {
+    if (entry.timer) clearTimeout(entry.timer);
+    entry.timer = setTimeout(() => {
+      entry.timer = 0;
+      if (entry.dirtyKeys.size > 0) writeEntry(storage, entry);
+    }, deferMs);
+    return true;
+  }
+  return writeEntry(storage, entry);
+}
+function dropPartDraft({ chatId, part }, storage = globalThis.localStorage) {
+  if (keptFiles.get(chatId)?.part === part) keptFiles.delete(chatId);
+  const entry = entryFor(storage, { sync: true });
+  if (entry.texts[chatId]?.part !== part) return;
+  delete entry.texts[chatId];
+  entry.dirtyKeys.add(chatId);
+  writeEntry(storage, entry);
+}
+function hasLivePartDraft({ chatId, part }, storage = globalThis.localStorage) {
+  const entry = entryFor(storage, { sync: true }).texts[chatId];
+  return textEntry(entry) && entry.part === part && (entry.text !== "" || normalizeDraftQuotes(entry.quotes).length > 0);
+}
+function hasOtherTabPartDraft({ chatId, part, text }, storage = globalThis.localStorage) {
+  const entry = entryFor(storage, { sync: true }).texts[chatId];
+  return textEntry(entry) && entry.part === part && entry.text !== "" && entry.text !== text;
+}
+var contentText2 = (content) => Array.isArray(content) ? content.filter((block) => block?.type === "text" && typeof block.text === "string").map((block) => block.text).join("") : "";
+var isQuoteLine = (line) => line.startsWith(">");
+function normalizeQuoteText(text) {
+  const normalized2 = text.replace(/\r\n?/gu, "\n").trim();
+  if (!normalized2.includes(">")) return normalized2;
+  const lines = normalized2.split("\n");
+  const out = [];
+  let prevKind = null;
+  let pendingBlanks = [];
+  for (const line of lines) {
+    if (line.trim() === "") {
+      pendingBlanks.push(line);
+      continue;
+    }
+    const kind = isQuoteLine(line) ? "quote" : "text";
+    if (prevKind !== null) {
+      if (prevKind === "quote" && kind === "quote") {
+        out.push("\n");
+      } else if (prevKind === "quote" || kind === "quote") {
+        if (prevKind === "text") out[out.length - 1] = out[out.length - 1].trimEnd();
+        out.push("\n\n");
+      } else {
+        for (const blank3 of pendingBlanks) out.push("\n", blank3);
+        out.push("\n");
+      }
+    }
+    out.push(prevKind === "quote" && kind === "text" ? line.trimStart() : line);
+    prevKind = kind;
+    pendingBlanks = [];
+  }
+  return out.join("");
+}
+function quoteBoundarySegments(text) {
+  const lines = text.replace(/\r\n?/gu, "\n").trim().split("\n");
+  const segments = [];
+  let current2 = [];
+  let currentKind = null;
+  let pendingBlanks = [];
+  const flush = () => {
+    if (current2.length === 0) return;
+    segments.push({ kind: currentKind, text: current2.join("\n") });
+    current2 = [];
+  };
+  for (const line of lines) {
+    if (line.trim() === "") {
+      pendingBlanks.push(line);
+      continue;
+    }
+    const kind = isQuoteLine(line) ? "quote" : "text";
+    if (currentKind === null) {
+      currentKind = kind;
+      current2.push(line);
+    } else if (kind !== currentKind || kind === "quote" && pendingBlanks.length > 0) {
+      flush();
+      currentKind = kind;
+      current2.push(line);
+    } else {
+      if (pendingBlanks.length > 0) current2.push(...pendingBlanks);
+      current2.push(line);
+    }
+    pendingBlanks = [];
+  }
+  flush();
+  return segments;
+}
+function matchesAdmittedText(draft, candidate) {
+  if (typeof draft !== "string" || typeof candidate !== "string") return false;
+  const wanted = normalizeQuoteText(draft);
+  if (wanted === "") return false;
+  const actual = normalizeQuoteText(candidate);
+  if (actual === wanted) return true;
+  if (!actual.includes(">") || !draft.includes(">")) return false;
+  const segments = quoteBoundarySegments(candidate);
+  if (segments.length < 2 || !segments.some((seg) => seg.kind === "quote")) return false;
+  const rawDraft = draft.replace(/\r\n?/gu, "\n").trim();
+  let pos = 0;
+  for (let i = 0; i < segments.length; i += 1) {
+    if (i > 0) {
+      while (pos < rawDraft.length && /\s/u.test(rawDraft[pos])) pos += 1;
+    }
+    const seg = segments[i].text;
+    if (!rawDraft.startsWith(seg, pos)) return false;
+    pos += seg.length;
+  }
+  return pos === rawDraft.length;
+}
+var nodeSeq = (node) => typeof node?.data?.seq === "number" ? node.data.seq : typeof node?.anchorSeq === "number" ? node.anchorSeq : 0;
+function chatUserNodes(chat) {
+  if (chat?.nodes === void 0) return [];
+  const out = [];
+  if (typeof chat.nodes.values === "function") {
+    for (const node of chat.nodes.values()) {
+      if (node?.kind === "user" || node?.kind === "steering") out.push(node);
+    }
+    return out;
+  }
+  if (Array.isArray(chat.order) && typeof chat.nodes.get === "function") {
+    for (const key of chat.order) {
+      const node = chat.nodes.get(key);
+      if (node?.kind === "user" || node?.kind === "steering") out.push(node);
+    }
+    return out;
+  }
+  return out;
+}
+function maxUserSeqOf(chat) {
+  if (chat?.nodes === void 0) return 0;
+  if (Array.isArray(chat.order) && typeof chat.nodes.get === "function") {
+    for (let i = chat.order.length - 1; i >= 0; i -= 1) {
+      const node = chat.nodes.get(chat.order[i]);
+      if (node?.kind !== "user" && node?.kind !== "steering") continue;
+      const seq = nodeSeq(node);
+      if (seq > 0) return seq;
+    }
+    return 0;
+  }
+  let max = 0;
+  for (const node of chatUserNodes(chat)) {
+    const seq = nodeSeq(node);
+    if (seq > max) max = seq;
+  }
+  return max;
+}
+function captureAdmissionBaseline({ chat, maxUserSeq, pendingSubmissions, queue: queue2, nextStep } = {}) {
+  const pendingIds = /* @__PURE__ */ new Set();
+  for (const item of pendingSubmissions ?? []) {
+    if (typeof item?.requestId === "string") pendingIds.add(item.requestId);
+  }
+  const queueIds = /* @__PURE__ */ new Set();
+  const queueTexts = [];
+  for (const list of [queue2, nextStep]) {
+    for (const item of list ?? []) {
+      const id = typeof item?.id === "string" ? item.id : void 0;
+      const rpcId = typeof item?.source?.rpcId === "string" ? item.source.rpcId : void 0;
+      if (id !== void 0) queueIds.add(id);
+      if (rpcId !== void 0) pendingIds.add(rpcId);
+      if (item?.source?.kind === void 0 || item.source.kind === "user") {
+        const text = contentText2(item?.content);
+        if (text !== "") queueTexts.push({ id, rpcId, text });
+      }
+    }
+  }
+  return {
+    maxUserSeq: typeof maxUserSeq === "number" ? maxUserSeq : maxUserSeqOf(chat),
+    pendingIds,
+    queueIds,
+    queueTexts
+  };
+}
+function isSentAdmitted(watch2, { chat, pendingSubmissions, queue: queue2, nextStep } = {}) {
+  if (watch2 === void 0 || watch2.text === "") return false;
+  if (watch2.admitted === true) return true;
+  if (watch2.text.trim() === "") return false;
+  const baseline = watch2.baseline;
+  for (const sub2 of pendingSubmissions ?? []) {
+    if (typeof sub2?.requestId === "string" && baseline?.pendingIds?.has(sub2.requestId)) continue;
+    if (matchesAdmittedText(watch2.text, sub2?.text)) return true;
+  }
+  const liveQueueIds = /* @__PURE__ */ new Set();
+  for (const list of [queue2, nextStep]) {
+    for (const item of list ?? []) {
+      if (typeof item?.id === "string") liveQueueIds.add(item.id);
+      if (typeof item?.id === "string" && baseline?.queueIds?.has(item.id)) continue;
+      if (typeof item?.source?.rpcId === "string" && baseline?.pendingIds?.has(item.source.rpcId)) continue;
+      if (item?.source?.kind !== void 0 && item.source.kind !== "user") continue;
+      if (matchesAdmittedText(watch2.text, contentText2(item?.content))) return true;
+    }
+  }
+  const minSeq = baseline?.maxUserSeq ?? 0;
+  const seenBaselineQueueIds = /* @__PURE__ */ new Set();
+  const seenBaselineRpcIds = /* @__PURE__ */ new Set();
+  let unidentifiedMatches = 0;
+  for (const node of chatUserNodes(chat)) {
+    if (nodeSeq(node) <= minSeq) continue;
+    if (node?.data?.source?.kind !== void 0 && node.data.source.kind !== "user") continue;
+    const msgId = typeof node?.data?.messageId === "string" ? node.data.messageId : void 0;
+    const rpcId = typeof node?.data?.source?.rpcId === "string" ? node.data.source.rpcId : void 0;
+    if (msgId !== void 0 && baseline?.queueIds?.has(msgId)) {
+      seenBaselineQueueIds.add(msgId);
+      continue;
+    }
+    if (rpcId !== void 0 && baseline?.pendingIds?.has(rpcId)) {
+      seenBaselineRpcIds.add(rpcId);
+      continue;
+    }
+    if (!matchesAdmittedText(watch2.text, contentText2(node?.data?.content))) continue;
+    if (msgId !== void 0 || rpcId !== void 0) return true;
+    unidentifiedMatches += 1;
+  }
+  if (unidentifiedMatches > 0) {
+    let drainedBaselineQueued = 0;
+    for (const item of baseline?.queueTexts ?? []) {
+      if (item.id !== void 0 && (liveQueueIds.has(item.id) || seenBaselineQueueIds.has(item.id))) continue;
+      if (item.rpcId !== void 0 && seenBaselineRpcIds.has(item.rpcId)) continue;
+      if (matchesAdmittedText(watch2.text, item.text)) drainedBaselineQueued += 1;
+    }
+    if (unidentifiedMatches > drainedBaselineQueued) return true;
+  }
+  return false;
+}
+var sentTexts = /* @__PURE__ */ new Map();
+var MAX_SENT_DRAFTS = 256;
+var sentKey = (chatId, sessionId) => `${chatId}:${sessionId ?? ""}`;
+function keepSentDraft({ chatId, sessionId, text, baseline }) {
+  const key = sentKey(chatId, sessionId);
+  if (text === "") sentTexts.delete(key);
+  else lruSet(sentTexts, key, { text, baseline, admitted: false }, MAX_SENT_DRAFTS);
+}
+function peekSentDraft({ chatId, sessionId }) {
+  return lruGet(sentTexts, sentKey(chatId, sessionId));
+}
+function markSentAdmitted({ chatId, sessionId }) {
+  const entry = lruGet(sentTexts, sentKey(chatId, sessionId));
+  if (entry !== void 0) entry.admitted = true;
+}
+function takeSentDraft({ chatId, sessionId }) {
+  const key = sentKey(chatId, sessionId);
+  const entry = sentTexts.get(key);
+  sentTexts.delete(key);
+  return entry;
+}
+function dropSentDraft({ chatId, sessionId }) {
+  sentTexts.delete(sentKey(chatId, sessionId));
+}
+function takeDraft({ chatId, part, text, attached }, storage = globalThis.localStorage) {
+  const kept = keptFiles.get(chatId);
+  const files = attached === 0 && kept !== void 0 ? kept.files : NO_FILES;
+  const entry = entryFor(storage, { sync: true }).texts[chatId];
+  const carried = textEntry(entry) && entry.part !== part && text.trim() === "" ? entry.text : "";
+  return { text: carried, files, from: files.length > 0 ? kept.part : carried === "" ? void 0 : entry.part };
+}
+function pruneDrafts(gone, storage = globalThis.localStorage) {
+  if (gone.length === 0) return;
+  for (const chatId of gone) {
+    keptFiles.delete(chatId);
+    const prefix = `${chatId}:`;
+    for (const key of sentTexts.keys()) if (key.startsWith(prefix)) sentTexts.delete(key);
+  }
+  const entry = entryFor(storage, { sync: true });
+  const texts2 = entry.texts;
+  const listed = gone.filter((chatId) => texts2[chatId] !== void 0);
+  if (listed.length === 0) return;
+  for (const chatId of listed) {
+    delete texts2[chatId];
+    entry.dirtyKeys.add(chatId);
+  }
+  writeEntry(storage, entry);
+}
+function forgetKeptFiles() {
+  keptFiles.clear();
+  sentTexts.clear();
+}
+
+// src/client/dsh-offer.js
+var APP_OFFER = /* @__PURE__ */ new Set(["available", "downloading", "verifying", "installing", "ready"]);
+var bare = (value) => String(value ?? "").trim().replace(/^v/i, "").split("+")[0];
+var sameVersion = (a, b2) => bare(a) !== "" && bare(a) === bare(b2);
+function showsDshRow(dsh, app) {
+  if (!dsh?.verified || !dsh.current || sameVersion(dsh.verified, dsh.current)) return false;
+  if (dsh.kind === "npm") return true;
+  return dsh.kind === "app" && APP_OFFER.has(app?.phase) && sameVersion(app.version, dsh.verified);
+}
+
+// src/client/avatar/clips.js
+var TURN = 5;
+function bezier(x1, y1, x2, y2) {
+  const cx = 3 * x1, bx = 3 * (x2 - x1) - cx, ax = 1 - cx - bx;
+  const cy = 3 * y1, by = 3 * (y2 - y1) - cy, ay = 1 - cy - by;
+  const sampleX = (t2) => ((ax * t2 + bx) * t2 + cx) * t2;
+  const sampleY = (t2) => ((ay * t2 + by) * t2 + cy) * t2;
+  const slopeX = (t2) => (3 * ax * t2 + 2 * bx) * t2 + cx;
+  return (x) => {
+    let t2 = x;
+    for (let i = 0; i < 6; i += 1) {
+      const dx = sampleX(t2) - x;
+      const slope = slopeX(t2);
+      if (Math.abs(dx) < 1e-5 || Math.abs(slope) < 1e-6) break;
+      t2 -= dx / slope;
+    }
+    return sampleY(Math.max(0, Math.min(1, t2)));
+  };
+}
+var EASES = {
+  linear: (t2) => t2,
+  in: bezier(0.5, 0, 0.9, 0.5),
+  out: bezier(0.15, 0.6, 0.4, 1),
+  inOut: bezier(0.45, 0, 0.25, 1),
+  // Fast start that lands soft: eyes snapping to a new spot.
+  snap: bezier(0.1, 0.8, 0.2, 1),
+  // Overshoots and settles back.
+  back: bezier(0.3, 1.5, 0.55, 1)
+};
+function sampleTrack(keys, t2) {
+  if (t2 <= keys[0][0]) return keys[0][1];
+  for (let i = 1; i < keys.length; i += 1) {
+    const [t1, v1, ease2] = keys[i];
+    if (t2 <= t1) {
+      const [t0, v0] = keys[i - 1];
+      const span = t1 - t0;
+      const k = span <= 0 ? 1 : (EASES[ease2] ?? EASES.inOut)((t2 - t0) / span);
+      return v0 + (v1 - v0) * k;
+    }
+  }
+  return keys[keys.length - 1][1];
+}
+var CHANNELS = ["x", "y", "yaw", "pitch", "roll", "sq", "scale", "gx", "gy", "lid", "pupil"];
+var MIRRORED = /* @__PURE__ */ new Set(["x", "yaw", "roll", "gx"]);
+function clip(dur, tracks, extra = {}) {
+  return { dur, tracks, ...extra };
+}
+var jitter = (rng, value, spread = 0.15) => value * (1 + (rng() * 2 - 1) * spread);
+var side = (rng) => rng() < 0.5 ? -1 : 1;
+var mirror = (made, s) => {
+  if (s === 1) return made;
+  const tracks = {};
+  for (const [name, keys] of Object.entries(made.tracks)) tracks[name] = MIRRORED.has(name) ? keys.map(([t2, v, e]) => [t2, -v, e]) : keys;
+  return { ...made, tracks };
+};
+var at = (keys, k) => keys.map(([t2, v, e]) => [t2 * k, v, e]);
+var HOP = 0.84;
+function hopTracks(h115, pace = 1) {
+  return {
+    y: at([[0, 0], [0.1, 0.8, "out"], [0.3, -h115, "out"], [0.36, -h115, "linear"], [0.54, 0, "in"], [0.84, 0, "linear"]], pace),
+    sq: at([[0, 0], [0.1, 0.09, "out"], [0.2, -0.09, "out"], [0.36, 0, "inOut"], [0.54, 0, "linear"], [0.6, 0.12, "out"], [0.72, -0.035, "inOut"], [0.84, 0, "inOut"]], pace),
+    pitch: at([[0, 0], [0.1, 3], [0.3, -4], [0.56, 2.5], [0.76, 0]], pace)
+  };
+}
+var CLIPS = {
+  // ---- Idle: small signs of life between states.
+  glance(rng) {
+    const s = side(rng);
+    const hold = 0.7 + rng() * 0.9;
+    const gx = 0.55 + rng() * 0.3;
+    const gy = rng() * 0.6 - 0.32;
+    return mirror(clip(hold + 0.62, {
+      gx: [[0, 0], [0.1, gx, "snap"], [0.1 + hold, gx, "linear"], [0.28 + hold, 0, "inOut"]],
+      gy: [[0, 0], [0.1, gy, "snap"], [0.1 + hold, gy, "linear"], [0.28 + hold, 0, "inOut"]],
+      yaw: [[0, 0], [0.12, 0, "linear"], [0.5, 2.5, "inOut"], [0.1 + hold, 2.5, "linear"], [0.62 + hold, 0, "inOut"]],
+      roll: [[0, 0], [0.12, 0, "linear"], [0.5, -1.5, "inOut"], [0.1 + hold, -1.5, "linear"], [0.62 + hold, 0, "inOut"]]
+    }), s);
+  },
+  lookAround(rng) {
+    const k = jitter(rng, 1, 0.12);
+    return mirror(clip(2.3 * k, {
+      gx: at([[0, 0], [0.1, 0.8, "snap"], [0.9, 0.8, "linear"], [1.05, -0.7, "snap"], [1.8, -0.7, "linear"], [2.05, 0, "inOut"], [2.3, 0]], k),
+      yaw: at([[0, 0], [0.5, 4, "inOut"], [0.95, 4, "linear"], [1.55, -3.5, "inOut"], [1.85, -3.5, "linear"], [2.3, 0, "inOut"]], k),
+      x: at([[0, 0], [0.5, 1.4, "inOut"], [0.95, 1.4, "linear"], [1.55, -1.2, "inOut"], [1.85, -1.2, "linear"], [2.3, 0, "inOut"]], k),
+      roll: at([[0, 0], [0.5, -2.5, "inOut"], [0.95, -2.5, "linear"], [1.55, 2, "inOut"], [1.85, 2, "linear"], [2.3, 0, "inOut"]], k),
+      pitch: at([[0, 0], [0.5, -2], [1.55, -1], [2.3, 0]], k)
+    }, { blink: [0.98 * k] }), side(rng));
+  },
+  // Looks up at you for a moment, as if checking in: a glance away, then straight
+  // out of the screen, a little taller.
+  checkIn(rng) {
+    const hold = 0.9 + rng() * 0.8;
+    return clip(hold + 1, {
+      gx: [[0, 0], [0.12, -0.5, "snap"], [0.45, 0, "inOut"], [hold + 1, 0]],
+      gy: [[0, 0], [0.45, -0.12, "inOut"], [0.5 + hold, -0.12, "linear"], [hold + 1, 0, "inOut"]],
+      y: [[0, 0], [0.5, -1.6, "back"], [0.5 + hold, -1.6, "linear"], [hold + 1, 0, "inOut"]],
+      scale: [[0, 0], [0.5, 0.03, "back"], [0.5 + hold, 0.03, "linear"], [hold + 1, 0, "inOut"]],
+      pitch: [[0, 0], [0.5, -5, "inOut"], [0.5 + hold, -5, "linear"], [hold + 1, 0, "inOut"]]
+    }, { blink: [0.22], face: [[0.55, "content"], [hold + 0.45, null]] });
+  },
+  stretch() {
+    return clip(1.4, {
+      sq: [[0, 0], [0.18, 0.07, "out"], [0.55, -0.12, "out"], [0.95, -0.12, "linear"], [1.15, 0.05, "inOut"], [1.4, 0, "inOut"]],
+      pitch: [[0, 0], [0.55, -10], [0.95, -10, "linear"], [1.25, 0]],
+      y: [[0, 0], [0.18, 0.8, "out"], [0.55, -1], [1.2, 0]],
+      lid: [[0, 0], [0.5, 0.75], [0.95, 0.75, "linear"], [1.15, 0]]
+    });
+  },
+  hop(rng) {
+    return clip(0.84, hopTracks(jitter(rng, 11)), { face: [[0.12, "wide"], [0.7, null]] });
+  },
+  sway(rng) {
+    return mirror(clip(1.8, {
+      roll: [[0, 0], [0.4, 6], [0.95, -4], [1.4, 1.5], [1.8, 0]],
+      x: [[0, 0], [0.4, 1.5], [0.95, -1], [1.8, 0]],
+      gx: [[0, 0], [0.4, -0.2], [0.95, 0.2], [1.8, 0]]
+    }), side(rng));
+  },
+  breathe() {
+    return clip(2.6, {
+      scale: [[0, 0], [1.2, 0.022], [2.6, 0]],
+      y: [[0, 0], [1.2, -0.4], [2.6, 0]]
+    });
+  },
+  // A happy little turn all the way around.
+  twirl() {
+    return clip(1.05, {
+      ...hopTracks(9),
+      yaw: [[0, 0], [0.12, -10, "out"], [0.78, 360, "inOut"], [1.05, 360, "linear"]]
+    }, { commit: true, face: [[0.16, "happy"], [0.95, null]] });
+  },
+  peek(rng) {
+    return mirror(clip(1.9, {
+      x: [[0, 0], [0.4, 4], [1.4, 4, "linear"], [1.9, 0]],
+      roll: [[0, 0], [0.4, -5], [1.4, -5, "linear"], [1.9, 0]],
+      gx: [[0, 0], [0.15, 0.85, "snap"], [1.4, 0.85, "linear"], [1.7, 0]],
+      pitch: [[0, 0], [0.4, 3], [1.4, 3, "linear"], [1.9, 0]]
+    }), side(rng));
+  },
+  // ---- Thinking: the head tips slowly to one side and stays there a while, then to the
+  // other. The slow tilt is what reads as thinking, down to the smallest mark.
+  ponder(rng) {
+    const hold = 0.7 + rng() * 0.8;
+    return mirror(clip(1.4 + hold, {
+      roll: [[0, 0], [0.7, 12], [0.7 + hold, 12, "linear"], [1.4 + hold, 0]],
+      x: [[0, 0], [0.7, 3.5], [0.7 + hold, 3.5, "linear"], [1.4 + hold, 0]],
+      pitch: [[0, 0], [0.7, -2], [0.7 + hold, -2, "linear"], [1.4 + hold, 0]],
+      gx: [[0, 0], [0.5, 0.3], [0.7 + hold, 0.3, "linear"], [1.3 + hold, 0]]
+    }), side(rng));
+  },
+  // Tips the head the other way and looks up to the other side.
+  ponderSwap() {
+    return clip(2.4, {
+      roll: [[0, 0], [0.6, -17], [1.8, -17, "linear"], [2.4, 0]],
+      x: [[0, 0], [0.6, -4], [1.8, -4, "linear"], [2.4, 0]],
+      gx: [[0, 0], [0.16, -0.95, "snap"], [1.8, -0.95, "linear"], [2.15, 0]],
+      yaw: [[0, 0], [0.6, -3], [1.8, -3, "linear"], [2.4, 0]]
+    }, { blink: [0.3] });
+  },
+  hmm() {
+    return clip(0.7, {
+      pitch: [[0, 0], [0.14, 5, "out"], [0.32, 0], [0.46, 4, "out"], [0.66, 0]],
+      y: [[0, 0], [0.14, 0.6], [0.32, 0], [0.46, 0.5], [0.66, 0]]
+    });
+  },
+  // ---- Searching: quick looks one way, the other, and back, the body following the
+  // eyes. Quick and side to side, unlike thinking's slow tilt.
+  scan(rng) {
+    return mirror(clip(1.5, {
+      gx: [[0, 0], [0.08, 0.95, "snap"], [0.5, 0.95, "linear"], [0.58, -0.95, "snap"], [1, -0.95, "linear"], [1.08, 0.6, "snap"], [1.3, 0.6, "linear"], [1.5, 0]],
+      x: [[0, 0], [0.25, 4.5], [0.5, 4.5, "linear"], [0.75, -4.5], [1, -4.5, "linear"], [1.25, 2], [1.5, 0]],
+      roll: [[0, 0], [0.25, 4], [0.75, -4], [1.25, 2], [1.5, 0]],
+      yaw: [[0, 0], [0.25, 3], [0.75, -3], [1.25, 1.5], [1.5, 0]],
+      pitch: [[0, 0], [0.3, 2], [1.2, 2, "linear"], [1.5, 0]]
+    }, { blink: [0.55] }), side(rng));
+  },
+  peer() {
+    return clip(1.3, {
+      pitch: [[0, 0], [0.3, 8, "out"], [0.9, 8, "linear"], [1.3, 0]],
+      scale: [[0, 0], [0.3, 0.045, "out"], [0.9, 0.045, "linear"], [1.3, 0]],
+      lid: [[0, 0], [0.3, 0.35], [0.9, 0.35, "linear"], [1.2, 0]],
+      y: [[0, 0], [0.3, 1], [1.3, 0]]
+    });
+  },
+  sniff() {
+    return clip(0.62, {
+      y: [[0, 0], [0.1, 1.2, "out"], [0.22, 0], [0.34, 1.2, "out"], [0.48, 0], [0.62, 0]],
+      pitch: [[0, 0], [0.1, 4, "out"], [0.22, 0], [0.34, 4, "out"], [0.48, 0], [0.62, 0]]
+    });
+  },
+  // ---- Working: a quick, steady beat with the head down, as if typing. The fastest
+  // regular rhythm of any state.
+  type(rng) {
+    const s = side(rng);
+    return clip(0.82, {
+      pitch: [[0, 0], [0.09, 4, "out"], [0.2, 0], [0.29, 3.5, "out"], [0.4, 0], [0.49, 4, "out"], [0.6, 0], [0.69, 3, "out"], [0.82, 0]],
+      y: [[0, 0], [0.09, 1.8, "out"], [0.2, 0], [0.29, 1.6, "out"], [0.4, 0], [0.49, 1.8, "out"], [0.6, 0], [0.69, 1.3, "out"], [0.82, 0]],
+      sq: [[0, 0], [0.09, 0.02], [0.2, 0], [0.49, 0.02], [0.6, 0], [0.82, 0]],
+      gx: [[0, 0], [0.12, -0.3 * s], [0.7, 0.3 * s, "linear"], [0.82, 0]]
+    });
+  },
+  nodWork() {
+    return clip(0.6, {
+      pitch: [[0, 0], [0.22, 8, "out"], [0.42, -2], [0.6, 0]],
+      y: [[0, 0], [0.22, 1.2, "out"], [0.6, 0]]
+    });
+  },
+  read(rng) {
+    return mirror(clip(1.8, {
+      gx: [[0, 0], [0.12, -0.5, "snap"], [1.5, 0.5, "linear"], [1.8, 0]],
+      roll: [[0, 0], [0.9, 2], [1.8, 0]],
+      yaw: [[0, 0], [0.4, -2], [1.5, 2.5], [1.8, 0]]
+    }, { blink: [1.55] }), side(rng));
+  },
+  bob() {
+    return clip(0.55, hopTracks(3.5, 0.55 / HOP));
+  },
+  // ---- Sending a message on: wind up, dash toward the chat, come back.
+  dash() {
+    return clip(1.1, {
+      x: [[0, 0], [0.22, -3.5], [0.36, 8, "snap"], [0.62, 8, "linear"], [0.9, -1], [1.1, 0]],
+      roll: [[0, 0], [0.22, -7], [0.36, 9, "snap"], [0.62, 6], [0.9, -2], [1.1, 0]],
+      sq: [[0, 0], [0.22, 0.06], [0.34, -0.1, "out"], [0.5, 0], [1.1, 0]],
+      yaw: [[0, 0], [0.22, -3], [0.36, 4, "snap"], [0.9, 0], [1.1, 0]],
+      gx: [[0, 0], [0.18, 0.9, "snap"], [0.8, 0.9, "linear"], [1, 0]]
+    });
+  },
+  // ---- Relaying in a group: leans to one side as if taking the words, then swings
+  // across to pass them on. Even, both ways, unlike sending's one dash.
+  relay(rng) {
+    return mirror(clip(2, {
+      x: [[0, 0], [0.4, -6], [0.75, -6, "linear"], [1.2, 6], [1.6, 6, "linear"], [2, 0]],
+      roll: [[0, 0], [0.4, -6], [0.75, -6, "linear"], [1.2, 6], [1.6, 6, "linear"], [2, 0]],
+      yaw: [[0, 0], [0.4, -4.5], [0.75, -4.5, "linear"], [1.2, 4], [1.6, 4, "linear"], [2, 0]],
+      gx: [[0, 0], [0.1, -0.85, "snap"], [0.75, -0.85, "linear"], [0.85, 0.85, "snap"], [1.6, 0.85, "linear"], [1.9, 0]]
+    }, { blink: [0.8] }), side(rng));
+  },
+  // ---- Waiting on other Bots: taps its foot, three quick small hops on the spot, and
+  // looks over to where the work went.
+  tap() {
+    return clip(0.96, {
+      y: [[0, 0], [0.1, -3.5, "out"], [0.2, 0, "in"], [0.42, -3.5, "out"], [0.52, 0, "in"], [0.74, -3.5, "out"], [0.84, 0, "in"], [0.96, 0]],
+      sq: [[0, 0], [0.2, 0.045, "out"], [0.3, 0], [0.52, 0.045, "out"], [0.62, 0], [0.84, 0.045, "out"], [0.96, 0]]
+    });
+  },
+  // Looks over to one side, where the work went, and leans after it for a while.
+  patient(rng) {
+    const hold = 0.8 + rng() * 0.8;
+    return mirror(clip(1.2 + hold, {
+      x: [[0, 0], [0.6, 3.5], [0.6 + hold, 3.5, "linear"], [1.2 + hold, 0]],
+      roll: [[0, 0], [0.6, 5], [0.6 + hold, 5, "linear"], [1.2 + hold, 0]],
+      yaw: [[0, 0], [0.6, 3], [0.6 + hold, 3, "linear"], [1.2 + hold, 0]],
+      gx: [[0, 0], [0.12, 0.8, "snap"], [0.7 + hold, 0.8, "linear"], [1.1 + hold, 0]]
+    }), side(rng));
+  },
+  sigh() {
+    return clip(1.5, {
+      sq: [[0, 0], [0.5, -0.04], [1.1, 0.05], [1.5, 0]],
+      lid: [[0, 0], [0.9, 0.4], [1.4, 0]],
+      pitch: [[0, 0], [0.5, -2], [1.1, 4], [1.5, 0]]
+    });
+  },
+  // ---- Background tasks: working's nod, at half its pace: busy, but calmly.
+  hum() {
+    return clip(1.4, {
+      pitch: [[0, 0], [0.3, 9, "out"], [0.7, 0], [1, 8, "out"], [1.4, 0]],
+      y: [[0, 0], [0.3, 4.5, "out"], [0.7, 0], [1, 4, "out"], [1.4, 0]],
+      sq: [[0, 0], [0.3, 0.05, "out"], [0.7, 0], [1, 0.045, "out"], [1.4, 0]]
+    });
+  },
+  // ---- Needs you: two hops to catch your eye, and two smaller ones every few seconds
+  // until you answer.
+  attention() {
+    return clip(0.96, {
+      y: [[0, 0], [0.08, 0.6, "out"], [0.24, -10, "out"], [0.4, 0, "in"], [0.46, 0.4, "out"], [0.6, -7, "out"], [0.76, 0, "in"], [0.96, 0]],
+      sq: [[0, 0], [0.08, 0.07, "out"], [0.16, -0.08, "out"], [0.3, 0], [0.4, 0.1, "out"], [0.5, -0.06, "out"], [0.64, 0], [0.76, 0.08, "out"], [0.86, -0.02], [0.96, 0]],
+      pupil: [[0, 0], [0.24, 0.08], [0.6, 0.06], [0.96, 0]]
+    });
+  },
+  call() {
+    return clip(0.9, {
+      y: [[0, 0], [0.07, 0.5, "out"], [0.22, -7, "out"], [0.38, 0, "in"], [0.44, 0.4, "out"], [0.58, -5, "out"], [0.74, 0, "in"], [0.9, 0]],
+      sq: [[0, 0], [0.07, 0.06, "out"], [0.15, -0.07, "out"], [0.3, 0], [0.38, 0.08, "out"], [0.47, -0.05, "out"], [0.6, 0], [0.74, 0.06, "out"], [0.82, -0.015], [0.9, 0]],
+      scale: [[0, 0], [0.22, 0.04], [0.58, 0.03], [0.9, 0]],
+      pupil: [[0, 0], [0.22, 0.06], [0.9, 0]]
+    });
+  },
+  // ---- Failed: shakes its head, no, and sinks with a sigh now and then.
+  shake() {
+    return clip(0.8, {
+      x: [[0, 0], [0.1, 5, "out"], [0.24, -5], [0.38, 4.2], [0.52, -3.2], [0.66, 1.2], [0.8, 0]],
+      roll: [[0, 0], [0.1, 6, "out"], [0.24, -6], [0.38, 5], [0.52, -3.5], [0.66, 1.2], [0.8, 0]],
+      yaw: [[0, 0], [0.1, 3], [0.24, -3], [0.38, 2.5], [0.52, -2], [0.8, 0]]
+    });
+  },
+  slump() {
+    return clip(1.6, {
+      y: [[0, 0], [0.5, -1.2], [1.1, 2.6, "in"], [1.6, 0]],
+      sq: [[0, 0], [0.5, -0.04], [1.1, 0.07, "out"], [1.6, 0]],
+      pitch: [[0, 0], [0.5, -3], [1.1, 5], [1.6, 0]],
+      lid: [[0, 0], [0.9, 0.35], [1.5, 0]]
+    });
+  },
+  // ---- Done: a small celebration, not the same one every time.
+  celebrate() {
+    return clip(1.15, {
+      ...hopTracks(14),
+      yaw: [[0, 0], [0.1, -12, "out"], [0.62, 360, "inOut"], [1.15, 360, "linear"]]
+    }, { commit: true, face: [[0.14, "happy"]], accent: "sparkle" });
+  },
+  nodHappy() {
+    return clip(0.82, {
+      pitch: [[0, 0], [0.18, 9, "out"], [0.38, -2], [0.54, 6, "out"], [0.78, 0]],
+      y: [[0, 0], [0.18, 1.4, "out"], [0.38, 0], [0.54, 1, "out"], [0.78, 0]]
+    }, { face: [[0.06, "happy"]], accent: "sparkle" });
+  },
+  hopHappy(rng) {
+    return clip(0.84, { ...hopTracks(jitter(rng, 10)), pupil: [[0, 0], [0.3, 0.06], [0.84, 0]] }, { face: [[0.08, "happy"]], accent: "sparkle" });
+  },
+  // ---- Asleep: now and then one eye opens a crack, looks to one side, then at you,
+  // and shuts quickly, as if it was never awake.
+  sneak(rng) {
+    const s = side(rng);
+    const hold = 0.45 + rng() * 0.5;
+    const back = 0.95 + hold;
+    return clip(back + 1, {
+      gx: [[0, 0], [0.32, 0, "linear"], [0.44, 0.7 * s, "snap"], [0.44 + hold, 0.7 * s, "linear"], [0.58 + hold, 0, "snap"], [back + 0.4, 0, "linear"], [back + 0.75, 0]],
+      gy: [[0, 0], [0.32, 0, "linear"], [0.44, 0.15, "snap"], [0.44 + hold, 0.15, "linear"], [0.58 + hold, 0, "snap"], [back + 1, 0]],
+      pitch: [[0, 0], [0.4, -2.5], [back + 0.3, -2.5, "linear"], [back + 1, 0]],
+      y: [[0, 0], [0.4, -0.6], [back + 0.3, -0.6, "linear"], [back + 1, 0]]
+    }, { face: [[0.12, "peek"], [back + 0.35, null]] });
+  },
+  // ---- Waking from a doze.
+  wake() {
+    return clip(1.2, {
+      sq: [[0, 0], [0.2, 0.05], [0.5, -0.1, "out"], [0.8, 0.03], [1.2, 0]],
+      pitch: [[0, 0], [0.5, -6], [1.2, 0]],
+      y: [[0, 0], [0.5, -1.5], [1.2, 0]]
+    }, { face: [[0, "surprised"], [0.4, null]], blink: [0.5] });
+  },
+  // ---- Answers to the pointer.
+  // A poke: one bounce, then a spin, then two, then it gets dizzy.
+  pokeBounce(rng) {
+    return clip(0.7, { ...hopTracks(jitter(rng, 8, 0.1), 0.7 / HOP), pupil: [[0, 0], [0.12, 0.1, "out"], [0.5, 0], [0.7, 0]] }, { face: [[0.06, "happy"], [0.62, null]] });
+  },
+  pokeSpin() {
+    return clip(0.9, {
+      ...hopTracks(8),
+      yaw: [[0, 0], [0.08, -10, "out"], [0.62, 360, "inOut"], [0.9, 360, "linear"]]
+    }, { commit: true, face: [[0.1, "happy"], [0.82, null]], accent: "confetti" });
+  },
+  pokeSpin2() {
+    return clip(1.25, {
+      ...hopTracks(12),
+      yaw: [[0, 0], [0.1, -14, "out"], [0.95, 720, "inOut"], [1.25, 720, "linear"]]
+    }, { commit: true, face: [[0.1, "happy"], [1.15, null]], accent: "confetti" });
+  },
+  dizzy() {
+    return clip(1.9, {
+      roll: [[0, 0], [0.2, 12], [0.45, -10], [0.7, 8], [0.95, -6], [1.2, 4], [1.45, -2], [1.7, 0]],
+      yaw: [[0, 0], [0.3, -5], [0.6, 4], [0.9, -3], [1.2, 2], [1.6, 0]],
+      x: [[0, 0], [0.25, 2], [0.55, -2], [0.85, 1.5], [1.15, -1], [1.5, 0]],
+      y: [[0, 0], [0.4, 1], [1.9, 0]]
+    }, { commit: true, face: [[0, "dizzy"], [1.65, null]], blink: [1.66] });
+  },
+  // Petting: leans into the pointer and purrs.
+  nuzzle(rng) {
+    return mirror(clip(0.85, {
+      roll: [[0, 0], [0.42, 4], [0.85, 0]],
+      sq: [[0, 0], [0.42, 0.025], [0.85, 0]],
+      y: [[0, 0], [0.42, 0.4], [0.85, 0]]
+    }), side(rng));
+  },
+  // A new Bot arrives.
+  appear() {
+    return clip(0.8, {
+      scale: [[0, -0.55], [0.28, 0.08, "out"], [0.46, -0.025], [0.62, 0], [0.8, 0]],
+      y: [[0, 5], [0.28, -3, "out"], [0.5, 0], [0.8, 0]],
+      sq: [[0, 0], [0.28, -0.06], [0.46, 0.05], [0.62, 0], [0.8, 0]]
+    }, { commit: true, face: [[0.32, "happy"], [0.74, null]] });
+  }
+};
+var blinkClip = (double = false) => clip(double ? 0.5 : 0.26, {
+  lid: double ? [[0, 0], [0.065, 1, "in"], [0.1, 1, "linear"], [0.2, 0, "out"], [0.27, 0, "linear"], [0.33, 1, "in"], [0.36, 1, "linear"], [0.5, 0, "out"]] : [[0, 0], [0.07, 1, "in"], [0.11, 1, "linear"], [0.26, 0, "out"]],
+  pupil: double ? [[0, 0], [0.2, 0.03], [0.27, 0], [0.45, 0.03], [0.5, 0]] : [[0, 0], [0.2, 0.03], [0.26, 0]]
+});
+
+// src/client/avatar/face.js
+var CAPSULE = { kind: "capsule", w: 1, h: 1, dx: 0, dy: 0, top: 0, topTilt: 0, bottom: 0, bottomTilt: 0, bottomCurve: 0 };
+var eye = (shape) => ({ ...CAPSULE, ...shape });
+var both = (shape) => [eye(shape), eye(shape)];
+var FACES = {
+  neutral: both({}),
+  // Attention: a little bigger, as when someone looks up at you.
+  wide: both({ w: 1.1, h: 1.12 }),
+  // Surprise pops wider still; the engine plays it short.
+  surprised: both({ w: 1.2, h: 1.2 }),
+  // Calm concentration: the upper lids come down to a level line.
+  focus: both({ top: 0.3, h: 0.98 }),
+  // Pondering: lower lids raised, the far eye a touch narrower.
+  think: [eye({ bottom: 0.2, bottomTilt: 8, top: 0.06 }), eye({ bottom: 0.26, bottomTilt: 8, top: 0.16 })],
+  // Inspecting something: one eye opens, the other narrows.
+  curious: [eye({ w: 1.08, h: 1.1 }), eye({ w: 0.92, h: 0.86, top: 0.18, topTilt: -8 })],
+  // At ease: softer, shorter eyes that sit a little low, the lower lids bowed up.
+  content: both({ w: 1.08, h: 0.7, dy: 0.08, bottom: 0.08, bottomCurve: 0.06 }),
+  // Drowsy: heavy lids that droop to the outside.
+  sleepy: both({ top: 0.58, topTilt: 10 }),
+  // Sorry or unsure: the inner corners rise.
+  worried: both({ top: 0.24, topTilt: 18, h: 0.95 }),
+  // Set on a task: the inner corners drop.
+  determined: both({ top: 0.28, topTilt: -16 }),
+  // Closed and happy: upturned arcs.
+  happy: [{ kind: "stroke", curve: "arch" }, { kind: "stroke", curve: "arch" }],
+  // Closed and at rest: gentle downturned arcs.
+  asleep: [{ kind: "stroke", curve: "rest" }, { kind: "stroke", curve: "rest" }],
+  wink: [{ kind: "stroke", curve: "arch" }, eye({ w: 1.04, h: 1.04 })],
+  // Pretending to sleep: one eye open a crack.
+  peek: [{ kind: "stroke", curve: "rest" }, eye({ w: 0.96, top: 0.46, topTilt: 4, bottom: 0.06, bottomCurve: 0.03 })],
+  dizzy: [{ kind: "stroke", curve: "cross" }, { kind: "stroke", curve: "cross" }]
+};
+var FACE_NAMES = Object.keys(FACES);
+var lerp = (a, b2, t2) => a + (b2 - a) * t2;
+function mixEye(a, b2, t2) {
+  if (t2 <= 0) return a;
+  if (t2 >= 1) return b2;
+  if (a.kind !== "capsule" || b2.kind !== "capsule") return t2 < 0.5 ? a : b2;
+  const out = { kind: "capsule" };
+  for (const key of Object.keys(CAPSULE)) if (key !== "kind") out[key] = lerp(a[key], b2[key], t2);
+  return out;
+}
+var blendable = (a, b2) => a.every((shape, index) => shape.kind === "capsule" && b2[index].kind === "capsule");
+var CAP_POINTS = 16;
+var SIDE_POINTS = 8;
+function capsule(W, H) {
+  const r = W / 2;
+  const a = Math.max(0, H / 2 - r);
+  const ry2 = Math.min(r, H / 2);
+  const points = [];
+  for (let i = 0; i <= CAP_POINTS; i += 1) {
+    const angle = Math.PI + Math.PI * i / CAP_POINTS;
+    points.push(Math.cos(angle) * r, -a + Math.sin(angle) * ry2);
+  }
+  for (let i = 1; i < SIDE_POINTS; i += 1) points.push(r, -a + 2 * a * i / SIDE_POINTS);
+  for (let i = 0; i <= CAP_POINTS; i += 1) {
+    const angle = Math.PI * i / CAP_POINTS;
+    points.push(Math.cos(angle) * r, a + Math.sin(angle) * ry2);
+  }
+  for (let i = 1; i < SIDE_POINTS; i += 1) points.push(-r, a - 2 * a * i / SIDE_POINTS);
+  return points;
+}
+var LID_ROUND = 0.6;
+var EYE_POINTS = 56;
+function liddedEye(w, h115, top, bottom) {
+  const r = w / 2;
+  const a = Math.max(0, h115 / 2 - r);
+  const ry2 = Math.min(r, h115 / 2);
+  const deepest = (lid) => [-r, 0, r].map((x) => lid.at(x));
+  const kTop = top ? Math.min(LID_ROUND * w, Math.max(0, Math.max(...deepest(top)) + h115 / 2)) : 0;
+  const kBottom = bottom ? Math.min(LID_ROUND * w, Math.max(0, h115 / 2 - Math.min(...deepest(bottom)))) : 0;
+  const body = (x, y) => a > 0 ? Math.hypot(x, Math.max(Math.abs(y) - a, 0)) - r : (Math.hypot(x / r, y / ry2) - 1) * ry2;
+  const inside = (x, y) => {
+    let d = body(x, y);
+    if (top) d = smoothMax(d, top.distance(x, y, 1), kTop);
+    if (bottom) d = smoothMax(d, bottom.distance(x, y, -1), kBottom);
+    return d;
+  };
+  const upper = top ? Math.max(-h115 / 2, top.at(0)) : -h115 / 2;
+  const lower = bottom ? Math.min(h115 / 2, bottom.at(0)) : h115 / 2;
+  const cy = (upper + lower) / 2;
+  const reach = Math.hypot(w, h115);
+  const points = [];
+  for (let i = 0; i < EYE_POINTS; i += 1) {
+    const angle = Math.PI + 2 * Math.PI * i / EYE_POINTS;
+    const dx = Math.cos(angle);
+    const dy = Math.sin(angle);
+    const t2 = edgeAlong((s) => inside(dx * s, cy + dy * s), reach);
+    points.push(dx * t2, cy + dy * t2);
+  }
+  return points;
+}
+function edgeAlong(f, reach) {
+  let lo = 0, hi = reach;
+  let flo = f(lo), fhi = f(hi);
+  if (flo >= 0) return 0;
+  let t2 = hi;
+  let last = 0;
+  for (let i = 0; i < 24; i += 1) {
+    t2 = (lo * fhi - hi * flo) / (fhi - flo);
+    const ft = f(t2);
+    if (Math.abs(ft) < 1e-4) break;
+    if (ft < 0) {
+      lo = t2;
+      flo = ft;
+      if (last < 0) fhi /= 2;
+      last = -1;
+    } else {
+      hi = t2;
+      fhi = ft;
+      if (last > 0) flo /= 2;
+      last = 1;
+    }
+  }
+  return t2;
+}
+function lidOf(y0, slope, bow, width) {
+  const at2 = (x) => {
+    const k = 2 * x / width;
+    return y0 + slope * x - bow * Math.max(0, 1 - k * k);
+  };
+  const tilt = (x) => {
+    const k = 2 * x / width;
+    return slope + (Math.abs(k) < 1 ? 8 * bow * x / (width * width) : 0);
+  };
+  return { at: at2, distance: (x, y, side2) => side2 * (at2(x) - y) / Math.hypot(1, tilt(x)) };
+}
+function smoothMax(a, b2, k) {
+  if (k <= 0) return Math.max(a, b2);
+  const h115 = Math.max(k - Math.abs(a - b2), 0) / k;
+  return Math.max(a, b2) + h115 * h115 * k / 4;
+}
+function stroke(centerline, width, out) {
+  const n = centerline.length / 2;
+  const left = [];
+  const right = [];
+  const half = width / 2;
+  for (let i = 0; i < n; i += 1) {
+    const i0 = Math.max(0, i - 1);
+    const i1 = Math.min(n - 1, i + 1);
+    let tx = centerline[i1 * 2] - centerline[i0 * 2];
+    let ty = centerline[i1 * 2 + 1] - centerline[i0 * 2 + 1];
+    const l = Math.hypot(tx, ty) || 1;
+    tx /= l;
+    ty /= l;
+    const x = centerline[i * 2];
+    const y = centerline[i * 2 + 1];
+    left.push(x - ty * half, y + tx * half);
+    right.push(x + ty * half, y - tx * half);
+  }
+  const points = [...left];
+  const cap = (cx, cy, from) => {
+    for (let k = 1; k < 8; k += 1) {
+      const angle = from - Math.PI * k / 8;
+      points.push(cx + Math.cos(angle) * half, cy + Math.sin(angle) * half);
+    }
+  };
+  const ex = centerline[(n - 1) * 2], ey = centerline[(n - 1) * 2 + 1];
+  cap(ex, ey, Math.atan2(left[left.length - 1] - ey, left[left.length - 2] - ex));
+  for (let i = n - 1; i >= 0; i -= 1) points.push(right[i * 2], right[i * 2 + 1]);
+  const sx = centerline[0], sy = centerline[1];
+  cap(sx, sy, Math.atan2(right[1] - sy, right[0] - sx));
+  out.push(points);
+}
+function quadratic(x0, y0, cx, cy, x1, y1, steps = 10) {
+  const points = [];
+  for (let i = 0; i <= steps; i += 1) {
+    const t2 = i / steps;
+    const m = 1 - t2;
+    points.push(m * m * x0 + 2 * m * t2 * cx + t2 * t2 * x1, m * m * y0 + 2 * m * t2 * cy + t2 * t2 * y1);
+  }
+  return points;
+}
+function eyePolygons(shape, W, H, side2, closed = 0) {
+  const out = [];
+  if (shape.kind === "capsule") {
+    const w = W * shape.w;
+    const h115 = H * shape.h;
+    const inner = -side2;
+    const top = shape.top > 0 ? lidOf(-h115 / 2 + shape.top * h115, Math.tan(shape.topTilt * Math.PI / 180) * -inner, 0, w) : null;
+    const bottom = shape.bottom > 0 ? lidOf(h115 / 2 - shape.bottom * h115, Math.tan(shape.bottomTilt * Math.PI / 180) * -inner, shape.bottomCurve * h115, w) : null;
+    const points = top || bottom ? liddedEye(w, h115, top, bottom) : capsule(w, h115);
+    for (let i = 0; i < points.length; i += 2) {
+      points[i] += shape.dx * W;
+      points[i + 1] += shape.dy * H;
+    }
+    out.push(points);
+  } else if (shape.curve === "arch") {
+    stroke(quadratic(-0.6 * W, 0.1 * H, 0, -0.3 * H, 0.6 * W, 0.1 * H, 14), 0.48 * W, out);
+  } else if (shape.curve === "rest") {
+    stroke(quadratic(-0.58 * W, 0.02 * H, 0, 0.26 * H, 0.58 * W, 0.02 * H), 0.38 * W, out);
+  } else if (shape.curve === "cross") {
+    const r = 0.62 * W;
+    stroke([-r, -r, r, r], 0.36 * W, out);
+    stroke([-r, r, r, -r], 0.36 * W, out);
+  }
+  if (closed > 0) {
+    let top = Infinity;
+    let bottom = -Infinity;
+    for (const points of out) for (let i = 1; i < points.length; i += 2) {
+      top = Math.min(top, points[i]);
+      bottom = Math.max(bottom, points[i]);
+    }
+    const height = bottom - top;
+    const pivot = top + height * 0.62;
+    const slit = Math.min(1, 0.2 * W / Math.max(height, 1e-6));
+    const k = 1 - Math.min(1, closed) * (1 - slit);
+    for (const points of out) for (let i = 1; i < points.length; i += 2) points[i] = pivot + (points[i] - pivot) * k;
+  }
+  return out;
+}
+
+// src/client/avatar/states.js
+var STATES = {
+  idle: {
+    face: "neutral",
+    pose: {},
+    idle: { bag: { glance: 4, lookAround: 2, checkIn: 2, sway: 2, breathe: 2, stretch: 1, hop: 1, peek: 1, twirl: 0.5 }, gap: [3.5, 9] },
+    blink: [2.4, 6.4]
+  },
+  thinking: {
+    face: "think",
+    pose: { pitch: -7, roll: 7, gx: 0.3, gy: -0.65 },
+    loop: { bag: { ponder: 2, ponderSwap: 1.5, hmm: 0.5 }, gap: [0.2, 0.9] },
+    compact: { bag: { ponder: 1, ponderSwap: 1 }, gap: [0.2, 0.9] },
+    blink: [3, 7],
+    accent: "dots"
+  },
+  searching: {
+    face: "curious",
+    pose: { pitch: 4 },
+    loop: { bag: { scan: 3, peer: 1, sniff: 1 }, gap: [0.1, 0.6] },
+    compact: { bag: { scan: 1 }, gap: [0.2, 0.8] },
+    blink: [2.5, 5]
+  },
+  working: {
+    face: "focus",
+    pose: { pitch: 6, gy: 0.35 },
+    loop: { bag: { type: 4, read: 2, nodWork: 1, bob: 1 }, gap: [0, 0.35] },
+    compact: { bag: { type: 2, bob: 1 }, gap: [0.1, 0.6] },
+    blink: [2.5, 6]
+  },
+  sending: {
+    face: "determined",
+    pose: {},
+    enter: { dash: 1 },
+    loop: { bag: { dash: 1 }, gap: [0.4, 1] },
+    blink: [3, 6]
+  },
+  relaying: {
+    face: "neutral",
+    pose: {},
+    loop: { bag: { relay: 1 }, gap: [0.2, 0.8] },
+    blink: [3, 6]
+  },
+  // Waiting for work it handed on: taps its foot, and looks over to where the work went.
+  waiting: {
+    face: "neutral",
+    pose: { roll: -2 },
+    loop: { bag: { tap: 2, patient: 2, sigh: 1 }, gap: [1, 2.6] },
+    compact: { bag: { tap: 1, patient: 1 }, gap: [1, 2.6] },
+    blink: [2, 5]
+  },
+  // Background tasks run while its chat is idle: working's nod at half the pace.
+  background: {
+    face: "neutral",
+    pose: { pitch: 3, gy: 0.3 },
+    loop: { bag: { hum: 1 }, gap: [0.9, 1.8] },
+    blink: [2.5, 6]
+  },
+  // Needs your answer: sits up, eyes wide and on you, and hops to catch your eye every
+  // few seconds until you answer, at every motion level.
+  alert: {
+    face: "wide",
+    pose: { pitch: -5, y: -1, scale: 0.03 },
+    enter: { attention: 1 },
+    loop: { bag: { call: 1 }, gap: [2.4, 4.2] },
+    blink: [2, 4.5]
+  },
+  // The last turn failed: slumped and worried, it shakes its head now and then until a
+  // turn goes through.
+  failed: {
+    face: "worried",
+    pose: { pitch: 8, y: 2.5, roll: -6, sq: 0.04 },
+    enter: { slump: 1 },
+    loop: { bag: { shake: 2, slump: 1 }, gap: [2.6, 4.6] },
+    compact: { bag: { shake: 1 }, gap: [2.6, 4.6] },
+    blink: [3, 7]
+  },
+  done: {
+    face: "happy",
+    pose: {},
+    enter: { celebrate: 1, nodHappy: 2, hopHappy: 2 },
+    compactEnter: { nodHappy: 1, hopHappy: 1 },
+    next: "idle",
+    hold: 1.6,
+    blink: false
+  },
+  // Finished with a reply you have not read: a soft smile, nothing more (the row's
+  // unread dot says the rest).
+  replied: {
+    face: "content",
+    pose: {},
+    blink: [3, 7]
+  },
+  sleeping: {
+    face: "asleep",
+    pose: { pitch: 9, roll: -6, y: 1.5, sq: 0.03 },
+    loop: { bag: { breathe: 1 }, gap: [0.3, 0.8] },
+    blink: false,
+    accent: "z",
+    settle: 0.35
+  }
+};
+var STATE_ALIASES = { orbit: "relaying" };
+var stateName = (name) => Object.hasOwn(STATES, name) ? name : STATE_ALIASES[name] ?? "idle";
+
+// src/client/avatar/engine.js
+var SPRINGS = {
+  x: [13, 0.7],
+  y: [13, 0.7],
+  yaw: [9, 0.78],
+  pitch: [11, 0.75],
+  roll: [11, 0.7],
+  sq: [16, 0.42],
+  scale: [14, 0.6],
+  gx: [30, 0.9],
+  gy: [30, 0.9],
+  lid: [22, 1],
+  pupil: [18, 0.55]
+};
+function random(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a = a + 1831565813 | 0;
+    let t2 = Math.imul(a ^ a >>> 15, 1 | a);
+    t2 = t2 + Math.imul(t2 ^ t2 >>> 7, 61 | t2) ^ t2;
+    return ((t2 ^ t2 >>> 14) >>> 0) / 4294967296;
+  };
+}
+var lodOf = (size) => size >= 48 ? "hero" : size >= 28 ? "row" : "chip";
+var FACE_BLEND = 0.22;
+var ONE_SHOT = { sparkle: 1.1, confetti: 1.7 };
+var ACCENT_RUN = 600;
+var Z_RUN = 8;
+var SWAP_CLOSE = 0.075;
+var POKE_WINDOW = 1.6;
+var SNEAK_FIRST = [7, 14];
+var SNEAK_DEEPER = 1.7;
+var REST_GAP = [4, 7];
+var AMBIENT = /* @__PURE__ */ new Set(["idle", "sleeping"]);
+var Avatar = class {
+  constructor({ seed = 1, size = 36, live = false, tier = "normal", effects = "full", state = "idle" } = {}) {
+    this.rng = random(seed);
+    this.time = 0;
+    this.size = size;
+    this.lod = lodOf(size);
+    this.live = live;
+    this.tier = tier;
+    this.effects = effects;
+    this.springs = Object.fromEntries(CHANNELS.map((name) => [name, { x: 0, v: 0, target: 0 }]));
+    this.springs.scale.x = 0;
+    this.clips = [];
+    this.frame = { face: FACES.neutral, closed: [0, 0], accent: null };
+    for (const name of CHANNELS) this.frame[name] = 0;
+    this.face = { from: FACES.neutral, to: FACES.neutral, mix: 1, name: "neutral", swap: null };
+    this.override = { face: null, faceUntil: 0, pose: null };
+    this.gazeTarget = null;
+    this.petting = null;
+    this.pokes = { count: 0, last: -Infinity };
+    this.saccade = { gx: 0, gy: 0, until: 0, next: 0 };
+    this.dozing = false;
+    this.resting = false;
+    this.state = null;
+    this.setState(state, { instant: true });
+  }
+  get still() {
+    return this.effects === "off";
+  }
+  get calm() {
+    return this.effects !== "full";
+  }
+  // Whether the mark answers the pointer (petting, following it).
+  get follows() {
+    return !this.calm && this.tier !== "quiet";
+  }
+  // Whether the frame is the flat art: nothing playing, every channel at zero, and open
+  // neutral eyes, now and on the next tick. Until a mark leaves this pose it needs no model.
+  get atRest() {
+    if (this.clips.length > 0 || this.frame.accent || this.face.swap || this.face.mix < 1 || this.face.name !== "neutral" || this.faceWanted() !== "neutral") return false;
+    for (const name of CHANNELS) {
+      const spring2 = this.springs[name];
+      if (spring2.x !== 0 || spring2.v !== 0 || spring2.target !== 0) return false;
+    }
+    return true;
+  }
+  setOptions({ size, live, tier, effects }) {
+    if (size !== void 0) {
+      this.size = size;
+      this.lod = lodOf(size);
+    }
+    if (live !== void 0) this.live = live;
+    if (tier !== void 0) this.tier = tier;
+    if (effects !== void 0) this.effects = effects;
+    if (this.still) this.clips = [];
+    if (!this.follows) {
+      this.gazeTarget = null;
+      this.petting = null;
+    }
+    if (this.calm && this.frame.accent && !ONE_SHOT[this.frame.accent.kind]) this.frame.accent = null;
+    if (!Number.isFinite(this.nextLoop)) this.nextLoop = this.time + 0.3;
+    this.retarget();
+  }
+  // ---- State.
+  setState(name, { instant = false } = {}) {
+    const next = stateName(name);
+    if (next === this.state && !instant) return;
+    const was = this.state;
+    this.state = next;
+    this.stateSince = this.time;
+    const def = STATES[next];
+    for (const play of this.clips) if (!play.commit && !play.blink) play.fade = -1;
+    if (was === "sleeping" && next !== "sleeping" && !this.still) this.play("wake");
+    if (next === "sleeping") this.sneak = { wait: SNEAK_FIRST[0] + this.rng() * (SNEAK_FIRST[1] - SNEAK_FIRST[0]), at: 0 };
+    if (!this.still && !instant) {
+      const enter = this.lod === "chip" && def.compactEnter ? def.compactEnter : def.enter;
+      if (enter) this.play(this.draw(enter));
+    }
+    this.nextLoop = this.time + (def.enter ? 0.6 : 0.15 + this.rng() * 0.4);
+    this.nextBlink = this.time + 0.6 + this.rng() * 1.6;
+    this.retarget();
+    if (instant) this.snap();
+  }
+  // Dozing: a resting mark nods off after a long while without input, and wakes on input.
+  doze(on) {
+    if (on === this.dozing) return;
+    this.dozing = on;
+    if (on && this.state === "idle") this.setState("sleeping");
+    else if (!on && this.state === "sleeping") this.setState("idle");
+  }
+  // ---- Actions.
+  play(name, options = {}) {
+    const make = CLIPS[name];
+    if (!make || this.still) return null;
+    const clip3 = make(this.rng);
+    const play = { name, clip: clip3, t: 0, weight: 1, fade: 0, commit: !!clip3.commit, blink: false, ...options };
+    this.clips.push(play);
+    if (clip3.accent && this.lod !== "chip") this.burst(clip3.accent);
+    return play;
+  }
+  // A one-shot accent, each with its own seed. Confetti thrown while some is still in
+  // the air joins it, so the first burst falls on instead of vanishing.
+  burst(kind) {
+    const seed = Math.floor(this.rng() * 2 ** 31);
+    const accent = this.frame.accent;
+    if (kind === "confetti" && accent?.kind === "confetti") accent.bursts.push({ at: accent.t, seed });
+    else this.frame.accent = kind === "confetti" ? { kind, t: 0, bursts: [{ at: 0, seed }] } : { kind, t: 0, seed };
+  }
+  blink(double = this.rng() < 0.18) {
+    if (this.still) return;
+    const shape = this.shownFace();
+    if (shape.some((eye2) => eye2.kind !== "capsule")) return;
+    this.clips.push({ name: "blink", clip: blinkClip(double), t: 0, weight: 1, fade: 0, commit: true, blink: true });
+  }
+  // Holds an expression for `hold` seconds (Infinity until cleared with null).
+  setFace(name, hold = 1.6) {
+    this.override.face = name && FACES[name] ? name : null;
+    this.override.faceUntil = this.time + hold;
+  }
+  // Looks somewhere for a while: eyes go first, the head follows.
+  look(gx, gy, hold = 1.2) {
+    if (this.calm) return;
+    this.saccade = { gx: clamp(gx, -1, 1), gy: clamp(gy, -1, 1), until: this.time + hold, next: this.time + hold + 2 };
+    this.retarget();
+  }
+  // Follows a point: {x, y} from the mark's middle in mark radii, or null to stop.
+  gaze(point) {
+    this.gazeTarget = point && this.follows ? point : null;
+    this.retarget();
+  }
+  // Petting: the pointer rests on the mark. `side` is where the pointer sits (-1 left).
+  pet(on, side2 = 1) {
+    const allowed2 = on && this.follows;
+    if (!!this.petting === allowed2) return;
+    this.petting = allowed2 ? { since: this.time, side: side2 < 0 ? -1 : 1 } : null;
+    if (!allowed2) {
+      for (const play of this.clips) if (play.name === "nuzzle") play.fade = -1;
+      this.blink(false);
+    }
+    this.nextLoop = this.time + 0.25;
+    this.retarget();
+  }
+  // A click: each quick poke goes one step further, from a bounce to a dizzy spell.
+  poke() {
+    if (this.still || this.tier === "quiet") return;
+    if (this.clips.some((play) => play.commit && !play.blink && play.name.startsWith("poke"))) return;
+    const quick = this.time - this.pokes.last < POKE_WINDOW;
+    this.pokes.count = quick ? this.pokes.count + 1 : 1;
+    this.pokes.last = this.time;
+    if (this.calm) {
+      this.play("pokeBounce");
+      return;
+    }
+    const step = ["pokeBounce", "pokeSpin", "pokeSpin2"][this.pokes.count - 1];
+    if (step) this.play(step);
+    else {
+      this.play("dizzy");
+      this.pokes.count = 0;
+    }
+  }
+  // ---- Running.
+  // Moves time on by dt seconds. Returns whether the frame changed: anything moving, or,
+  // with motion off, a face or pose that switched in place. A mark whose frame did not
+  // change can stop asking for frames until `wakeIn()`.
+  tick(dt) {
+    dt = Math.max(dt, 0);
+    if (dt > 0.1) {
+      if (this.settled) this.time += dt - 0.1;
+      dt = 0.1;
+    }
+    this.time += dt;
+    const def = STATES[this.state];
+    if (this.override.face && this.time >= this.override.faceUntil) this.override.face = null;
+    if (def.next && this.time - this.stateSince >= def.hold && !this.clips.some((play) => play.commit && !play.blink)) this.setState(def.next);
+    this.schedule();
+    let moving = false;
+    let changed = false;
+    const settle = STATES[this.state].settle ?? 1;
+    for (const name of CHANNELS) {
+      const spring2 = this.springs[name];
+      if (this.still) {
+        if (spring2.x !== spring2.target) changed = true;
+        spring2.x = spring2.target;
+        spring2.v = 0;
+        continue;
+      }
+      const [w0, zeta] = SPRINGS[name];
+      const w = w0 * settle;
+      let rest = dt;
+      while (rest > 0) {
+        const h115 = Math.min(rest, 1 / 240);
+        const a = w * w * (spring2.target - spring2.x) - 2 * zeta * w * spring2.v;
+        spring2.v += a * h115;
+        spring2.x += spring2.v * h115;
+        rest -= h115;
+      }
+      if (Math.abs(spring2.target - spring2.x) > 1e-3 || Math.abs(spring2.v) > 1e-3) moving = true;
+      else {
+        spring2.x = spring2.target;
+        spring2.v = 0;
+      }
+    }
+    const out = {};
+    for (const name of CHANNELS) out[name] = this.springs[name].x;
+    let clipFace = null;
+    let blinks = 0;
+    for (const play of this.clips) {
+      play.t += dt;
+      if (play.fade < 0) play.weight = Math.max(0, play.weight - dt / 0.25);
+      const { clip: clip3 } = play;
+      const t2 = Math.min(play.t, clip3.dur);
+      for (const [name, keys] of Object.entries(clip3.tracks)) out[name] += sampleTrack(keys, t2) * play.weight;
+      if (clip3.face) {
+        for (const [at2, face] of clip3.face) if (t2 >= at2) clipFace = face === null ? void 0 : face;
+      }
+      if (clip3.blink) {
+        for (const at2 of clip3.blink) if (!play.blinked?.includes(at2) && t2 >= at2) {
+          (play.blinked ??= []).push(at2);
+          blinks += 1;
+        }
+      }
+      moving = true;
+    }
+    this.clips = this.clips.filter((play) => play.t < play.clip.dur && play.weight > 0);
+    if (blinks > 0) this.blink(false);
+    if (this.updateFace(clipFace ?? this.faceWanted(), dt)) changed = true;
+    if (this.face.mix < 1 || this.face.swap) moving = true;
+    let swapLid = 0;
+    if (this.face.swap) {
+      const s = this.face.swap;
+      s.t += dt;
+      swapLid = s.t < SWAP_CLOSE ? s.t / SWAP_CLOSE : Math.max(0, 1 - (s.t - SWAP_CLOSE) / 0.16);
+      if (!s.done && s.t >= SWAP_CLOSE) {
+        this.face.from = FACES[s.name];
+        this.face.to = FACES[s.name];
+        this.face.mix = 1;
+        s.done = true;
+      }
+      if (s.t >= SWAP_CLOSE + 0.16) this.face.swap = null;
+    }
+    const closed = clamp(out.lid + swapLid, 0, 1);
+    Object.assign(this.frame, out, {
+      face: this.shownFace(),
+      closed: [closed, closed],
+      pupil: out.pupil
+    });
+    const held = STATES[this.state].accent;
+    let accent = this.frame.accent;
+    if (accent && !ONE_SHOT[accent.kind] && (accent.kind !== held || this.calm)) accent = this.frame.accent = null;
+    if (!accent && held && this.lod === "hero" && !this.calm) accent = this.frame.accent = { kind: held, t: 0 };
+    if (accent) {
+      if (ONE_SHOT[accent.kind]) {
+        accent.t += dt;
+        const life = ONE_SHOT[accent.kind];
+        const bursts = accent.bursts;
+        if (bursts) while (bursts.length > 0 && accent.t - bursts[0].at > life) bursts.shift();
+        if (bursts ? bursts.length === 0 : accent.t > life) this.frame.accent = null;
+        moving = true;
+      } else if ((!this.resting || accent.kind === "z" && accent.t < Z_RUN) && accent.t < ACCENT_RUN) {
+        accent.t += dt;
+        moving = true;
+      }
+    }
+    this.settled = !moving;
+    return moving || changed;
+  }
+  // Seconds until the next thing this mark will do on its own.
+  wakeIn() {
+    if (this.clips.length > 0 || this.face.swap || this.face.mix < 1) return 0;
+    const times = [];
+    const def = STATES[this.state];
+    if (def.next) times.push(this.stateSince + def.hold);
+    if (this.override.face) times.push(this.override.faceUntil);
+    if (this.sneaks()) times.push(this.sneakAt());
+    if (this.still) return Math.max(0, Math.min(...times) - this.time);
+    if (this.resting) {
+      if (this.stateLoop(def)) times.push(this.nextLoop);
+      return Math.max(0, Math.min(...times.filter(Number.isFinite)) - this.time);
+    }
+    if (this.loopOf(def)) times.push(this.nextLoop);
+    if (this.blinks()) times.push(this.nextBlink);
+    if (this.glances()) times.push(this.saccade.until > this.time ? this.saccade.until : this.saccade.next);
+    return Math.max(0, Math.min(...times.filter(Number.isFinite)) - this.time);
+  }
+  // Resting: nobody has touched the window for a while. Moves under way finish. A state
+  // keeps showing what the Bot is doing, a move every REST_GAP seconds, also under a
+  // pointer left on the mark: someone glancing at the screen to see how the work goes is
+  // not touching anything. Idle and asleep hold still; fidgets, glances, blinks and
+  // petting wait for input.
+  rest(on) {
+    const changed = this.resting !== on;
+    this.resting = on;
+    if (changed && this.petting) this.retarget();
+    if (!on) {
+      this.nextLoop = Math.min(this.nextLoop, this.time + 0.4 + this.rng() * 1.2);
+      this.nextBlink = Math.min(this.nextBlink, this.time + 0.3 + this.rng());
+    }
+  }
+  // ---- Inside.
+  schedule() {
+    if (this.still) return;
+    const def = STATES[this.state];
+    if (this.sneaks() && this.time >= this.sneakAt() && !this.clips.some((play) => !play.blink)) {
+      this.play("sneak");
+      this.sneak = { wait: this.sneak.wait * SNEAK_DEEPER, at: this.time };
+    }
+    if (this.resting) {
+      this.loopOn(def, this.stateLoop(def), REST_GAP);
+      return;
+    }
+    if (this.blinks() && this.time >= this.nextBlink) {
+      this.blink();
+      this.nextBlink = this.time + def.blink[0] + this.rng() * (def.blink[1] - def.blink[0]);
+    }
+    if (this.glances()) {
+      const s = this.saccade;
+      if (s.until > 0 && this.time >= s.until) {
+        s.until = 0;
+        s.gx = 0;
+        s.gy = 0;
+        this.retarget();
+      }
+      if (s.until === 0 && this.time >= s.next) {
+        s.gx = (this.rng() * 2 - 1) * 0.3;
+        s.gy = (this.rng() * 2 - 1) * 0.18;
+        s.until = this.time + 0.5 + this.rng() * 1.3;
+        s.next = s.until + 2.5 + this.rng() * 4;
+        this.retarget();
+      }
+    }
+    const loop2 = this.loopOf(def);
+    this.loopOn(def, loop2, loop2?.gap);
+  }
+  // Plays the next clip of `loop` once its time has come, `gap` seconds [min, max] after
+  // the last one ends.
+  loopOn(def, loop2, gap) {
+    if (this.time < this.nextLoop) return;
+    if (this.clips.some((play) => !play.blink && play.weight >= 1)) return;
+    if (!loop2) {
+      this.nextLoop = this.petted || def.next ? this.time + 0.5 : Infinity;
+      return;
+    }
+    this.play(this.draw(loop2.bag));
+    const dur = this.clips.at(-1)?.clip.dur ?? 0;
+    this.nextLoop = this.time + dur + gap[0] + this.rng() * (gap[1] - gap[0]);
+  }
+  // Blinks are part of every state's motion (they repeat, so reduced motion has none);
+  // at rest only a lively mark blinks.
+  blinks() {
+    const def = STATES[this.state];
+    return !!def.blink && !this.calm && (!AMBIENT.has(this.state) || this.petted || this.live && this.tier === "lively");
+  }
+  // Peeks while asleep, on large lively marks (only they doze off).
+  sneaks() {
+    return this.state === "sleeping" && !!this.sneak && this.live && this.tier === "lively" && !this.calm && this.lod !== "chip";
+  }
+  sneakAt() {
+    return (this.sneak.at || this.stateSince) + this.sneak.wait;
+  }
+  // Small glances while resting, on large lively marks.
+  glances() {
+    return this.state === "idle" && this.live && this.tier === "lively" && !this.calm && this.lod !== "chip" && !this.gazeTarget && !this.petted;
+  }
+  loopOf(def) {
+    if (this.calm) return null;
+    if (this.petted) return { bag: { nuzzle: 1 }, gap: [0.05, 0.3] };
+    const own = this.stateLoop(def);
+    if (own) return own;
+    if (def.lively && this.tier === "lively") return def.lively;
+    if (def.idle && this.live && this.tier === "lively" && this.lod !== "chip") return def.idle;
+    return null;
+  }
+  // Petting counts while someone is around: a pointer left on the mark of a resting
+  // window is nobody's hand, so the mark shows its state, face and pose.
+  get petted() {
+    return !!this.petting && !this.resting;
+  }
+  // The moves that show what the Bot is doing: they play at every motion level, and on
+  // through a resting window, also under a pointer left on the mark. Idle and asleep
+  // show nothing going on, so a resting window holds them still.
+  stateLoop(def) {
+    if (this.calm) return null;
+    if (this.resting ? AMBIENT.has(this.state) : this.petted) return null;
+    return this.lod === "chip" && def.compact || def.loop || null;
+  }
+  // A weighted draw that avoids playing the same clip twice in a row.
+  draw(bag) {
+    const entries2 = Object.entries(bag).filter(([name]) => CLIPS[name]);
+    const pool = entries2.length > 1 ? entries2.filter(([name]) => name !== this.lastDrawn) : entries2;
+    const total = pool.reduce((sum, [, weight]) => sum + weight, 0);
+    let pick2 = this.rng() * total;
+    for (const [name, weight] of pool) {
+      pick2 -= weight;
+      if (pick2 <= 0) {
+        this.lastDrawn = name;
+        return name;
+      }
+    }
+    this.lastDrawn = pool[pool.length - 1]?.[0];
+    return this.lastDrawn;
+  }
+  retarget() {
+    const pose = STATES[this.state].pose;
+    const target = Object.fromEntries(CHANNELS.map((name) => [name, pose[name] ?? 0]));
+    const g = this.gazeTarget;
+    if (g) {
+      const fx = clamp(g.x / 2.5, -1, 1);
+      const fy = clamp(g.y / 2.5, -1, 1);
+      target.gx = fx;
+      target.gy = fy * 0.85;
+      target.x += fx * 1.4;
+      target.roll -= fx * 3;
+      target.pitch += fy * 3;
+    } else if (this.saccade.until > this.time) {
+      target.gx += this.saccade.gx;
+      target.gy += this.saccade.gy;
+    }
+    if (this.petted) {
+      target.x = (pose.x ?? 0) + this.petting.side * 1.2;
+      target.roll = (pose.roll ?? 0) - this.petting.side * 5;
+      target.pitch -= 2;
+      target.sq += 0.03;
+      target.gx = 0;
+      target.gy = 0;
+    }
+    if (this.state === "sleeping" || this.state === "done") {
+      target.gx = pose.gx ?? 0;
+      target.gy = pose.gy ?? 0;
+    }
+    for (const name of CHANNELS) this.springs[name].target = target[name];
+  }
+  snap() {
+    for (const name of CHANNELS) {
+      const s = this.springs[name];
+      s.x = s.target;
+      s.v = 0;
+    }
+    const face = FACES[STATES[this.state].face];
+    this.face = { from: face, to: face, mix: 1, name: STATES[this.state].face, swap: null };
+  }
+  // The face the mark is going to, clips aside: a held face over petting over the state's.
+  faceWanted() {
+    if (this.override.face && this.time < this.override.faceUntil) return this.override.face;
+    if (this.petted) return this.time - this.petting.since > 0.35 ? "happy" : "content";
+    return STATES[this.state].face;
+  }
+  shownFace() {
+    const { from, to, mix } = this.face;
+    return mix >= 1 ? to : [mixEye(from[0], to[0], ease(mix)), mixEye(from[1], to[1], ease(mix))];
+  }
+  // Moves the face toward `name`; returns whether it set out for a new one.
+  updateFace(name, dt) {
+    const face = this.face;
+    const fresh = name !== face.name;
+    if (fresh) {
+      const target = FACES[name] ?? FACES.neutral;
+      const shown = this.shownFace();
+      face.name = name;
+      if (this.still) {
+        face.from = target;
+        face.to = target;
+        face.mix = 1;
+        face.swap = null;
+      } else if (blendable(shown, target)) {
+        face.from = shown;
+        face.to = target;
+        face.mix = 0;
+        face.swap = null;
+      } else {
+        face.swap = { name, t: 0, done: false };
+        face.from = shown;
+        face.to = shown;
+        face.mix = 1;
+      }
+    }
+    if (face.mix < 1) face.mix = Math.min(1, face.mix + dt / FACE_BLEND);
+    return fresh;
+  }
+};
+var clamp = (value, lo, hi) => Math.max(lo, Math.min(hi, value));
+var ease = (t2) => t2 * t2 * (3 - 2 * t2);
+
+// src/client/avatar/steps.js
+var STEP_MS = 1;
+var clock2 = () => performance.now();
+
+// src/client/avatar/sdf.js
+var sub = (a, b2) => [a[0] - b2[0], a[1] - b2[1], a[2] - b2[2]];
+var dot = (a, b2) => a[0] * b2[0] + a[1] * b2[1] + a[2] * b2[2];
+var len = (a) => Math.hypot(a[0], a[1], a[2]);
+var norm = (a) => {
+  const l = len(a);
+  return [a[0] / l, a[1] / l, a[2] / l];
+};
+var cross = (a, b2) => [a[1] * b2[2] - a[2] * b2[1], a[2] * b2[0] - a[0] * b2[2], a[0] * b2[1] - a[1] * b2[0]];
+var rad = (deg) => deg * Math.PI / 180;
+var mul = (m, p) => [dot(m[0], p), dot(m[1], p), dot(m[2], p)];
+var mm = (a, b2) => a.map((row) => [0, 1, 2].map((j) => row[0] * b2[0][j] + row[1] * b2[1][j] + row[2] * b2[2][j]));
+var tr = (m) => [0, 1, 2].map((i) => [m[0][i], m[1][i], m[2][i]]);
+var rx = (d) => {
+  const c = Math.cos(rad(d)), s = Math.sin(rad(d));
+  return [[1, 0, 0], [0, c, -s], [0, s, c]];
+};
+var ry = (d) => {
+  const c = Math.cos(rad(d)), s = Math.sin(rad(d));
+  return [[c, 0, s], [0, 1, 0], [-s, 0, c]];
+};
+var rz = (d) => {
+  const c = Math.cos(rad(d)), s = Math.sin(rad(d));
+  return [[c, -s, 0], [s, c, 0], [0, 0, 1]];
+};
+var sphere = (c, r) => (p) => len(sub(p, c)) - r;
+function ellipsoid(c, radii, turn) {
+  const m = turn ? tr(rz(turn)) : null;
+  return (p) => {
+    let q = sub(p, c);
+    if (m) q = mul(m, q);
+    const k0 = len([q[0] / radii[0], q[1] / radii[1], q[2] / radii[2]]);
+    const k1 = len([q[0] / radii[0] ** 2, q[1] / radii[1] ** 2, q[2] / radii[2] ** 2]);
+    return k1 === 0 ? -Math.min(...radii) : k0 * (k0 - 1) / k1;
+  };
+}
+function roundBox(c, half, r) {
+  return (p) => {
+    const q = sub(p, c).map((v, i) => Math.abs(v) - (half[i] - r));
+    return len(q.map((v) => Math.max(v, 0))) + Math.min(Math.max(...q), 0) - r;
+  };
+}
+function capsule2(a, b2, r) {
+  const ba = sub(b2, a);
+  return (p) => {
+    const pa = sub(p, a);
+    const h115 = Math.max(0, Math.min(1, dot(pa, ba) / dot(ba, ba)));
+    return len(sub(pa, ba.map((v) => v * h115))) - r;
+  };
+}
+function roundCone(a, b2, r1, r2) {
+  const ba = sub(b2, a);
+  const l2 = dot(ba, ba);
+  const rr = r1 - r2;
+  const a2 = l2 - rr * rr;
+  const il2 = 1 / l2;
+  return (p) => {
+    const pa = sub(p, a);
+    const y = dot(pa, ba);
+    const z = y - l2;
+    const xv = sub(pa.map((v) => v * l2), ba.map((v) => v * y));
+    const x2 = dot(xv, xv);
+    const y2 = y * y * l2;
+    const z2 = z * z * l2;
+    const k = Math.sign(rr) * rr * rr * x2;
+    if (Math.sign(z) * a2 * z2 > k) return Math.sqrt(x2 + z2) * il2 - r2;
+    if (Math.sign(y) * a2 * y2 < k) return Math.sqrt(x2 + y2) * il2 - r1;
+    return (Math.sqrt(x2 * a2 * il2) + y * rr) * il2 - r1;
+  };
+}
+var torus = (c, R, r) => (p) => {
+  const q = sub(p, c);
+  return Math.hypot(Math.hypot(q[0], q[1]) - R, q[2]) - r;
+};
+var extrude = (profile, depth, round2) => (p) => {
+  const d = profile(p[0], p[1]);
+  const w = Math.abs(p[2]) - depth;
+  return Math.min(Math.max(d, w), 0) + Math.hypot(Math.max(d, 0), Math.max(w, 0)) - round2;
+};
+var puffy = (profile, depth, round2) => extrude((x, y) => profile(x, y) + round2, depth, round2);
+var box2 = (cx, cy, hx, hy) => (x, y) => {
+  const qx = Math.abs(x - cx) - hx;
+  const qy = Math.abs(y - cy) - hy;
+  return Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0);
+};
+var circle2 = (cx, cy, r) => (x, y) => Math.hypot(x - cx, y - cy) - r;
+var smin = (k, ...parts) => (p) => parts.map((f) => f(p)).reduce((a, b2) => {
+  const h115 = Math.max(k - Math.abs(a - b2), 0) / k;
+  return Math.min(a, b2) - h115 * h115 * k / 4;
+});
+var clipBelow = (f, y) => (p) => Math.max(f(p), y - p[1]);
+function flatten(d) {
+  const tokens = d.match(/[a-zA-Z]|-?(?:\d*\.\d+|\d+\.?)(?:e[-+]?\d+)?/g);
+  const loops = [];
+  let loop2 = [];
+  let i = 0;
+  let cmd = "M";
+  let [x, y] = [0, 0];
+  let [sx, sy] = [0, 0];
+  let control = null;
+  const num2 = () => parseFloat(tokens[i++]);
+  const close = () => {
+    if (loop2.length > 2) loops.push(loop2);
+    loop2 = [];
+  };
+  const curve = (points, steps = 12) => {
+    for (let s = 1; s <= steps; s += 1) {
+      const t2 = s / steps;
+      const m = 1 - t2;
+      const p = points.length === 3 ? [m * m * points[0][0] + 2 * m * t2 * points[1][0] + t2 * t2 * points[2][0], m * m * points[0][1] + 2 * m * t2 * points[1][1] + t2 * t2 * points[2][1]] : [0, 1].map((k) => m * m * m * points[0][k] + 3 * m * m * t2 * points[1][k] + 3 * m * t2 * t2 * points[2][k] + t2 * t2 * t2 * points[3][k]);
+      loop2.push(p);
+    }
+  };
+  const arc = (rx2, ry2, phi, large, sweep, x2, y2) => {
+    const c = Math.cos(rad(phi));
+    const s = Math.sin(rad(phi));
+    const dx = (x - x2) / 2;
+    const dy = (y - y2) / 2;
+    const x1p = c * dx + s * dy;
+    const y1p = -s * dx + c * dy;
+    const lambda = x1p * x1p / (rx2 * rx2) + y1p * y1p / (ry2 * ry2);
+    if (lambda > 1) {
+      rx2 *= Math.sqrt(lambda);
+      ry2 *= Math.sqrt(lambda);
+    }
+    const sign = large === sweep ? -1 : 1;
+    const k = sign * Math.sqrt(Math.max(0, (rx2 * rx2 * ry2 * ry2 - rx2 * rx2 * y1p * y1p - ry2 * ry2 * x1p * x1p) / (rx2 * rx2 * y1p * y1p + ry2 * ry2 * x1p * x1p)));
+    const cxp = k * rx2 * y1p / ry2;
+    const cyp = -k * ry2 * x1p / rx2;
+    const cx = c * cxp - s * cyp + (x + x2) / 2;
+    const cy = s * cxp + c * cyp + (y + y2) / 2;
+    const angle = (ux, uy, vx, vy) => Math.atan2(ux * vy - uy * vx, ux * vx + uy * vy);
+    const t1 = angle(1, 0, (x1p - cxp) / rx2, (y1p - cyp) / ry2);
+    let dt = angle((x1p - cxp) / rx2, (y1p - cyp) / ry2, (-x1p - cxp) / rx2, (-y1p - cyp) / ry2);
+    if (!sweep && dt > 0) dt -= 2 * Math.PI;
+    if (sweep && dt < 0) dt += 2 * Math.PI;
+    const steps = Math.max(4, Math.ceil(Math.abs(dt) / 0.12));
+    for (let n = 1; n <= steps; n += 1) {
+      const t2 = t1 + dt * n / steps;
+      loop2.push([cx + rx2 * Math.cos(t2) * c - ry2 * Math.sin(t2) * s, cy + rx2 * Math.cos(t2) * s + ry2 * Math.sin(t2) * c]);
+    }
+  };
+  while (i < tokens.length) {
+    if (/[a-zA-Z]/.test(tokens[i])) cmd = tokens[i++];
+    const rel = cmd === cmd.toLowerCase();
+    const ox = rel ? x : 0;
+    const oy = rel ? y : 0;
+    switch (cmd.toUpperCase()) {
+      case "M":
+        close();
+        x = ox + num2();
+        y = oy + num2();
+        [sx, sy] = [x, y];
+        loop2.push([x, y]);
+        cmd = rel ? "l" : "L";
+        control = null;
+        break;
+      case "L":
+        x = ox + num2();
+        y = oy + num2();
+        loop2.push([x, y]);
+        control = null;
+        break;
+      case "H":
+        x = ox + num2();
+        loop2.push([x, y]);
+        control = null;
+        break;
+      case "V":
+        y = oy + num2();
+        loop2.push([x, y]);
+        control = null;
+        break;
+      case "C": {
+        const p1 = [ox + num2(), oy + num2()];
+        const p2 = [ox + num2(), oy + num2()];
+        const p = [ox + num2(), oy + num2()];
+        curve([[x, y], p1, p2, p]);
+        [x, y] = p;
+        control = p2;
+        break;
+      }
+      case "S": {
+        const p1 = control ? [2 * x - control[0], 2 * y - control[1]] : [x, y];
+        const p2 = [ox + num2(), oy + num2()];
+        const p = [ox + num2(), oy + num2()];
+        curve([[x, y], p1, p2, p]);
+        [x, y] = p;
+        control = p2;
+        break;
+      }
+      case "Q": {
+        const p1 = [ox + num2(), oy + num2()];
+        const p = [ox + num2(), oy + num2()];
+        curve([[x, y], p1, p]);
+        [x, y] = p;
+        control = null;
+        break;
+      }
+      case "A": {
+        const [rx2, ry2, phi, large, sweep] = [num2(), num2(), num2(), num2(), num2()];
+        const x2 = ox + num2();
+        const y2 = oy + num2();
+        arc(Math.abs(rx2), Math.abs(ry2), phi, !!large, !!sweep, x2, y2);
+        [x, y] = [x2, y2];
+        control = null;
+        break;
+      }
+      case "Z":
+        close();
+        [x, y] = [sx, sy];
+        control = null;
+        break;
+      default:
+        throw new Error(`Unsupported path command ${cmd}`);
+    }
+  }
+  close();
+  return loops;
+}
+function polygonDistance(loops, x, y) {
+  let best = Infinity;
+  let inside = false;
+  for (const loop2 of loops) {
+    for (let a = 0, b2 = loop2.length - 1; a < loop2.length; b2 = a, a += 1) {
+      const [x1, y1] = loop2[b2];
+      const [x2, y2] = loop2[a];
+      const dx = x2 - x1;
+      const dy = y2 - y1;
+      const h115 = Math.max(0, Math.min(1, ((x - x1) * dx + (y - y1) * dy) / (dx * dx + dy * dy || 1)));
+      best = Math.min(best, Math.hypot(x - x1 - dx * h115, y - y1 - dy * h115));
+      if (y1 > y !== y2 > y && x < x1 + (y - y1) * dx / dy) inside = !inside;
+    }
+  }
+  return inside ? -best : best;
+}
+function outline(paths, { map, unit, grow = 0, grid: G = 260 }) {
+  const R = 1.6;
+  let grid = null;
+  function* rows2() {
+    if (grid !== null) return;
+    const shapes = paths.map(flatten);
+    const baking = new Float64Array((G + 1) * (G + 1));
+    let since = clock2();
+    for (let i = 0; i <= G; i += 1) {
+      for (let j = 0; j <= G; j += 1) {
+        const [px, py] = map(-R + 2 * R * j / G, R - 2 * R * i / G);
+        baking[i * (G + 1) + j] = (Math.min(...shapes.map((loops) => polygonDistance(loops, px, py))) - grow) / unit;
+      }
+      if (clock2() - since > STEP_MS) {
+        yield;
+        since = clock2();
+      }
+    }
+    grid = baking;
+  }
+  const bake = () => {
+    const steps = rows2();
+    while (!steps.next().done) ;
+  };
+  const profile = (x, y) => {
+    if (grid === null) bake();
+    const fj = Math.max(0, Math.min(G - 1e-9, (x + R) / (2 * R) * G));
+    const fi = Math.max(0, Math.min(G - 1e-9, (R - y) / (2 * R) * G));
+    const [i, j] = [Math.floor(fi), Math.floor(fj)];
+    const [ti, tj] = [fi - i, fj - j];
+    const at2 = (a, b2) => grid[a * (G + 1) + b2];
+    const inner = (at2(i, j) * (1 - tj) + at2(i, j + 1) * tj) * (1 - ti) + (at2(i + 1, j) * (1 - tj) + at2(i + 1, j + 1) * tj) * ti;
+    return inner + Math.max(0, Math.abs(x) - R, Math.abs(y) - R);
+  };
+  profile.rows = rows2;
+  return profile;
+}
+var box512 = (cx, cy, per = 190) => ({ map: (x, y) => [cx + x * per, cy - y * per], unit: per });
+function gradient(sdf, p) {
+  const e = 1e-3;
+  return norm([0, 1, 2].map((axis) => {
+    const plus = [...p];
+    const minus = [...p];
+    plus[axis] += e;
+    minus[axis] -= e;
+    return sdf(plus) - sdf(minus);
+  }));
+}
+function surfaceAt(sdf, x, y) {
+  let z = 2.5;
+  for (let i = 0; i < 300; i += 1) {
+    const d = sdf([x, y, z]);
+    if (d < 1e-4) break;
+    z -= Math.max(d, 1e-4);
+  }
+  const p = [x, y, z];
+  return { p, n: gradient(sdf, p) };
+}
+
+// src/client/avatar/outlines.js
+var STAR_BODY = "M256.0 72.0 321.8 177.4 442.4 207.4 362.5 302.6 371.2 426.6 256.0 380.0 140.8 426.6 149.5 302.6 69.6 207.4 190.2 177.4Z";
+var SQUIRCLE_BODY = "M440.0 256.0 440.0 262.4 440.0 268.9 439.9 275.3 439.8 281.8 439.6 288.4 439.3 295.0 438.9 301.6 438.3 308.3 437.6 315.0 436.6 321.7 435.5 328.5 434.0 335.3 432.3 342.0 430.2 348.6 427.8 355.2 425.1 361.7 422.0 367.9 418.4 374.0 414.5 379.8 410.2 385.4 405.5 390.6 400.5 395.5 395.1 400.1 389.5 404.2 383.6 408.0 377.4 411.4 371.1 414.4 364.7 417.1 358.1 419.5 351.5 421.5 344.9 423.2 338.3 424.7 331.6 425.9 325.0 426.9 318.5 427.7 312.0 428.3 305.6 428.9 299.2 429.2 292.9 429.5 286.6 429.7 280.4 429.9 274.3 429.9 268.2 430.0 262.1 430.0 256.0 430.0 249.9 430.0 243.8 430.0 237.7 429.9 231.6 429.9 225.4 429.7 219.1 429.5 212.8 429.2 206.4 428.9 200.0 428.3 193.5 427.7 187.0 426.9 180.4 425.9 173.7 424.7 167.1 423.2 160.5 421.5 153.9 419.5 147.3 417.1 140.9 414.4 134.6 411.4 128.4 408.0 122.5 404.2 116.9 400.1 111.5 395.5 106.5 390.6 101.8 385.4 97.5 379.8 93.6 374.0 90.0 367.9 86.9 361.7 84.2 355.2 81.8 348.6 79.7 342.0 78.0 335.3 76.5 328.5 75.4 321.7 74.4 315.0 73.7 308.3 73.1 301.6 72.7 295.0 72.4 288.4 72.2 281.8 72.1 275.3 72.0 268.9 72.0 262.4 72.0 256.0 72.0 249.6 72.0 243.1 72.1 236.7 72.2 230.2 72.4 223.6 72.7 217.0 73.1 210.4 73.7 203.7 74.4 197.0 75.4 190.3 76.5 183.5 78.0 176.7 79.7 170.0 81.8 163.4 84.2 156.8 86.9 150.3 90.0 144.1 93.6 138.0 97.5 132.2 101.8 126.6 106.5 121.4 111.5 116.5 116.9 111.9 122.5 107.8 128.4 104.0 134.6 100.6 140.9 97.6 147.3 94.9 153.9 92.5 160.5 90.5 167.1 88.8 173.7 87.3 180.4 86.1 187.0 85.1 193.5 84.3 200.0 83.7 206.4 83.1 212.8 82.8 219.1 82.5 225.4 82.3 231.6 82.1 237.7 82.1 243.8 82.0 249.9 82.0 256.0 82.0 262.1 82.0 268.2 82.0 274.3 82.1 280.4 82.1 286.6 82.3 292.9 82.5 299.2 82.8 305.6 83.1 312.0 83.7 318.5 84.3 325.0 85.1 331.6 86.1 338.3 87.3 344.9 88.8 351.5 90.5 358.1 92.5 364.7 94.9 371.1 97.6 377.4 100.6 383.6 104.0 389.5 107.8 395.1 111.9 400.5 116.5 405.5 121.4 410.2 126.6 414.5 132.2 418.4 138.0 422.0 144.1 425.1 150.3 427.8 156.8 430.2 163.4 432.3 170.0 434.0 176.7 435.5 183.5 436.6 190.3 437.6 197.0 438.3 203.7 438.9 210.4 439.3 217.0 439.6 223.6 439.8 230.2 439.9 236.7 440.0 243.1 440.0 249.6Z";
+
+// src/client/avatar/models.js
+var VIEW = Object.freeze({ yaw: 34, pitch: 16, roll: 10 });
+var ORDER = [
+  "whale",
+  "star",
+  "moon",
+  "cloud",
+  "spark",
+  "bear",
+  "puppy",
+  "kitty",
+  "bunny",
+  "octopus",
+  "sprout",
+  "bloom",
+  "acorn",
+  "squircle",
+  "gumdrop",
+  "peanut",
+  "saucer",
+  "beacon",
+  "pebbles",
+  "plus"
+];
+function createModels({ grid = 260 } = {}) {
+  const starOutline = outline([STAR_BODY], { ...box512(256, 262), grow: 22, grid });
+  const squircleOutline = outline([SQUIRCLE_BODY], { ...box512(256, 256), grid });
+  const MASCOTS = {
+    whale: {
+      label: "Whale",
+      keepShading: true,
+      // The flukes are thin; a live mark meshes it finer.
+      cell: 0.036,
+      sdf: smin(
+        0.14,
+        ellipsoid([0.12, -0.06, 0], [0.8, 0.68, 0.66]),
+        roundCone([-0.42, -0.34, 0], [-1, 0.16, 0], 0.18, 0.065),
+        ellipsoid([-0.96, 0.5, 0], [0.13, 0.36, 0.09], 14),
+        ellipsoid([-1.28, 0.22, 0], [0.13, 0.34, 0.09], 74)
+      ),
+      eyes: [[-0.06, 0.12], [0.34, 0.12]],
+      paints: [{ region: (p) => Math.max(sphere([0.42, -0.98, 0.52], 0.72)(p), -0.04 - p[2]), fill: "#fff", opacity: 1 }]
+    },
+    star: {
+      label: "Star",
+      sdf: puffy(starOutline, 0.1, 0.2),
+      prepare: [starOutline],
+      eyes: [[-0.17, -0.02], [0.17, -0.02]],
+      eye: 0.85
+    },
+    moon: {
+      label: "Moon",
+      sdf: extrude((x, y) => {
+        const outer = circle2(0.06, 0, 0.88)(x, y);
+        const inner = circle2(-0.52, 0.24, 0.69)(x, y);
+        const k = 0.14;
+        const h115 = Math.max(k - Math.abs(outer + inner), 0) / k;
+        return Math.max(outer, -inner) + h115 * h115 * k / 4;
+      }, 0.14, 0.22),
+      eyes: [[0.14, -0.1], [0.48, -0.1]],
+      eye: 0.82
+    },
+    cloud: {
+      label: "Cloud",
+      sdf: smin(
+        0.18,
+        ellipsoid([0, -0.06, 0.04], [0.76, 0.54, 0.52]),
+        ellipsoid([0, 0.34, -0.02], [0.48, 0.46, 0.44]),
+        ellipsoid([-0.58, -0.1, -0.02], [0.43, 0.42, 0.4]),
+        ellipsoid([0.58, -0.1, -0.02], [0.43, 0.42, 0.4])
+      ),
+      eyes: [[-0.26, -0.04], [0.18, -0.04]],
+      eye: 0.9
+    },
+    spark: {
+      label: "Spark",
+      sdf: smin(
+        0.14,
+        ellipsoid([0, -0.24, 0], [0.74, 0.66, 0.66]),
+        roundCone([0.04, -0.08, 0], [-0.14, 0.88, 0], 0.54, 0.11),
+        roundCone([0.36, -0.16, 0.02], [0.54, 0.36, 0], 0.28, 0.09)
+      ),
+      eyes: [[-0.2, -0.2], [0.2, -0.2]],
+      eye: 0.88
+    },
+    bear: {
+      label: "Bear",
+      sdf: smin(
+        0.12,
+        ellipsoid([0, -0.14, 0], [0.86, 0.76, 0.72]),
+        sphere([-0.58, 0.56, -0.04], 0.3),
+        sphere([0.58, 0.56, -0.04], 0.3)
+      ),
+      eyes: [[-0.24, -0.08], [0.24, -0.08]],
+      eye: 0.95
+    },
+    puppy: {
+      label: "Puppy",
+      sdf: smin(
+        0.06,
+        ellipsoid([0, 0.02, 0], [0.74, 0.68, 0.66]),
+        capsule2([-0.68, 0.3, -0.04], [-0.94, -0.34, -0.06], 0.21),
+        capsule2([0.68, 0.3, -0.04], [0.94, -0.34, -0.06], 0.21)
+      ),
+      eyes: [[-0.22, 0.06], [0.22, 0.06]],
+      eye: 0.92
+    },
+    sprout: {
+      label: "Sprout",
+      sdf: smin(
+        0.06,
+        ellipsoid([0, -0.22, 0], [0.76, 0.68, 0.68]),
+        capsule2([0, 0.36, 0], [0, 0.74, 0], 0.08),
+        ellipsoid([0.38, 0.76, 0], [0.36, 0.16, 0.12], 22),
+        ellipsoid([-0.34, 0.72, 0], [0.3, 0.14, 0.1], -26)
+      ),
+      eyes: [[-0.22, -0.18], [0.22, -0.18]],
+      eye: 0.92
+    },
+    bloom: {
+      label: "Blossom",
+      sdf: smin(
+        0.05,
+        ellipsoid([0, 0, 0], [0.46, 0.46, 0.38]),
+        ...[0, 1, 2, 3, 4].map((i) => {
+          const a = rad(90 + i * 72);
+          return ellipsoid([Math.cos(a) * 0.56, Math.sin(a) * 0.56, 0], [0.38, 0.38, 0.32]);
+        })
+      ),
+      eyes: [[-0.19, 0], [0.19, 0]],
+      eye: 0.82
+    },
+    squircle: {
+      label: "Squircle",
+      sdf: puffy(squircleOutline, 0.12, 0.26),
+      prepare: [squircleOutline],
+      eyes: [[-0.2, 0.06], [0.2, 0.06]]
+    }
+  };
+  const GEOMETRIC = {
+    gumdrop: {
+      sdf: roundCone([0, -0.55, 0], [0, 0.55, 0], 0.82, 0.42),
+      eyes: [[-0.2, 0.18], [0.2, 0.18]]
+    },
+    peanut: {
+      sdf: smin(0.35, sphere([0, 0.42, 0], 0.6), sphere([0, -0.5, 0], 0.72)),
+      eyes: [[-0.2, 0.5], [0.2, 0.5]],
+      eye: 0.9
+    },
+    saucer: {
+      sdf: smin(0.12, ellipsoid([0, -0.25, 0], [1.05, 0.3, 1.05]), sphere([0, 0, 0], 0.56)),
+      eyes: [[-0.18, 0.18], [0.18, 0.18]],
+      eye: 0.8
+    },
+    bunny: {
+      sdf: smin(0.14, sphere([0, -0.3, 0], 0.68), ellipsoid([-0.26, 0.62, -0.05], [0.16, 0.48, 0.12], 10), ellipsoid([0.26, 0.62, -0.05], [0.16, 0.48, 0.12], -10)),
+      eyes: [[-0.2, -0.22], [0.2, -0.22]],
+      eye: 0.85
+    },
+    kitty: {
+      sdf: smin(0.12, ellipsoid([0, -0.12, 0], [0.86, 0.74, 0.72]), roundCone([-0.42, 0.4, 0], [-0.58, 0.92, 0], 0.26, 0.05), roundCone([0.42, 0.4, 0], [0.58, 0.92, 0], 0.26, 0.05)),
+      eyes: [[-0.24, -0.05], [0.24, -0.05]]
+    },
+    beacon: {
+      sdf: smin(0.05, roundBox([0, -0.22, 0], [0.82, 0.62, 0.56], 0.26), capsule2([0, 0.3, 0], [0, 0.82, 0], 0.07), sphere([0, 0.9, 0], 0.16)),
+      eyes: [[-0.26, -0.2], [0.26, -0.2]]
+    },
+    plus: {
+      sdf: extrude((x, y) => Math.min(box2(0, 0, 0.82, 0.24)(x, y), box2(0, 0, 0.24, 0.82)(x, y)), 0.22, 0.14),
+      eyes: [[-0.14, 0.02], [0.14, 0.02]],
+      eye: 0.72
+    },
+    magnet: {
+      sdf: extrude((x, y) => Math.max(y < 0 ? Math.abs(Math.hypot(x, y) - 0.56) - 0.24 : Math.abs(Math.abs(x) - 0.56) - 0.24, y - 0.72), 0.22, 0.1),
+      eyes: [[-0.17, -0.56], [0.17, -0.56]],
+      eye: 0.72
+    },
+    acorn: {
+      sdf: smin(0.04, ellipsoid([0, -0.22, 0], [0.72, 0.78, 0.72]), clipBelow(ellipsoid([0, 0.3, 0], [0.88, 0.5, 0.88]), 0.16), capsule2([0, 0.72, 0], [0.08, 0.98, 0], 0.08)),
+      eyes: [[-0.22, -0.12], [0.22, -0.12]]
+    },
+    pebbles: {
+      sdf: smin(0.22, roundBox([0, -0.48, 0], [0.9, 0.38, 0.62], 0.34), roundBox([0.05, 0.36, 0], [0.62, 0.4, 0.5], 0.3)),
+      eyes: [[-0.16, 0.38], [0.24, 0.38]],
+      eye: 0.82
+    },
+    ring: {
+      sdf: torus([0, 0, 0], 0.64, 0.3),
+      eyes: [[-0.2, -0.64], [0.2, -0.64]],
+      eye: 0.62
+    },
+    gem: {
+      sdf: extrude((x, y) => polygonDistance([[[-0.52, 0.56], [0.52, 0.56], [0.94, 0.12], [0, -0.86], [-0.94, 0.12]]], x, y), 0.24, 0.1),
+      eyes: [[-0.2, 0.2], [0.2, 0.2]],
+      eye: 0.8
+    },
+    octopus: {
+      label: "Octopus",
+      sdf: smin(
+        0.15,
+        ellipsoid([0, 0.18, 0], [0.74, 0.64, 0.66]),
+        capsule2([-0.46, -0.32, 0.08], [-0.76, -0.6, 0.18], 0.19),
+        capsule2([-0.16, -0.38, 0.14], [-0.24, -0.72, 0.22], 0.19),
+        capsule2([0.18, -0.38, 0.12], [0.26, -0.72, 0.18], 0.19),
+        capsule2([0.48, -0.32, 0.04], [0.76, -0.58, 0.08], 0.19)
+      ),
+      eyes: [[-0.22, 0.18], [0.22, 0.18]],
+      eye: 0.9
+    }
+  };
+  return { ...Object.fromEntries(ORDER.map((id) => [id, MASCOTS[id] ?? GEOMETRIC[id]])), ...GEOMETRIC };
+}
+
+// src/client/avatar/mesh.js
+var EDGES = [
+  [0, 1],
+  [2, 3],
+  [4, 5],
+  [6, 7],
+  // along x
+  [0, 2],
+  [1, 3],
+  [4, 6],
+  [5, 7],
+  // along y
+  [0, 4],
+  [1, 5],
+  [2, 6],
+  [3, 7]
+  // along z
+];
+function meshDistance(sdf, options) {
+  const steps = meshSteps(sdf, options);
+  for (; ; ) {
+    const { done, value } = steps.next();
+    if (done) return value;
+  }
+}
+function* meshSteps(sdf, { bounds = [[-1.7, -1.7, -1.7], [1.7, 1.7, 1.7]], cell = 0.05 } = {}) {
+  const [lo, hi] = bounds;
+  const nx = Math.ceil((hi[0] - lo[0]) / cell) + 1;
+  const ny = Math.ceil((hi[1] - lo[1]) / cell) + 1;
+  const nz = Math.ceil((hi[2] - lo[2]) / cell) + 1;
+  const at2 = (i, j, k) => (k * ny + j) * nx + i;
+  const values = new Float32Array(nx * ny * nz);
+  const p = [0, 0, 0];
+  const B = 4;
+  let since = clock2();
+  for (let k0 = 0; k0 < nz; k0 += B) {
+    for (let j0 = 0; j0 < ny; j0 += B) {
+      for (let i0 = 0; i0 < nx; i0 += B) {
+        if (clock2() - since > STEP_MS) {
+          yield;
+          since = clock2();
+        }
+        const ci = Math.min(i0 + B / 2, nx - 1);
+        const cj = Math.min(j0 + B / 2, ny - 1);
+        const ck = Math.min(k0 + B / 2, nz - 1);
+        p[0] = lo[0] + ci * cell;
+        p[1] = lo[1] + cj * cell;
+        p[2] = lo[2] + ck * cell;
+        const d = sdf(p);
+        const reach = cell * B * 0.9;
+        for (let k = k0; k < Math.min(k0 + B, nz); k += 1) {
+          for (let j = j0; j < Math.min(j0 + B, ny); j += 1) {
+            for (let i = i0; i < Math.min(i0 + B, nx); i += 1) {
+              if (Math.abs(d) > reach) {
+                values[at2(i, j, k)] = d;
+                continue;
+              }
+              p[0] = lo[0] + i * cell;
+              p[1] = lo[1] + j * cell;
+              p[2] = lo[2] + k * cell;
+              values[at2(i, j, k)] = sdf(p);
+            }
+          }
+        }
+      }
+    }
+  }
+  const cubeVertex = new Int32Array((nx - 1) * (ny - 1) * (nz - 1)).fill(-1);
+  const cubeAt = (i, j, k) => (k * (ny - 1) + j) * (nx - 1) + i;
+  const positions = [];
+  const corner = new Float32Array(8);
+  for (let k = 0; k < nz - 1; k += 1) {
+    for (let j = 0; j < ny - 1; j += 1) {
+      if (clock2() - since > STEP_MS) {
+        yield;
+        since = clock2();
+      }
+      for (let i = 0; i < nx - 1; i += 1) {
+        let inside = 0;
+        for (let c = 0; c < 8; c += 1) {
+          corner[c] = values[at2(i + (c & 1), j + (c >> 1 & 1), k + (c >> 2 & 1))];
+          if (corner[c] < 0) inside += 1;
+        }
+        if (inside === 0 || inside === 8) continue;
+        let sx = 0, sy = 0, sz = 0, count2 = 0;
+        for (const [a, b2] of EDGES) {
+          const va = corner[a];
+          const vb = corner[b2];
+          if (va < 0 === vb < 0) continue;
+          const t2 = va / (va - vb);
+          sx += (a & 1) + ((b2 & 1) - (a & 1)) * t2;
+          sy += (a >> 1 & 1) + ((b2 >> 1 & 1) - (a >> 1 & 1)) * t2;
+          sz += (a >> 2 & 1) + ((b2 >> 2 & 1) - (a >> 2 & 1)) * t2;
+          count2 += 1;
+        }
+        cubeVertex[cubeAt(i, j, k)] = positions.length / 3;
+        positions.push(lo[0] + (i + sx / count2) * cell, lo[1] + (j + sy / count2) * cell, lo[2] + (k + sz / count2) * cell);
+      }
+    }
+  }
+  const triangles = [];
+  const quad = (a, b2, c, d, flip) => {
+    if (a < 0 || b2 < 0 || c < 0 || d < 0) return;
+    const [q0, q1, q2, q3] = flip ? [a, d, c, b2] : [a, b2, c, d];
+    const d02 = dist2(positions, q0, q2);
+    const d13 = dist2(positions, q1, q3);
+    if (d02 <= d13) triangles.push(q0, q1, q2, q0, q2, q3);
+    else triangles.push(q0, q1, q3, q1, q2, q3);
+  };
+  for (let k = 1; k < nz - 1; k += 1) {
+    for (let j = 1; j < ny - 1; j += 1) {
+      if (clock2() - since > STEP_MS) {
+        yield;
+        since = clock2();
+      }
+      for (let i = 0; i < nx - 1; i += 1) {
+        const a = values[at2(i, j, k)] < 0;
+        if (a === values[at2(i + 1, j, k)] < 0) continue;
+        quad(cubeVertex[cubeAt(i, j - 1, k - 1)], cubeVertex[cubeAt(i, j, k - 1)], cubeVertex[cubeAt(i, j, k)], cubeVertex[cubeAt(i, j - 1, k)], !a);
+      }
+    }
+  }
+  for (let k = 1; k < nz - 1; k += 1) {
+    for (let j = 0; j < ny - 1; j += 1) {
+      if (clock2() - since > STEP_MS) {
+        yield;
+        since = clock2();
+      }
+      for (let i = 1; i < nx - 1; i += 1) {
+        const a = values[at2(i, j, k)] < 0;
+        if (a === values[at2(i, j + 1, k)] < 0) continue;
+        quad(cubeVertex[cubeAt(i - 1, j, k - 1)], cubeVertex[cubeAt(i - 1, j, k)], cubeVertex[cubeAt(i, j, k)], cubeVertex[cubeAt(i, j, k - 1)], !a);
+      }
+    }
+  }
+  for (let k = 0; k < nz - 1; k += 1) {
+    for (let j = 1; j < ny - 1; j += 1) {
+      if (clock2() - since > STEP_MS) {
+        yield;
+        since = clock2();
+      }
+      for (let i = 1; i < nx - 1; i += 1) {
+        const a = values[at2(i, j, k)] < 0;
+        if (a === values[at2(i, j, k + 1)] < 0) continue;
+        quad(cubeVertex[cubeAt(i - 1, j - 1, k)], cubeVertex[cubeAt(i, j - 1, k)], cubeVertex[cubeAt(i, j, k)], cubeVertex[cubeAt(i - 1, j, k)], !a);
+      }
+    }
+  }
+  yield;
+  since = clock2();
+  const count = positions.length / 3;
+  const pos = new Float32Array(count * 3);
+  const nrm = new Float32Array(count * 3);
+  const q = [0, 0, 0];
+  const e = cell * 0.05;
+  const grad = (out) => {
+    const x = q[0], y = q[1], z = q[2];
+    q[0] = x + e;
+    const gx1 = sdf(q);
+    q[0] = x - e;
+    const gx0 = sdf(q);
+    q[0] = x;
+    q[1] = y + e;
+    const gy1 = sdf(q);
+    q[1] = y - e;
+    const gy0 = sdf(q);
+    q[1] = y;
+    q[2] = z + e;
+    const gz1 = sdf(q);
+    q[2] = z - e;
+    const gz0 = sdf(q);
+    q[2] = z;
+    out[0] = gx1 - gx0;
+    out[1] = gy1 - gy0;
+    out[2] = gz1 - gz0;
+    const l = Math.hypot(out[0], out[1], out[2]) || 1;
+    out[0] /= l;
+    out[1] /= l;
+    out[2] /= l;
+  };
+  const g = [0, 0, 0];
+  for (let v = 0; v < count; v += 1) {
+    if (clock2() - since > STEP_MS) {
+      yield;
+      since = clock2();
+    }
+    q[0] = positions[v * 3];
+    q[1] = positions[v * 3 + 1];
+    q[2] = positions[v * 3 + 2];
+    for (let step = 0; step < 2; step += 1) {
+      const d = sdf(q);
+      if (Math.abs(d) > cell) break;
+      grad(g);
+      q[0] -= g[0] * d;
+      q[1] -= g[1] * d;
+      q[2] -= g[2] * d;
+    }
+    grad(g);
+    pos[v * 3] = q[0];
+    pos[v * 3 + 1] = q[1];
+    pos[v * 3 + 2] = q[2];
+    nrm[v * 3] = g[0];
+    nrm[v * 3 + 1] = g[1];
+    nrm[v * 3 + 2] = g[2];
+  }
+  yield;
+  const tri = count < 65536 ? new Uint16Array(triangles) : new Uint32Array(triangles);
+  return { pos, nrm, tri };
+}
+var dist2 = (positions, a, b2) => {
+  const dx = positions[a * 3] - positions[b2 * 3];
+  const dy = positions[a * 3 + 1] - positions[b2 * 3 + 1];
+  const dz = positions[a * 3 + 2] - positions[b2 * 3 + 2];
+  return dx * dx + dy * dy + dz * dz;
+};
+
+// src/client/avatar/silhouette.js
+var EDGES2 = /* @__PURE__ */ new WeakMap();
+function edgesOf(mesh) {
+  const steps = edgeSteps(mesh);
+  for (; ; ) {
+    const { done, value } = steps.next();
+    if (done) return value;
+  }
+}
+function* edgeSteps(mesh) {
+  let edges = EDGES2.get(mesh);
+  if (edges) return edges;
+  const { tri } = mesh;
+  const vertexCount = mesh.pos.length / 3;
+  const ids = /* @__PURE__ */ new Map();
+  const a = [];
+  const b2 = [];
+  const of = new Int32Array(tri.length);
+  let since = clock2();
+  for (let t2 = 0; t2 < tri.length; t2 += 3) {
+    if (t2 % 384 === 0 && clock2() - since > STEP_MS) {
+      yield;
+      since = clock2();
+    }
+    for (let k = 0; k < 3; k += 1) {
+      const p = tri[t2 + k];
+      const q = tri[t2 + (k + 1) % 3];
+      const key = p < q ? p * vertexCount + q : q * vertexCount + p;
+      let id = ids.get(key);
+      if (id === void 0) {
+        id = a.length;
+        ids.set(key, id);
+        a.push(p);
+        b2.push(q);
+      }
+      of[t2 + k] = id;
+    }
+  }
+  edges = { a: Int32Array.from(a), b: Int32Array.from(b2), of, count: a.length };
+  EDGES2.set(mesh, edges);
+  return edges;
+}
+function silhouette(mesh, view, scratch = {}) {
+  const { pos, nrm, tri } = mesh;
+  const vertexCount = pos.length / 3;
+  const edges = edgesOf(mesh);
+  if (scratch.edgeMesh !== mesh) {
+    scratch.edgeMesh = mesh;
+    scratch.facing = new Float32Array(vertexCount);
+    scratch.next = new Int32Array(edges.count).fill(-1);
+    scratch.used = new Int32Array(edges.count);
+  }
+  const { facing, next, used } = scratch;
+  const [dx, dy, dz] = view;
+  for (let v = 0; v < vertexCount; v += 1) {
+    const g = nrm[v * 3] * dx + nrm[v * 3 + 1] * dy + nrm[v * 3 + 2] * dz;
+    facing[v] = g === 0 ? -1e-7 : g;
+  }
+  let usedCount = 0;
+  const { of } = edges;
+  for (let t2 = 0; t2 < tri.length; t2 += 3) {
+    const fa = facing[tri[t2]] > 0, fb = facing[tri[t2 + 1]] > 0, fc = facing[tri[t2 + 2]] > 0;
+    if (fa === fb && fb === fc) continue;
+    let l, lm, nl;
+    if (fb !== fa && fb !== fc) {
+      l = tri[t2 + 1];
+      lm = of[t2 + 1];
+      nl = of[t2];
+    } else if (fc !== fa && fc !== fb) {
+      l = tri[t2 + 2];
+      lm = of[t2 + 2];
+      nl = of[t2 + 1];
+    } else {
+      l = tri[t2];
+      lm = of[t2];
+      nl = of[t2 + 2];
+    }
+    const from = facing[l] > 0 ? lm : nl;
+    next[from] = facing[l] > 0 ? nl : lm;
+    used[usedCount] = from;
+    usedCount += 1;
+  }
+  const loops = [];
+  for (let u = 0; u < usedCount; u += 1) {
+    let key = used[u];
+    if (next[key] === -1) continue;
+    const loop2 = [];
+    while (next[key] !== -1) {
+      const a = edges.a[key], b2 = edges.b[key];
+      const t2 = facing[a] / (facing[a] - facing[b2]);
+      loop2.push(
+        pos[a * 3] + (pos[b2 * 3] - pos[a * 3]) * t2,
+        pos[a * 3 + 1] + (pos[b2 * 3 + 1] - pos[a * 3 + 1]) * t2,
+        pos[a * 3 + 2] + (pos[b2 * 3 + 2] - pos[a * 3 + 2]) * t2
+      );
+      const to = next[key];
+      next[key] = -1;
+      key = to;
+    }
+    if (loop2.length >= 9) loops.push(loop2);
+  }
+  return loops;
+}
+
+// src/client/avatar/rig.js
+var MODELS = null;
+var models = () => MODELS ??= createModels({ grid: 110 });
+function rotation(yaw, pitch, roll, out = new Float64Array(9)) {
+  const r = Math.PI / 180;
+  const cy = Math.cos(yaw * r), sy = Math.sin(yaw * r);
+  const cp = Math.cos(pitch * r), sp = Math.sin(pitch * r);
+  const cr = Math.cos(roll * r), sr = Math.sin(roll * r);
+  const m00 = cy, m01 = 0, m02 = sy;
+  const m10 = sp * sy, m11 = cp, m12 = -sp * cy;
+  const m20 = -cp * sy, m21 = sp, m22 = cp * cy;
+  out[0] = cr * m00 - sr * m10;
+  out[1] = cr * m01 - sr * m11;
+  out[2] = cr * m02 - sr * m12;
+  out[3] = sr * m00 + cr * m10;
+  out[4] = sr * m01 + cr * m11;
+  out[5] = sr * m02 + cr * m12;
+  out[6] = m20;
+  out[7] = m21;
+  out[8] = m22;
+  return out;
+}
+function buildRig(model, options) {
+  const steps = rigSteps(model, options);
+  for (; ; ) {
+    const { done, value } = steps.next();
+    if (done) return value;
+  }
+}
+function* rigSteps(model, { view = VIEW, cell = model.cell ?? 0.05 } = {}) {
+  for (const profile of model.prepare ?? []) yield* profile.rows();
+  const mesh = yield* meshSteps(model.sdf, { cell });
+  yield;
+  yield* edgeSteps(mesh);
+  yield;
+  const R = rotation(view.yaw, view.pitch, view.roll);
+  const loops = silhouette(mesh, [R[6], R[7], R[8]]);
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  for (const loop2 of loops) {
+    for (let i = 0; i < loop2.length; i += 3) {
+      const wx = R[0] * loop2[i] + R[1] * loop2[i + 1] + R[2] * loop2[i + 2];
+      const wy = R[3] * loop2[i] + R[4] * loop2[i + 1] + R[5] * loop2[i + 2];
+      x0 = Math.min(x0, wx);
+      x1 = Math.max(x1, wx);
+      y0 = Math.min(y0, wy);
+      y1 = Math.max(y1, wy);
+    }
+  }
+  const scale = 92 / Math.max(x1 - x0, y1 - y0);
+  const cx = (x0 + x1) / 2;
+  const cy = (y0 + y1) / 2;
+  yield;
+  const eyes = model.eyes.map(([x, y]) => {
+    const { p, n } = surfaceAt(model.sdf, x, y);
+    const u = norm(cross([0, 1, 0], n));
+    const v = cross(n, u);
+    return { p, u, v, size: model.eye ?? 1, w: 10, h: 23 };
+  });
+  const box = (wx, wy) => [50 + (wx - cx) * scale, 50 - (wy - cy) * scale];
+  const outline2 = loops.map((loop2) => {
+    const out = new Float32Array(loop2.length / 3 * 2);
+    for (let i = 0, j = 0; i < loop2.length; i += 3, j += 2) {
+      const [bx, by] = box(R[0] * loop2[i] + R[1] * loop2[i + 1] + R[2] * loop2[i + 2], R[3] * loop2[i] + R[4] * loop2[i + 1] + R[5] * loop2[i + 2]);
+      out[j] = bx;
+      out[j + 1] = by;
+    }
+    return out;
+  });
+  const paints = [];
+  for (const paint of model.paints ?? []) paints.push({ fill: paint.fill, opacity: paint.opacity ?? 1, faces: yield* clipSteps(mesh, paint.region) });
+  yield;
+  const decals = [];
+  for (const { faces } of paints) {
+    for (const { points, normal } of faces) {
+      if (normal[0] * R[6] + normal[1] * R[7] + normal[2] * R[8] <= 0) continue;
+      const out = new Float32Array(points.length / 3 * 2);
+      for (let i = 0, j = 0; i < points.length; i += 3, j += 2) {
+        const [bx, by] = box(R[0] * points[i] + R[1] * points[i + 1] + R[2] * points[i + 2], R[3] * points[i] + R[4] * points[i + 1] + R[5] * points[i + 2]);
+        out[j] = bx;
+        out[j + 1] = by;
+      }
+      decals.push(out);
+    }
+  }
+  yield;
+  const free = yield* freeSteps(outline2, decals);
+  yield;
+  const look = yield* lookSteps(free, eyes.map((eye2) => {
+    const n = cross(eye2.u, eye2.v);
+    const facing = n[0] * R[6] + n[1] * R[7] + n[2] * R[8];
+    const across = (d) => Math.hypot(R[0] * d[0] + R[1] * d[1] + R[2] * d[2], R[3] * d[0] + R[4] * d[1] + R[5] * d[2]);
+    const [x, y] = box(R[0] * eye2.p[0] + R[1] * eye2.p[1] + R[2] * eye2.p[2], R[3] * eye2.p[0] + R[4] * eye2.p[1] + R[5] * eye2.p[2]);
+    const tilt = Math.atan2(R[0] * eye2.v[0] + R[1] * eye2.v[1] + R[2] * eye2.v[2], R[3] * eye2.v[0] + R[4] * eye2.v[1] + R[5] * eye2.v[2]);
+    return { x, y, tilt, w: eye2.w * eye2.size * across(eye2.u) * Math.min(1, facing / 0.15), h: eye2.h * eye2.size * across(eye2.v) };
+  }));
+  return { sdf: model.sdf, mesh, view, cx, cy, scale, bottom: 50 + (cy - y0) * scale, eyes, look, paints };
+}
+var FREE_CELL = 0.5;
+var FREE_SIZE = Math.ceil(100 / FREE_CELL);
+function* freeSteps(outline2, decals) {
+  const cells = new Uint8Array(FREE_SIZE * FREE_SIZE);
+  let since = clock2();
+  function* fill2(loops, value, nonzero, top = 0, bottom = 100) {
+    const first = Math.max(0, Math.floor(top / FREE_CELL - 0.5));
+    const last = Math.min(FREE_SIZE - 1, Math.ceil(bottom / FREE_CELL - 0.5));
+    for (let row = first; row <= last; row += 1) {
+      if (clock2() - since > STEP_MS) {
+        yield;
+        since = clock2();
+      }
+      const y = (row + 0.5) * FREE_CELL;
+      const hits = [];
+      for (const pts of loops) {
+        const n = pts.length / 2;
+        for (let i = 0, j = n - 1; i < n; j = i, i += 1) {
+          const ay = pts[j * 2 + 1], by = pts[i * 2 + 1];
+          if (ay <= y === by <= y) continue;
+          const ax = pts[j * 2], bx = pts[i * 2];
+          hits.push(ax + (y - ay) / (by - ay) * (bx - ax), by > ay ? 1 : -1);
+        }
+      }
+      if (hits.length === 0) continue;
+      const order = [...Array(hits.length / 2).keys()].sort((p, q) => hits[p * 2] - hits[q * 2]);
+      let winding = 0;
+      for (let k = 0; k < order.length; k += 1) {
+        const before = winding;
+        winding += nonzero ? hits[order[k] * 2 + 1] : 1;
+        const inside = nonzero ? before !== 0 : before % 2 === 1;
+        if (!inside || k === 0) continue;
+        const from = Math.max(0, Math.ceil(hits[order[k - 1] * 2] / FREE_CELL - 0.5));
+        const to = Math.min(FREE_SIZE - 1, Math.floor(hits[order[k] * 2] / FREE_CELL - 0.5));
+        for (let col = from; col <= to; col += 1) cells[row * FREE_SIZE + col] = value;
+      }
+    }
+  }
+  yield* fill2(outline2, 1, true);
+  for (const decal of decals) {
+    let top = Infinity, bottom = -Infinity;
+    for (let i = 1; i < decal.length; i += 2) {
+      top = Math.min(top, decal[i]);
+      bottom = Math.max(bottom, decal[i]);
+    }
+    if (bottom - top < FREE_CELL / 4) continue;
+    yield* fill2([decal], 0, false, top, bottom);
+  }
+  return (x, y) => {
+    const col = Math.floor(x / FREE_CELL);
+    const row = Math.floor(y / FREE_CELL);
+    return col >= 0 && row >= 0 && col < FREE_SIZE && row < FREE_SIZE && cells[row * FREE_SIZE + col] === 1;
+  };
+}
+var LOOK_WAYS = 16;
+var LOOK_BIG = 1.35;
+var LOOK_RAMP = 0.08;
+var LOOK_MAX = 9;
+var EYE_EDGE = 1.5;
+function* lookSteps(free, eyes) {
+  const room2 = {};
+  let since = clock2();
+  const reach = (x, y, dx, dy, most) => {
+    let t2 = 0;
+    while (t2 < most && free(x + dx * (t2 + FREE_CELL / 2), y + dy * (t2 + FREE_CELL / 2))) t2 += FREE_CELL / 2;
+    return t2;
+  };
+  for (const [name, grown] of [["ways", 1], ["big", LOOK_BIG]]) {
+    const ways = room2[name] = new Float64Array(LOOK_WAYS).fill(LOOK_MAX);
+    const rims = [];
+    for (const eye2 of eyes) {
+      if (!free(eye2.x, eye2.y)) continue;
+      const c = Math.cos(eye2.tilt), s = Math.sin(eye2.tilt);
+      const rim = eyePolygons(FACES.neutral[0], eye2.w * grown, eye2.h * grown, 1)[0];
+      for (let i = 0; i < rim.length; i += 2) {
+        const ox = rim[i] * c - rim[i + 1] * s;
+        const oy = rim[i] * s + rim[i + 1] * c;
+        const length = Math.hypot(ox, oy);
+        const edge = Math.min(length, reach(eye2.x, eye2.y, ox / length, oy / length, length));
+        rims.push(eye2.x + ox / length * edge, eye2.y + oy / length * edge);
+      }
+    }
+    if (rims.length === 0) ways.fill(0);
+    for (let k = 0; k < LOOK_WAYS && rims.length > 0; k += 1) {
+      if (clock2() - since > STEP_MS) {
+        yield;
+        since = clock2();
+      }
+      const angle = 2 * Math.PI * k / LOOK_WAYS;
+      const dx = Math.cos(angle);
+      const dy = Math.sin(angle);
+      for (let i = 0; i < rims.length; i += 2) ways[k] = Math.min(ways[k], Math.max(0, reach(rims[i], rims[i + 1], dx, dy, LOOK_MAX + EYE_EDGE) - EYE_EDGE));
+    }
+    const each = Float64Array.from(ways);
+    for (let k = 0; k < LOOK_WAYS; k += 1) ways[k] = Math.min(each[(k + LOOK_WAYS - 1) % LOOK_WAYS], each[k], each[(k + 1) % LOOK_WAYS]);
+  }
+  return room2;
+}
+function* clipSteps(mesh, region) {
+  const { pos, tri } = mesh;
+  const values = new Float32Array(pos.length / 3);
+  let since = clock2();
+  for (let v = 0; v < values.length; v += 1) {
+    if (v % 64 === 0 && clock2() - since > STEP_MS) {
+      yield;
+      since = clock2();
+    }
+    values[v] = region([pos[v * 3], pos[v * 3 + 1], pos[v * 3 + 2]]);
+  }
+  const faces = [];
+  const point = (v) => [pos[v * 3], pos[v * 3 + 1], pos[v * 3 + 2]];
+  for (let t2 = 0; t2 < tri.length; t2 += 3) {
+    if (t2 % 192 === 0 && clock2() - since > STEP_MS) {
+      yield;
+      since = clock2();
+    }
+    const ids = [tri[t2], tri[t2 + 1], tri[t2 + 2]];
+    const inside = ids.map((v) => values[v] < 0);
+    if (!inside.some(Boolean)) continue;
+    const corners2 = ids.map(point);
+    const normal = norm(cross(sub3(corners2[1], corners2[0]), sub3(corners2[2], corners2[0])));
+    const polygon2 = [];
+    for (let k = 0; k < 3; k += 1) {
+      const a = ids[k], b2 = ids[(k + 1) % 3];
+      const pa = corners2[k], pb = corners2[(k + 1) % 3];
+      if (values[a] < 0) polygon2.push(pa);
+      if (values[a] < 0 !== values[b2] < 0) {
+        const s = values[a] / (values[a] - values[b2]);
+        polygon2.push([pa[0] + (pb[0] - pa[0]) * s, pa[1] + (pb[1] - pa[1]) * s, pa[2] + (pb[2] - pa[2]) * s]);
+      }
+    }
+    faces.push({ points: Float32Array.from(polygon2.flat()), normal });
+  }
+  return faces;
+}
+var sub3 = (a, b2) => [a[0] - b2[0], a[1] - b2[1], a[2] - b2[2]];
+var rigs = /* @__PURE__ */ new Map();
+var turns = (id, def) => Object.hasOwn(models(), id) && (!def || def.body === void 0 && def.path === CHARACTERS[id]?.body);
+function rigFor(id, def) {
+  if (!turns(id, def)) return null;
+  if (!rigs.has(id)) rigs.set(id, buildRig(models()[id]));
+  return rigs.get(id);
+}
+function rigJob(id, def) {
+  if (!turns(id, def) || rigs.has(id)) return () => true;
+  const steps = rigSteps(models()[id]);
+  return () => {
+    if (rigs.has(id)) return true;
+    const step = steps.next();
+    if (step.done) rigs.set(id, step.value);
+    return step.done;
+  };
+}
+var rigReady = (id, def) => !turns(id, def) || rigs.has(id);
+
+// src/client/avatar/render.js
+function shapesOf(rig, frame3, scratch = {}) {
+  const { view, cx, cy, scale, bottom, mesh, sdf, look } = rig;
+  const R = rotation(view.yaw + frame3.yaw, view.pitch + frame3.pitch, view.roll + frame3.roll, scratch.R);
+  scratch.R = R;
+  const dir = [R[6], R[7], R[8]];
+  const sy = 1 - clamp2(frame3.sq, -0.4, 0.4);
+  const sx = 1 / sy;
+  const s = 1 + frame3.scale;
+  const ox = 50 + frame3.x;
+  const oy = 50 + frame3.y;
+  const place = (wx, wy, out, at2) => {
+    const bx = 50 + (wx - cx) * scale;
+    const by = 50 - (wy - cy) * scale;
+    out[at2] = ox + s * sx * (bx - 50);
+    out[at2 + 1] = oy + s * (bottom + sy * (by - bottom) - 50);
+  };
+  const body = silhouette(mesh, dir, scratch).map((loop2) => {
+    const out = new Float32Array(loop2.length / 3 * 2);
+    for (let i = 0, j = 0; i < loop2.length; i += 3, j += 2) {
+      place(R[0] * loop2[i] + R[1] * loop2[i + 1] + R[2] * loop2[i + 2], R[3] * loop2[i] + R[4] * loop2[i + 1] + R[5] * loop2[i + 2], out, j);
+    }
+    return out;
+  });
+  if (scratch.paintRig !== rig) {
+    scratch.paintRig = rig;
+    scratch.paints = rig.paints.map(({ fill: fill2, opacity, faces }) => ({
+      fill: fill2,
+      opacity,
+      count: 0,
+      points: new Float32Array(faces.reduce((sum, face) => sum + face.points.length / 3 * 2, 0)),
+      ends: new Int32Array(faces.length)
+    }));
+  }
+  const paints = scratch.paints;
+  rig.paints.forEach(({ faces }, index) => {
+    const paint = paints[index];
+    let j = 0;
+    paint.count = 0;
+    for (const { points, normal } of faces) {
+      if (normal[0] * dir[0] + normal[1] * dir[1] + normal[2] * dir[2] <= 0) continue;
+      for (let i = 0; i < points.length; i += 3, j += 2) {
+        place(R[0] * points[i] + R[1] * points[i + 1] + R[2] * points[i + 2], R[3] * points[i] + R[4] * points[i + 1] + R[5] * points[i + 2], paint.points, j);
+      }
+      paint.ends[paint.count] = j;
+      paint.count += 1;
+    }
+  });
+  const eyes = [];
+  const pupil = 1 + frame3.pupil;
+  let gx = 0;
+  let gy = 0;
+  const reach = Math.min(1, Math.hypot(frame3.gx, frame3.gy));
+  if (reach > 0) {
+    const angle = Math.atan2(frame3.gy, frame3.gx);
+    const at2 = (angle / (2 * Math.PI) * LOOK_WAYS % LOOK_WAYS + LOOK_WAYS) % LOOK_WAYS;
+    const k = Math.floor(at2);
+    const grown = Math.min(1, Math.max(0, pupil * Math.max(...frame3.face.map((eye2) => Math.max(eye2.w ?? 1, eye2.h ?? 1))) - 1) / LOOK_RAMP);
+    const way = (i) => look.ways[i] + (look.big[i] - look.ways[i]) * grown;
+    const room2 = way(k) + (way((k + 1) % LOOK_WAYS) - way(k)) * (at2 - k);
+    gx = Math.cos(angle) * reach * room2;
+    gy = Math.sin(angle) * reach * room2;
+  }
+  const lean = frame3.roll * Math.PI / 180;
+  const glance = [s * sx * (gx * Math.cos(lean) + gy * Math.sin(lean)), s * sy * (gy * Math.cos(lean) - gx * Math.sin(lean))];
+  rig.eyes.forEach((eye2, index) => {
+    const { p } = eye2;
+    const { n, u, v } = surfaceFrame(sdf, p);
+    const facing = n[0] * dir[0] + n[1] * dir[1] + n[2] * dir[2];
+    if (facing <= 0.02) return;
+    const ux = R[0] * u[0] + R[1] * u[1] + R[2] * u[2];
+    const uy = R[3] * u[0] + R[4] * u[1] + R[5] * u[2];
+    const vx = R[0] * v[0] + R[1] * v[1] + R[2] * v[2];
+    const vy = R[3] * v[0] + R[4] * v[1] + R[5] * v[2];
+    const W = eye2.w * eye2.size * Math.hypot(ux, uy) * Math.min(1, facing / 0.15) * pupil;
+    const H = eye2.h * eye2.size * Math.hypot(vx, vy) * pupil;
+    const tilt = Math.atan2(vx, vy);
+    const c = Math.cos(tilt), sn = Math.sin(tilt);
+    const center = [0, 0];
+    place(R[0] * p[0] + R[1] * p[1] + R[2] * p[2], R[3] * p[0] + R[4] * p[1] + R[5] * p[2], center, 0);
+    center[0] += glance[0];
+    center[1] += glance[1];
+    const shape = frame3.face[index] ?? frame3.face[0];
+    for (const poly of eyePolygons(shape, W, H, index === 0 ? -1 : 1, frame3.closed[index] ?? 0)) {
+      const out = new Float32Array(poly.length);
+      for (let i = 0; i < poly.length; i += 2) {
+        const lx = poly[i] * c - poly[i + 1] * sn;
+        const ly = poly[i] * sn + poly[i + 1] * c;
+        out[i] = center[0] + lx * s * sx;
+        out[i + 1] = center[1] + ly * s * sy;
+      }
+      eyes.push(out);
+    }
+  });
+  return { body, paints, eyes, accent: frame3.accent, offset: [frame3.x, frame3.y] };
+}
+function surfaceFrame(sdf, p) {
+  const n = normalAt(sdf, p);
+  let u = [n[2], 0, -n[0]];
+  const l = Math.hypot(u[0], u[2]);
+  u = l < 1e-6 ? [1, 0, 0] : [u[0] / l, 0, u[2] / l];
+  const v = [n[1] * u[2] - n[2] * u[1], n[2] * u[0] - n[0] * u[2], n[0] * u[1] - n[1] * u[0]];
+  return { n, u, v };
+}
+function normalAt(sdf, p) {
+  const e = 1e-3;
+  const q = [p[0], p[1], p[2]];
+  const g = [0, 0, 0];
+  for (let axis = 0; axis < 3; axis += 1) {
+    q[axis] = p[axis] + e;
+    const a = sdf(q);
+    q[axis] = p[axis] - e;
+    const b2 = sdf(q);
+    q[axis] = p[axis];
+    g[axis] = a - b2;
+  }
+  const l = Math.hypot(g[0], g[1], g[2]) || 1;
+  return [g[0] / l, g[1] / l, g[2] / l];
+}
+var clamp2 = (value, lo, hi) => Math.max(lo, Math.min(hi, value));
+function smoothLoop(ctx, pts) {
+  const n = pts.length / 2;
+  if (n < 3) return;
+  const mx = (pts[(n - 1) * 2] + pts[0]) / 2;
+  const my = (pts[(n - 1) * 2 + 1] + pts[1]) / 2;
+  ctx.moveTo(mx, my);
+  for (let i = 0; i < n; i += 1) {
+    const j = (i + 1) % n;
+    ctx.quadraticCurveTo(pts[i * 2], pts[i * 2 + 1], (pts[i * 2] + pts[j * 2]) / 2, (pts[i * 2 + 1] + pts[j * 2 + 1]) / 2);
+  }
+  ctx.closePath();
+}
+function polygon(ctx, pts, from = 0, to = pts.length) {
+  ctx.moveTo(pts[from], pts[from + 1]);
+  for (let i = from + 2; i < to; i += 2) ctx.lineTo(pts[i], pts[i + 1]);
+  ctx.closePath();
+}
+function* decalPolys(paint) {
+  for (let k = 0, from = 0; k < paint.count; k += 1) {
+    yield [from, paint.ends[k]];
+    from = paint.ends[k];
+  }
+}
+function drawShapes(ctx, shapes, ink, confetti = []) {
+  ctx.fillStyle = ink;
+  ctx.beginPath();
+  for (const loop2 of shapes.body) smoothLoop(ctx, loop2);
+  ctx.fill("nonzero");
+  ctx.globalCompositeOperation = "source-atop";
+  for (const paint of shapes.paints) {
+    if (paint.count === 0) continue;
+    ctx.globalAlpha = paint.opacity;
+    ctx.fillStyle = paint.fill;
+    ctx.beginPath();
+    for (let k = 0, from = 0; k < paint.count; from = paint.ends[k], k += 1) polygon(ctx, paint.points, from, paint.ends[k]);
+    ctx.fill("nonzero");
+    ctx.globalAlpha = 1;
+  }
+  ctx.globalCompositeOperation = "source-over";
+  if (shapes.accent?.kind === "confetti") {
+    ctx.globalCompositeOperation = "destination-over";
+    drawConfetti(ctx, shapes.accent, [ink, ...confetti]);
+    ctx.globalCompositeOperation = "source-over";
+  }
+  if (shapes.eyes.length > 0) {
+    ctx.globalCompositeOperation = "destination-out";
+    ctx.fillStyle = ink;
+    ctx.beginPath();
+    for (const eye2 of shapes.eyes) polygon(ctx, eye2);
+    ctx.fill("nonzero");
+    ctx.globalCompositeOperation = "source-over";
+  }
+  if (shapes.accent && shapes.accent.kind !== "confetti") drawAccent(ctx, shapes.accent, ink, shapes.offset);
+}
+var CONFETTI = 18;
+function drawConfetti(ctx, accent, colors) {
+  for (const { at: at2, seed } of accent.bursts) drawBurst(ctx, accent.t - at2, seed, colors);
+}
+function drawBurst(ctx, t2, seed, colors) {
+  const rng = random(seed);
+  const drag = 2.4;
+  const flight = (1 - Math.exp(-drag * t2)) / drag;
+  const fall = 0.5 * 75 * t2 * t2;
+  const alpha = Math.min(1, t2 / 0.06) * Math.max(0, Math.min(1, (1.7 - t2) / 0.5));
+  if (alpha <= 0) return;
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.lineCap = "round";
+  for (let index = 0; index < CONFETTI; index += 1) {
+    const angle = -Math.PI / 2 + (rng() * 2 - 1) * 1.2;
+    const speed = 100 + rng() * 60;
+    const spin = (rng() * 2 - 1) * 9;
+    const tilt = rng() * Math.PI;
+    const x = 50 + Math.cos(angle) * speed * flight;
+    const y = 40 + Math.sin(angle) * speed * flight + fall;
+    const color = colors[index % colors.length];
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(tilt + spin * t2);
+    if (index % 3 === 0) {
+      const curl = Math.sin(t2 * 11 + tilt * 3) * 2.6;
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1.7;
+      ctx.beginPath();
+      ctx.moveTo(-5, 0);
+      ctx.bezierCurveTo(-2, -curl, 2, curl, 5, 0);
+      ctx.stroke();
+    } else {
+      const w = 4.4 * Math.max(0.15, Math.abs(Math.cos(t2 * 13 + tilt)));
+      ctx.fillStyle = color;
+      ctx.fillRect(-w / 2, -1.3, w, 2.6);
+    }
+    ctx.restore();
+  }
+  ctx.restore();
+}
+var wave = (t2) => 0.5 - 0.5 * Math.cos(t2 * Math.PI * 2);
+function drawAccent(ctx, accent, ink, [ox, oy]) {
+  const { kind, t: t2 } = accent;
+  ctx.save();
+  ctx.translate(ox * 0.5, oy * 0.5);
+  ctx.fillStyle = ink;
+  ctx.strokeStyle = ink;
+  if (kind === "dots") {
+    const dots = [[90, 19, 2.7], [98, 13, 3.5], [107, 6, 4.4]];
+    dots.forEach(([x, y, r], index) => {
+      const phase = ((t2 - index * 0.24) % 1.5 + 1.5) % 1.5;
+      const k = phase < 0.9 ? wave(phase / 0.9) : 0;
+      ctx.globalAlpha = Math.min(1, t2 * 2) * (0.28 + 0.6 * k);
+      ctx.beginPath();
+      ctx.arc(x, y - k * 1.5, r * (0.9 + 0.15 * k), 0, Math.PI * 2);
+      ctx.fill();
+    });
+  } else if (kind === "z") {
+    ctx.lineWidth = 2.6;
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    for (let index = 0; index < 2; index += 1) {
+      const phase = ((t2 / 2.6 - index * 0.5) % 1 + 1) % 1;
+      const size = 6.5 + phase * 4.5;
+      const x = 86 + phase * 10;
+      const y = 19 - phase * 18;
+      ctx.globalAlpha = Math.min(1, t2) * Math.sin(phase * Math.PI) * 0.8;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + size, y);
+      ctx.lineTo(x, y + size);
+      ctx.lineTo(x + size, y + size);
+      ctx.stroke();
+    }
+  } else if (kind === "sparkle") {
+    const k = Math.min(1, t2 / 1.1);
+    for (let index = 0; index < 5; index += 1) {
+      const angle = -Math.PI / 2 + (index - 2) * 0.62;
+      const reach = 39 + 19 * easeOut(k);
+      const x = 50 + Math.cos(angle) * reach;
+      const y = 48 + Math.sin(angle) * reach * 0.85;
+      const r = (index % 2 ? 4.2 : 5.6) * Math.sin(Math.min(1, k * 1.3) * Math.PI);
+      if (r <= 0) continue;
+      ctx.globalAlpha = 0.9;
+      ctx.beginPath();
+      ctx.moveTo(x, y - r);
+      ctx.quadraticCurveTo(x, y, x + r, y);
+      ctx.quadraticCurveTo(x, y, x, y + r);
+      ctx.quadraticCurveTo(x, y, x - r, y);
+      ctx.quadraticCurveTo(x, y, x, y - r);
+      ctx.fill();
+    }
+  }
+  ctx.restore();
+}
+var easeOut = (t2) => 1 - (1 - t2) ** 3;
+var fmt = (v) => (Math.round(v * 100) / 100).toString();
+function pathsOf(shapes) {
+  const loop2 = (pts) => {
+    const n = pts.length / 2;
+    if (n < 3) return "";
+    let d = `M${fmt((pts[(n - 1) * 2] + pts[0]) / 2)} ${fmt((pts[(n - 1) * 2 + 1] + pts[1]) / 2)}`;
+    for (let i = 0; i < n; i += 1) {
+      const j = (i + 1) % n;
+      d += `Q${fmt(pts[i * 2])} ${fmt(pts[i * 2 + 1])} ${fmt((pts[i * 2] + pts[j * 2]) / 2)} ${fmt((pts[i * 2 + 1] + pts[j * 2 + 1]) / 2)}`;
+    }
+    return `${d}Z`;
+  };
+  const poly = (pts, from = 0, to = pts.length) => {
+    let d = `M${fmt(pts[from])} ${fmt(pts[from + 1])}`;
+    for (let i = from + 2; i < to; i += 2) d += `L${fmt(pts[i])} ${fmt(pts[i + 1])}`;
+    return `${d}Z`;
+  };
+  return {
+    body: shapes.body.map(loop2).join(""),
+    paints: shapes.paints.map((paint) => ({ fill: paint.fill, opacity: paint.opacity, d: [...decalPolys(paint)].map(([from, to]) => poly(paint.points, from, to)).join("") })),
+    eyes: shapes.eyes.map((pts) => poly(pts)).join("")
+  };
+}
+
+// src/client/effects.js
+var effectsTier = () => {
+  const tier = typeof document === "undefined" ? void 0 : document.body?.dataset?.btEffects || document.documentElement?.dataset?.btEffects;
+  return tier === "reduced" || tier === "off" ? tier : "full";
+};
+var systemReducedMotion = () => typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
+var reducedMotion = () => effectsTier() === "off" || systemReducedMotion();
+var reducedEffects = () => effectsTier() !== "full" || systemReducedMotion();
+
+// src/client/motion-rest.js
+var REST_MS = 3e4;
+var INPUTS = ["pointermove", "pointerdown", "keydown", "wheel", "touchstart"];
+var CHANGES = ["animationstart", "animationcancel", "animationend"];
+var isLoop = (animation) => animation?.effect?.getTiming?.().iterations === Infinity;
+var boxOf = (target) => {
+  let element = target ?? null;
+  while (element?.ownerSVGElement) element = element.ownerSVGElement;
+  return element;
+};
+function installMotionRest({ doc = document, win = window, restMs = REST_MS, now: now2 = () => Date.now() } = {}) {
+  if (typeof doc?.getAnimations !== "function") return () => {
+  };
+  const loops = /* @__PURE__ */ new Map();
+  const held = /* @__PURE__ */ new Set();
+  const watched = /* @__PURE__ */ new Map();
+  const inView = /* @__PURE__ */ new WeakMap();
+  let last = now2();
+  let resting2 = doc.hidden === true;
+  let cover = null;
+  let coverIsModal = false;
+  let timer2 = 0;
+  let queued = false;
+  let stopped = false;
+  const readCover = () => {
+    if (typeof doc.querySelectorAll !== "function") return { node: null, modal: false };
+    const modals = doc.querySelectorAll('[aria-modal="true"]');
+    if (modals.length > 0) return { node: modals[modals.length - 1], modal: true };
+    const scrims = doc.querySelectorAll(".bt-scrim");
+    if (scrims.length === 0) return { node: null, modal: false };
+    const scrim = scrims[scrims.length - 1];
+    const parent = scrim.parentElement;
+    return { node: parent && parent !== doc.body && parent !== doc.documentElement ? parent : scrim, modal: false };
+  };
+  const isCoverNode = (node) => {
+    if (!node || node.nodeType !== 1) return false;
+    if (node.getAttribute?.("aria-modal") === "true" || node.classList?.contains?.("bt-scrim")) return true;
+    return node.firstElementChild !== null && typeof node.querySelector === "function" && node.querySelector('[aria-modal="true"],.bt-scrim') !== null;
+  };
+  const hasCoverMutation = (records) => {
+    if (cover !== null && (cover.isConnected === false || coverIsModal && cover.getAttribute?.("aria-modal") !== "true")) return true;
+    if (!Array.isArray(records)) return true;
+    for (const record of records) {
+      if (record.type === "attributes") {
+        if (record.attributeName === "aria-modal") return true;
+        continue;
+      }
+      if (record.type === "childList") {
+        for (const node of record.addedNodes ?? []) if (isCoverNode(node)) return true;
+        for (const node of record.removedNodes ?? []) if (isCoverNode(node)) return true;
+      }
+    }
+    return false;
+  };
+  const runs = (animation) => {
+    if (resting2) return false;
+    const element = loops.get(animation);
+    if (cover !== null && cover.isConnected !== false && (element === null || typeof cover.contains === "function" && !cover.contains(element))) return false;
+    return inView.get(element) !== false;
+  };
+  const apply2 = () => {
+    for (const animation of loops.keys()) {
+      if (runs(animation)) {
+        if (held.delete(animation) && animation.playState === "paused") animation.play();
+      } else if (animation.playState === "running") {
+        animation.pause();
+        held.add(animation);
+      }
+    }
+  };
+  const observer3 = typeof win.IntersectionObserver === "function" ? new win.IntersectionObserver((entries2) => {
+    for (const entry of entries2) inView.set(entry.target, entry.isIntersecting);
+    apply2();
+  }) : null;
+  const watch2 = (element) => {
+    const count = watched.get(element) ?? 0;
+    watched.set(element, count + 1);
+    if (count === 0) observer3?.observe(element);
+  };
+  const unwatch2 = (element) => {
+    const count = (watched.get(element) ?? 1) - 1;
+    if (count > 0) {
+      watched.set(element, count);
+      return;
+    }
+    watched.delete(element);
+    inView.delete(element);
+    observer3?.unobserve(element);
+  };
+  const sync = () => {
+    queued = false;
+    if (stopped) return;
+    const found = readCover();
+    cover = found.node;
+    coverIsModal = found.modal;
+    const current2 = new Set(doc.getAnimations().filter(isLoop));
+    for (const [animation, element] of loops) {
+      if (current2.has(animation)) continue;
+      loops.delete(animation);
+      if (held.delete(animation) && animation.playState === "paused") animation.play();
+      if (element) unwatch2(element);
+    }
+    for (const animation of current2) {
+      if (loops.has(animation)) continue;
+      const element = boxOf(animation.effect?.target);
+      loops.set(animation, element);
+      if (element) watch2(element);
+    }
+    apply2();
+  };
+  const later = () => {
+    if (queued) return;
+    queued = true;
+    void Promise.resolve().then(sync);
+  };
+  const onAnimationChange = (event) => {
+    const target = event?.target;
+    if (target !== void 0 && target !== null) {
+      const box = boxOf(target);
+      if (event.type === "animationstart") {
+        if (!event.pseudoElement && typeof target.getAnimations === "function") {
+          const own = target.getAnimations();
+          if (!own.some(isLoop) && !watched.has(box)) return;
+        }
+      } else if (event.type === "animationend" || event.type === "animationcancel") {
+        if (!watched.has(box)) return;
+      }
+    }
+    later();
+  };
+  const bodyObserver = typeof win.MutationObserver === "function" && doc.body ? new win.MutationObserver((records) => {
+    if (!hasCoverMutation(records)) return;
+    const next = readCover();
+    if (next.node === cover && next.modal === coverIsModal) return;
+    cover = next.node;
+    coverIsModal = next.modal;
+    apply2();
+  }) : null;
+  bodyObserver?.observe(doc.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["aria-modal"] });
+  const check = () => {
+    timer2 = 0;
+    const left = last + restMs - now2();
+    if (left > 0) {
+      timer2 = win.setTimeout(check, left);
+      return;
+    }
+    resting2 = true;
+    sync();
+  };
+  const touch = () => {
+    last = now2();
+    if (!timer2) timer2 = win.setTimeout(check, restMs);
+    if (resting2 && doc.hidden !== true) {
+      resting2 = false;
+      sync();
+    }
+  };
+  const shown = () => {
+    if (doc.hidden === true) {
+      resting2 = true;
+      sync();
+    } else touch();
+  };
+  for (const type of INPUTS) win.addEventListener(type, touch, { capture: true, passive: true });
+  win.addEventListener("focus", touch);
+  doc.addEventListener("visibilitychange", shown);
+  for (const type of CHANGES) doc.addEventListener(type, onAnimationChange, true);
+  timer2 = win.setTimeout(check, restMs);
+  sync();
+  return () => {
+    stopped = true;
+    for (const type of INPUTS) win.removeEventListener(type, touch, { capture: true });
+    win.removeEventListener("focus", touch);
+    doc.removeEventListener("visibilitychange", shown);
+    for (const type of CHANGES) doc.removeEventListener(type, onAnimationChange, true);
+    if (timer2) win.clearTimeout(timer2);
+    observer3?.disconnect();
+    bodyObserver?.disconnect();
+    for (const animation of held) if (animation.playState === "paused") animation.play();
+    held.clear();
+    loops.clear();
+    watched.clear();
+  };
+}
+
+// src/client/avatar/stage.js
+var DOZE_MS = 15e4;
+var MARGIN = 0.3;
+var CONFETTI_INKS = ["rose", "sky", "yellow", "green", "violet"];
+var FLAT_ORIGIN = "50% 92%";
+function flatPose(frame3) {
+  const sy = 1 - Math.max(-0.4, Math.min(0.4, frame3.sq));
+  const s = 1 + frame3.scale;
+  const turn = Math.max(0.15, Math.abs(Math.cos(frame3.yaw * Math.PI / 180)));
+  return { x: frame3.x, y: frame3.y, roll: frame3.roll * 0.6, sx: s * turn / sy, sy: s * sy };
+}
+
+// src/client/avatar/live.js
+var marks = /* @__PURE__ */ new Set();
+var frame = 0;
+var timer = 0;
+var looping = false;
+var lastInput = typeof performance === "undefined" ? 0 : performance.now();
+var resting = false;
+var dozing = false;
+var watching = false;
+var restTimer = 0;
+var observer = null;
+var settingsObserver = null;
+var reduceQuery = null;
+var shownSettings = "";
+var shownDark = null;
+var themeEpoch = 0;
+var pointer = null;
+var aimed = true;
+var followers = 0;
+function motionSettings() {
+  const tier = typeof document === "undefined" ? void 0 : document.body?.dataset?.btMotion;
+  return {
+    tier: tier === "quiet" || tier === "lively" ? tier : "normal",
+    effects: reducedMotion() ? "off" : reducedEffects() ? "reduced" : "full"
+  };
+}
+function now() {
+  return performance.now();
+}
+function hasVisibleFollower() {
+  if (followers <= 0) return false;
+  for (const mark2 of marks) if (mark2.follow && mark2.visible) return true;
+  return false;
+}
+function hasVisibleMark() {
+  for (const mark2 of marks) if (mark2.visible) return true;
+  return false;
+}
+function pauseLoop() {
+  if (frame) {
+    cancelAnimationFrame(frame);
+    frame = 0;
+  }
+  if (timer) {
+    clearTimeout(timer);
+    timer = 0;
+  }
+}
+function kick() {
+  if (frame || looping || marks.size === 0 || document.hidden === true || !hasVisibleMark()) return;
+  if (timer) {
+    clearTimeout(timer);
+    timer = 0;
+  }
+  frame = requestAnimationFrame(loop);
+}
+function loop(time) {
+  frame = 0;
+  looping = true;
+  let soonest = Infinity;
+  const hidden = document.hidden === true;
+  try {
+    if (!aimed && !hidden) aim();
+    for (const mark2 of marks) {
+      if (hidden || !mark2.visible) continue;
+      soonest = Math.min(soonest, mark2.step(time));
+    }
+  } finally {
+    looping = false;
+  }
+  if (hidden || marks.size === 0 || !hasVisibleMark()) {
+    pauseLoop();
+    return;
+  }
+  if (soonest <= 0.03) frame = requestAnimationFrame(loop);
+  else if (Number.isFinite(soonest)) timer = setTimeout(() => {
+    timer = 0;
+    kick();
+  }, Math.min(soonest * 1e3, 6e4));
+}
+function onPointer(event) {
+  onInput();
+  if (pointer && pointer.x === event.clientX && pointer.y === event.clientY) return;
+  pointer = { x: event.clientX, y: event.clientY };
+  aimed = false;
+  if (hasVisibleFollower()) kick();
+}
+function onPointerLeave() {
+  pointer = null;
+  aimed = false;
+  if (hasVisibleFollower()) kick();
+}
+function onResize() {
+  const dpr = Math.min(3, window.devicePixelRatio || 1);
+  let changed = false;
+  for (const mark2 of marks) {
+    if (!mark2.canvas) continue;
+    const px = Math.round(mark2.size * (1 + MARGIN * 2) * dpr);
+    if (mark2.canvas.width !== px) {
+      mark2.resize();
+      changed = true;
+    }
+  }
+  if (pointer && hasVisibleFollower()) {
+    aimed = false;
+    changed = true;
+  }
+  if (changed) kick();
+}
+function aim() {
+  aimed = true;
+  const boxes = [];
+  for (const mark2 of marks) {
+    if (!mark2.follow || !mark2.visible || !mark2.host.isConnected) continue;
+    if (pointer && !mark2.engine.follows) continue;
+    boxes.push([mark2, pointer ? mark2.host.getBoundingClientRect() : null]);
+  }
+  for (const [mark2, box] of boxes) {
+    const r = box ? Math.max(box.width / 2, 1) : 1;
+    mark2.engine.gaze(box && { x: (pointer.x - box.left - r) / r, y: (pointer.y - box.top - box.height / 2) / r });
+    mark2.dirty = true;
+  }
+}
+function onInput() {
+  lastInput = now();
+  if (resting || dozing) {
+    resting = false;
+    dozing = false;
+    for (const mark2 of marks) {
+      mark2.engine.rest(false);
+      mark2.engine.doze(false);
+      mark2.dirty = true;
+    }
+    kick();
+  }
+}
+function checkRest() {
+  const idle = now() - lastInput;
+  if (!resting && idle >= REST_MS) {
+    resting = true;
+    let woke = false;
+    for (const mark2 of marks) {
+      const wasPetting = !!mark2.engine.petting;
+      mark2.engine.rest(true);
+      if (wasPetting) {
+        mark2.dirty = true;
+        woke = true;
+      }
+    }
+    if (woke) kick();
+  }
+  if (!dozing && idle >= DOZE_MS) {
+    dozing = true;
+    let woke = false;
+    for (const mark2 of marks) {
+      if (mark2.engine.live && mark2.engine.tier === "lively") {
+        const before = mark2.engine.state;
+        mark2.engine.doze(true);
+        if (mark2.engine.state !== before) {
+          mark2.dirty = true;
+          woke = true;
+        }
+      }
+    }
+    if (woke) kick();
+  }
+}
+function onVisibility() {
+  if (document.hidden === true) {
+    pauseLoop();
+    return;
+  }
+  for (const mark2 of marks) mark2.sync();
+  kick();
+}
+function onSettings() {
+  const settings = motionSettings();
+  const key = `${settings.tier}|${settings.effects}`;
+  const dark = document.body?.hasAttribute("data-ds-dark-theme") === true;
+  if (key === shownSettings && dark === shownDark) return;
+  if (dark !== shownDark) themeEpoch += 1;
+  shownSettings = key;
+  shownDark = dark;
+  aimed = false;
+  for (const mark2 of marks) {
+    mark2.engine.setOptions(settings);
+    mark2.dirty = true;
+  }
+  kick();
+}
+var INPUTS2 = ["pointerdown", "keydown", "wheel", "touchstart"];
+function watch() {
+  if (watching) return;
+  watching = true;
+  lastInput = now();
+  resting = false;
+  dozing = false;
+  const settings = motionSettings();
+  shownSettings = `${settings.tier}|${settings.effects}`;
+  shownDark = document.body?.hasAttribute("data-ds-dark-theme") === true;
+  window.addEventListener("pointermove", onPointer, { passive: true, capture: true });
+  window.addEventListener("resize", onResize, { passive: true });
+  for (const type of INPUTS2) window.addEventListener(type, onInput, { passive: true, capture: true });
+  document.documentElement.addEventListener("pointerleave", onPointerLeave);
+  document.addEventListener("visibilitychange", onVisibility);
+  restTimer = setInterval(checkRest, 5e3);
+  if (typeof IntersectionObserver === "function") {
+    observer = new IntersectionObserver((records) => {
+      let becameVisible = false;
+      for (const record of records) {
+        const mark2 = record.target.__btLive;
+        if (!mark2) continue;
+        mark2.visible = record.isIntersecting;
+        if (mark2.visible) {
+          mark2.sync();
+          aimed = false;
+          becameVisible = true;
+        }
+      }
+      if (becameVisible) kick();
+      else if (!hasVisibleMark()) pauseLoop();
+    });
+  }
+  if (typeof MutationObserver === "function" && document.body) {
+    settingsObserver = new MutationObserver(onSettings);
+    settingsObserver.observe(document.body, { attributes: true, attributeFilter: ["data-ds-dark-theme", "data-bt-motion", "data-bt-effects"] });
+    settingsObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["data-bt-effects"] });
+  }
+  reduceQuery = window.matchMedia?.("(prefers-reduced-motion: reduce)") ?? null;
+  reduceQuery?.addEventListener?.("change", onSettings);
+}
+function unwatch() {
+  if (!watching || marks.size > 0) return;
+  watching = false;
+  window.removeEventListener("pointermove", onPointer, { capture: true });
+  window.removeEventListener("resize", onResize);
+  for (const type of INPUTS2) window.removeEventListener(type, onInput, { capture: true });
+  document.documentElement.removeEventListener("pointerleave", onPointerLeave);
+  document.removeEventListener("visibilitychange", onVisibility);
+  pointer = null;
+  clearInterval(restTimer);
+  observer?.disconnect();
+  observer = null;
+  settingsObserver?.disconnect();
+  settingsObserver = null;
+  reduceQuery?.removeEventListener?.("change", onSettings);
+  reduceQuery = null;
+  pauseLoop();
+  stopBuilding();
+}
+var queue = [];
+var jobs = /* @__PURE__ */ new Map();
+var building = false;
+var idleAsk = null;
+var IDLE_WAIT_MS = 300;
+var FORCED_MS = 5;
+var idleSoon = (fn) => {
+  if (typeof window.requestIdleCallback === "function") {
+    const id = window.requestIdleCallback(fn, { timeout: IDLE_WAIT_MS });
+    idleAsk = { cancel: () => window.cancelIdleCallback?.(id) };
+  } else {
+    const id = setTimeout(() => {
+      const start = now();
+      fn({ timeRemaining: () => Math.max(0, 8 - (now() - start)) });
+    }, 16);
+    idleAsk = { cancel: () => clearTimeout(id) };
+  }
+};
+function stopBuilding() {
+  idleAsk?.cancel();
+  idleAsk = null;
+  building = false;
+  if (marks.size === 0) jobs.clear();
+}
+function buildSoon(mark2) {
+  if (!queue.includes(mark2)) queue.push(mark2);
+  if (building) return;
+  building = true;
+  const work = (deadline) => {
+    idleAsk = null;
+    const until = deadline.didTimeout === true ? now() + FORCED_MS : 0;
+    while (now() < until || deadline.timeRemaining() > 2) {
+      const mark3 = queue[0];
+      if (!mark3) {
+        stopBuilding();
+        return;
+      }
+      const { shape } = mark3.look;
+      let job = jobs.get(shape);
+      if (!job) jobs.set(shape, job = rigJob(shape, mark3.def));
+      if (!job()) continue;
+      jobs.delete(shape);
+      for (const waiting2 of queue.filter((other) => rigReady(other.look.shape, other.def))) {
+        queue.splice(queue.indexOf(waiting2), 1);
+        if (marks.has(waiting2)) waiting2.attachRig();
+      }
+    }
+    if (queue.length === 0) {
+      stopBuilding();
+      return;
+    }
+    idleSoon(work);
+  };
+  idleSoon(work);
+}
+function flatTransform(frame3) {
+  const { x, y, roll, sx, sy } = flatPose(frame3);
+  return `translate(${x.toFixed(2)}%,${y.toFixed(2)}%) rotate(${roll.toFixed(2)}deg) scale(${sx.toFixed(4)},${sy.toFixed(4)})`;
+}
+var LiveMark = class {
+  // host: the mark's element. `look` { shape, color }, `def` its shape (characters.js).
+  // `canvas: false` keeps the flat art and moves it as a whole (an uploaded photo).
+  // `follow`: the eyes and head follow the pointer.
+  constructor(host, { look, def, size, seed, live = false, state = "idle", canvas = true, follow = false } = {}) {
+    this.host = host;
+    this.look = look;
+    this.def = def;
+    this.size = size;
+    this.visible = true;
+    this.dirty = true;
+    this.tickedAt = 0;
+    this.rig = void 0;
+    this.inkEpoch = -1;
+    this.wantsCanvas = canvas;
+    watch();
+    this.engine = new Avatar({ seed, size, live, state: "idle", ...motionSettings() });
+    if (resting) this.engine.rest(true);
+    if (state !== "idle") this.engine.setState(state);
+    this.follow = false;
+    host.__btLive = this;
+    marks.add(this);
+    this.setFollow(follow);
+    observer?.observe(host);
+    if (!canvas) this.attachRig();
+    kick();
+  }
+  attachRig() {
+    if (this.rig !== void 0) return;
+    this.rig = this.wantsCanvas ? rigFor(this.look.shape, this.def) : null;
+    const canvas = this.rig ? document.createElement("canvas") : null;
+    const ctx = canvas?.getContext?.("2d") ?? null;
+    if (!ctx) this.rig = null;
+    if (!this.rig) {
+      this.flat = this.host.firstElementChild;
+      if (this.flat) this.flat.style.transformOrigin = FLAT_ORIGIN;
+      this.dirty = true;
+      kick();
+      return;
+    }
+    canvas.className = "bt-mark-live";
+    canvas.setAttribute("aria-hidden", "true");
+    this.canvas = canvas;
+    this.ctx = ctx;
+    this.resize();
+    this.host.appendChild(canvas);
+    this.host.dataset.live3d = "";
+    this.dirty = true;
+    kick();
+  }
+  // Back to the flat art, for a new shape; the model is built again when it moves.
+  detachRig() {
+    this.rig = void 0;
+    this.canvas?.remove();
+    this.canvas = null;
+    this.ctx = null;
+    this.scratch = null;
+    if (this.flat) {
+      this.flat.style.transform = "";
+      this.flat.style.transformOrigin = "";
+    }
+    this.flat = null;
+    delete this.host.dataset.live3d;
+    const at2 = queue.indexOf(this);
+    if (at2 >= 0) queue.splice(at2, 1);
+  }
+  resize() {
+    if (!this.canvas) return;
+    const dpr = Math.min(3, window.devicePixelRatio || 1);
+    const box = this.size * (1 + MARGIN * 2);
+    const px = Math.round(box * dpr);
+    if (this.canvas.width !== px) {
+      this.canvas.width = px;
+      this.canvas.height = px;
+    }
+    this.canvas.style.width = `${box}px`;
+    this.canvas.style.height = `${box}px`;
+    this.canvas.style.left = `${-this.size * MARGIN}px`;
+    this.canvas.style.top = `${-this.size * MARGIN}px`;
+    this.scale = px / ((1 + MARGIN * 2) * 100);
+    this.dirty = true;
+    kick();
+  }
+  setFollow(on) {
+    if (on === this.follow) return;
+    this.follow = on;
+    followers += on ? 1 : -1;
+    if (on) aimed = false;
+    else this.engine.gaze(null);
+    this.dirty = true;
+    kick();
+  }
+  update({ look, def, size, live, state, follow }) {
+    let changed = false;
+    if (look && (look.shape !== this.look.shape || def !== this.def)) {
+      this.detachRig();
+      this.look = look;
+      this.def = def;
+      this.inkEpoch = -1;
+      if (!this.wantsCanvas) this.attachRig();
+      changed = true;
+    } else if (look && look.color !== this.look.color) {
+      this.look = look;
+      this.inkEpoch = -1;
+      changed = true;
+    }
+    if (size !== void 0 && size !== this.size) {
+      this.size = size;
+      this.engine.setOptions({ size });
+      this.resize();
+      changed = true;
+    }
+    if (live !== void 0 && live !== this.engine.live) {
+      this.engine.setOptions({ live });
+      changed = true;
+    }
+    if (state !== void 0) {
+      const before = this.engine.state;
+      this.engine.setState(state);
+      if (this.engine.state !== before) changed = true;
+    }
+    if (follow !== void 0 && follow !== this.follow) {
+      this.setFollow(follow);
+      changed = true;
+    }
+    if (!changed) return;
+    this.dirty = true;
+    kick();
+  }
+  // Called by the clock: moves on and draws. Returns seconds until it needs a frame.
+  step(time) {
+    const elapsed = this.tickedAt ? Math.max(0, (time - this.tickedAt) / 1e3) : 1 / 60;
+    if (this.engine.settled && !this.dirty && this.tickedAt) {
+      const wait = this.engine.wakeIn();
+      if (wait > elapsed) return wait - elapsed;
+    }
+    if ((this.engine.lod === "chip" || this.engine.resting) && elapsed < 1 / 31 && !this.dirty) return 1 / 30 - elapsed;
+    if (this.rig === void 0 && !(this.engine.atRest && this.engine.wakeIn() > elapsed)) {
+      if (!rigReady(this.look.shape, this.def)) {
+        buildSoon(this);
+        this.tickedAt = 0;
+        return Infinity;
+      }
+      this.attachRig();
+    }
+    this.tickedAt = time;
+    const moving = this.engine.tick(elapsed);
+    if (moving || this.dirty) this.draw();
+    return moving ? 0 : this.engine.wakeIn();
+  }
+  // The clock skipped this mark (hidden, or out of view); start its time again.
+  sync() {
+    this.tickedAt = 0;
+    this.dirty = true;
+  }
+  ink() {
+    if (this.inkEpoch === themeEpoch && this.inkValue) return this.inkValue;
+    const color = this.look.color;
+    let value;
+    if (GRADIENTS[color]) {
+      value = this.ctx.createLinearGradient(18, 10, 78, 92);
+      for (const [offset, stop] of GRADIENTS[color]) value.addColorStop(offset, stop);
+    } else if (isHex(color)) value = color;
+    else value = getComputedStyle(this.host).getPropertyValue(`--bt-ink-${inkName(color)}`).trim() || INKS[inkName(color)][0];
+    this.inkValue = value;
+    this.inkEpoch = themeEpoch;
+    return value;
+  }
+  // The colors a spin's confetti mixes with the body's: the theme's inks.
+  confetti() {
+    if (this.confettiEpoch === themeEpoch && this.confettiValue) return this.confettiValue;
+    const style = getComputedStyle(this.host);
+    this.confettiValue = CONFETTI_INKS.map((name) => style.getPropertyValue(`--bt-ink-${name}`).trim() || INKS[name][0]);
+    this.confettiEpoch = themeEpoch;
+    return this.confettiValue;
+  }
+  draw() {
+    this.dirty = false;
+    if (this.flat) {
+      this.flat.style.transform = flatTransform(this.engine.frame);
+      return;
+    }
+    if (!this.rig || !this.ctx) return;
+    const ctx = this.ctx;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+    ctx.setTransform(this.scale, 0, 0, this.scale, MARGIN * 100 * this.scale, MARGIN * 100 * this.scale);
+    const shapes = shapesOf(this.rig, this.engine.frame, this.scratch ??= {});
+    drawShapes(ctx, shapes, this.ink(), shapes.accent?.kind === "confetti" ? this.confetti() : void 0);
+  }
+  // Actions, each answered with a frame.
+  act(fn) {
+    fn(this.engine);
+    this.dirty = true;
+    kick();
+  }
+  destroy() {
+    if (this.follow) {
+      this.follow = false;
+      followers -= 1;
+    }
+    this.detachRig();
+    marks.delete(this);
+    observer?.unobserve(this.host);
+    delete this.host.__btLive;
+    if (marks.size === 0) unwatch();
+    else if (!hasVisibleMark()) pauseLoop();
+  }
+};
+
+// src/client/mark-states.js
+var MARK_STATES = ["idle", "thinking", "searching", "working", "sending", "orbit", "waiting", "background", "alert", "failed", "done", "replied"];
+var RUNNING_STATES = /* @__PURE__ */ new Set(["thinking", "searching", "working", "sending", "orbit", "done"]);
+var BETWEEN = /* @__PURE__ */ new Set(["waiting", "background", "failed", "replied"]);
+var botState = (running, activity, alert, { failed = false, background = false, replied = false } = {}) => running ? MARK_STATES.includes(activity) && !BETWEEN.has(activity) ? activity : "working" : alert ? "alert" : failed ? "failed" : activity === "waiting" ? "waiting" : background ? "background" : replied ? "replied" : "idle";
+var toolState = (name) => /^(message_bot|delegate_work|ask_back|answer_work|cancel_work|note_bot|stop_bot|create_bot|update_bot|create_group|update_group|delete_group|post_to_group)$/.test(name) ? "sending" : /search|fetch|browse|read|grep|glob|list|recall/i.test(name) ? "searching" : "working";
+var avatarBadge = (state, { main = false, admin = false, badge = true } = {}) => !badge ? null : state === "alert" ? "alert" : RUNNING_STATES.has(state) ? "working" : admin ? "admin" : main ? "main" : null;
+var isBrowserHandoff = (hold) => hold?.callId !== void 0;
+var isComputerHandoff = (hold) => hold != null && (hold.by === "bot" || hold.fromBot === true || hold.callId !== void 0 || typeof hold.reason === "string" && hold.reason !== "" && hold.reason !== "takeover");
+
+// src/client/memo.js
+var React = __toESM(require("react"), 1);
+function memo(component, compare, displayName) {
+  if (displayName && component.name !== displayName) {
+    Object.defineProperty(component, "name", { value: displayName, configurable: true });
+  }
+  if (typeof React.memo === "function") {
+    const wrapped = React.memo(component, compare);
+    if (displayName) wrapped.displayName = displayName;
+    return wrapped;
+  }
+  return component;
+}
+function useRosterPick(useRoster, fields) {
+  const prev = React.useRef(null);
+  return useRoster((roster) => {
+    const last = prev.current;
+    if (last !== null && roster !== null && roster !== void 0 && fields.every((key) => last[key] === roster[key])) return last;
+    prev.current = roster;
+    return roster;
+  });
+}
+
+// src/client/mark.js
+var import_react = require("react");
+var latestTurnOf = (list, part) => {
+  const outline2 = turnOutlineOf(list, part);
+  return Array.isArray(outline2) && outline2.length > 0 ? outline2.at(-1).turn : void 0;
+};
+function lastTurnFailed(bot, latestTurn) {
+  if (bot === void 0) return false;
+  if (bot.blocked !== void 0) return true;
+  const failure = bot.failures?.[currentPart(bot)];
+  if (failure === void 0) return false;
+  return !(failure.turn >= 1 && latestTurn > failure.turn);
+}
+var useFalse = () => false;
+var hasPendingRequest = (list, matches3 = () => true) => Array.isArray(list) && list.some((entry) => entry?.status === "pending" && matches3(entry));
+function botPendingOf(roster, bot) {
+  if (bot === void 0) return { learning: false, cardApproval: false, question: false };
+  const id = bot.id;
+  const part = currentPart(bot);
+  const learning = (roster?.learning?.[id]?.length ?? 0) > 0;
+  const cardApproval = hasPendingRequest(roster?.secretRequests?.[id], (entry) => entry.roomId === void 0) || hasPendingRequest(roster?.connectorRequests?.[id]) || hasPendingRequest(roster?.mailRequests?.[id]);
+  const question = roster?.questions?.[part] !== void 0 || roster?.views?.[part] !== void 0;
+  return { learning, cardApproval, question };
+}
+function useBotApprovals(botId, useWork, useComputer) {
+  const useReadWork = useWork ?? useFalse;
+  const useReadComputer = useComputer ?? useFalse;
+  const fgTool = useReadWork((work) => botId !== void 0 && (work.approvals ?? []).some((entry) => entry.roomId === void 0 && entry.botId === botId && entry.taskId === void 0 && entry.answerable !== false));
+  const fgComputer = useReadComputer((comp) => botId !== void 0 && Object.values(comp?.asks ?? {}).some((ask) => ask.roomId === void 0 && ask.botId === botId));
+  const bgApproval = useReadWork((work) => botId !== void 0 && (work.approvals ?? []).some((entry) => entry.roomId === void 0 && entry.botId === botId && entry.taskId !== void 0 && entry.answerable !== false));
+  return { fgApproval: fgTool || fgComputer, bgApproval };
+}
+function useBotHandoff(botId, useBrowserHolds, useComputer) {
+  const useReadBrowserHolds = useBrowserHolds ?? useFalse;
+  const useReadComputer = useComputer ?? useFalse;
+  const browserHandoff = useReadBrowserHolds((map) => botId !== void 0 && isBrowserHandoff(map?.[botId]));
+  const computerHandoff = useReadComputer((comp) => botId !== void 0 && isComputerHandoff(comp?.holds?.[botId]));
+  return browserHandoff || computerHandoff;
+}
+function dmMarkState({ running = false, doing, failed = false, background = false, waitingApproval = false, replied = false, fgApproval = false, bgApproval = false, handoff = false, pending = {} }) {
+  const blockingAlert = Boolean(fgApproval || pending.cardApproval || pending.question || handoff);
+  const alert = blockingAlert || Boolean(bgApproval || pending.learning || waitingApproval);
+  const dmDoing = blockingAlert ? "alert" : doing === "alert" ? void 0 : doing;
+  return botState(running, dmDoing, alert, { failed, background, replied });
+}
+var PET_ZONE = ":is(.bt-row,.bt-tile)>:is(.bt-mark,.bt-cluster),.bt-pet-zone";
+function useLive(ref, { look, image, size, state, live, gaze, pokeable, seed }) {
+  const awake = (0, import_react.useRef)(false);
+  if (live || gaze || pokeable || state !== "idle") awake.current = true;
+  const shape = image ? `image:${image}` : look.shape;
+  (0, import_react.useEffect)(() => {
+    const node = ref.current;
+    if (!awake.current || !node) return void 0;
+    const def = image ? void 0 : shapeOf(look.shape);
+    const mark2 = new LiveMark(node, { look: { shape: image ? "image" : shapeId(look.shape), color: look.color }, def, size, seed, live, state, canvas: !image, follow: gaze });
+    const zone = live || pokeable ? node.parentElement?.closest(PET_ZONE) ?? (node.matches(PET_ZONE) ? node : pokeable ? node : null) : null;
+    const enter = (event) => {
+      const box = node.getBoundingClientRect();
+      mark2.act((engine) => engine.pet(true, event.clientX < box.left + box.width / 2 ? -1 : 1));
+    };
+    const leave = () => mark2.act((engine) => engine.pet(false));
+    zone?.addEventListener("pointerenter", enter);
+    zone?.addEventListener("pointerleave", leave);
+    return () => {
+      zone?.removeEventListener("pointerenter", enter);
+      zone?.removeEventListener("pointerleave", leave);
+      mark2.destroy();
+    };
+  }, [awake.current, shape]);
+  (0, import_react.useEffect)(() => {
+    ref.current?.__btLive?.update({ look: image ? void 0 : { shape: shapeId(look.shape), color: look.color }, def: image ? void 0 : shapeOf(look.shape), size, live, state, follow: gaze });
+  }, [look.color, size, live, state, gaze]);
+}
+var sameLook = (a, b2) => a === b2 || a?.shape === b2?.shape && a?.color === b2?.color && a?.image === b2?.image;
+var sameBotLook = (a, b2) => a === b2 || a?.id === b2?.id && a?.color === b2?.color && a?.avatar?.shape === b2?.avatar?.shape && a?.avatar?.color === b2?.avatar?.color && a?.avatar?.image === b2?.avatar?.image;
+var BotMark = memo(function BotMark2({ bot, look: given, size = 36, state = "idle", live = false, gaze = false, pokeable = false, label }) {
+  const look = given ?? lookOf(bot);
+  const ref = (0, import_react.useRef)(null);
+  const maskId = (0, import_react.useRef)("");
+  if (maskId.current === "") maskId.current = `bt-mark-${nextMarkSerial()}`;
+  const [broken, setBroken] = (0, import_react.useState)("");
+  const image = look.image && look.image !== broken ? look.image : void 0;
+  const markState = MARK_STATES.includes(state) ? state : "idle";
+  useLive(ref, { look, image, size, state: markState, live, gaze, pokeable, seed: fnv1a(String(bot?.id ?? look.shape)) });
+  const common = {
+    ref,
+    className: "bt-mark",
+    "data-shape": image ? "image" : shapeId(look.shape),
+    "data-state": markState,
+    "data-live": live ? "" : void 0,
+    "data-poke": pokeable ? "" : void 0,
+    style: { width: size, height: size },
+    role: label ? "img" : void 0,
+    "aria-label": label,
+    "aria-hidden": label ? void 0 : true,
+    onClick: pokeable ? () => ref.current?.__btLive?.act((engine) => engine.poke()) : void 0
+  };
+  if (image) return (0, import_react.createElement)("span", common, (0, import_react.createElement)("img", { className: "bt-mark-img", src: image, alt: "", draggable: false, onError: () => setBroken(image) }));
+  const box = shapeOf(look.shape).size;
+  return (0, import_react.createElement)("span", common, (0, import_react.createElement)("svg", { viewBox: `0 0 ${box} ${box}`, dangerouslySetInnerHTML: { __html: characterMarkup(look.shape, look.color).replaceAll(MASK_ID, maskId.current) } }));
+}, (a, b2) => sameBotLook(a.bot, b2.bot) && sameLook(a.look, b2.look) && a.size === b2.size && a.state === b2.state && a.live === b2.live && a.gaze === b2.gaze && a.pokeable === b2.pokeable && a.label === b2.label, "BotMark");
+function StarIcon({ size = 8 }) {
+  return (0, import_react.createElement)(
+    "svg",
+    { width: size, height: size, viewBox: "0 0 10 10", "aria-hidden": true },
+    (0, import_react.createElement)("path", { d: "M5 .6l1.3 2.8 3 .3-2.3 2 .7 3L5 7.2 2.3 8.7l.7-3L.7 3.7l3-.3z", fill: "#fff" })
+  );
+}
+function AdminStar() {
+  return (0, import_react.createElement)("span", { className: "bt-admin-star", role: "img", "aria-label": t("Admin") }, (0, import_react.createElement)(StarIcon, { size: 7 }));
+}
+function MainStar() {
+  return (0, import_react.createElement)(
+    "svg",
+    { viewBox: "0 0 20 20", "aria-hidden": true },
+    (0, import_react.createElement)("path", { d: "M10 2.4l2.29 5.04 5.51.63-4.09 3.74 1.11 5.42L10 14.5l-4.82 2.73 1.11-5.42L2.2 8.07l5.51-.63z" })
+  );
+}
+var AFTER_WORK = /* @__PURE__ */ new Set(["idle", "replied"]);
+var NOT_WORK = /* @__PURE__ */ new Set(["alert", "failed"]);
+function useSettled(state, id) {
+  const after = AFTER_WORK.has(state);
+  const before = (0, import_react.useRef)({ state, id });
+  const [settled, setSettled] = (0, import_react.useState)(false);
+  (0, import_react.useEffect)(() => {
+    const was = before.current;
+    before.current = { state, id };
+    if (was.id !== id || !after) {
+      setSettled(false);
+      return void 0;
+    }
+    if (AFTER_WORK.has(was.state) || NOT_WORK.has(was.state)) return void 0;
+    setSettled(true);
+    const timer2 = setTimeout(() => setSettled(false), 1800);
+    return () => clearTimeout(timer2);
+  }, [after, id]);
+  (0, import_react.useEffect)(() => {
+    if (!after) before.current = { state, id };
+  });
+  return settled;
+}
+var BotAvatar = memo(function BotAvatar2({ bot, size, state = "idle", main, admin, badge = true, live = true, gaze = false, pokeable = false }) {
+  const settled = useSettled(state, bot?.id);
+  if (bot === void 0) return (0, import_react.createElement)(BotMark, { size });
+  const badgeKind = avatarBadge(state, { main, admin, badge });
+  const keepsMain = main && badgeKind === "working";
+  return (0, import_react.createElement)(
+    "span",
+    { className: "bt-mark", style: { width: size, height: size, "--bt-size": `${size}px` } },
+    (0, import_react.createElement)(BotMark, { bot, size, state: settled ? "done" : state, live, gaze, pokeable }),
+    badgeKind === "working" ? (0, import_react.createElement)("span", { className: `bt-badge bt-badge-working${keepsMain ? " bt-badge-working-kept" : ""}`, "aria-label": t("Working"), role: "img" }) : null,
+    badgeKind === "alert" ? (0, import_react.createElement)("span", { className: "bt-badge bt-badge-alert", "aria-label": t("Waiting for your answer"), role: "img" }, "?") : null,
+    badgeKind === "admin" ? (0, import_react.createElement)("span", { className: "bt-badge bt-badge-admin", "aria-label": t("Admin"), role: "img" }, (0, import_react.createElement)(StarIcon)) : null,
+    keepsMain || badgeKind === "main" ? (0, import_react.createElement)("span", { className: "bt-badge bt-badge-main", "aria-label": t("Main Bot"), role: "img" }, (0, import_react.createElement)(MainStar)) : null
+  );
+}, (a, b2) => sameBotLook(a.bot, b2.bot) && a.size === b2.size && a.state === b2.state && a.main === b2.main && a.admin === b2.admin && a.badge === b2.badge && a.live === b2.live && a.gaze === b2.gaze && a.pokeable === b2.pokeable, "BotAvatar");
+function clusterSeats(count, frame3) {
+  if (count === 1) return [[0, 0, frame3]];
+  if (count === 2) return [[0, 0, frame3 * 2 / 3], [frame3 / 3, frame3 / 3, frame3 * 2 / 3]];
+  if (count === 3) {
+    const size = frame3 * 5 / 9;
+    const rest = frame3 - size;
+    return [[rest / 2, 0, size], [0, rest, size], [rest, rest, size]];
+  }
+  const half = frame3 / 2;
+  return [[0, 0, half], [half, 0, half], [0, half, half], [half, half, half]];
+}
+function sameRoomAvatar(a, b2) {
+  if (a.size !== b2.size || a.room?.id !== b2.room?.id || a.room?.avatar?.image !== b2.room?.avatar?.image) return false;
+  const am = a.room?.members ?? [];
+  const bm = b2.room?.members ?? [];
+  const aById = a.roster?.byId;
+  const bById = b2.roster?.byId;
+  let ai = 0;
+  let bi = 0;
+  let visible = 0;
+  for (; ; ) {
+    let aBot;
+    while (ai < am.length && !(aBot = aById?.[am[ai]])) ai += 1;
+    let bBot;
+    while (bi < bm.length && !(bBot = bById?.[bm[bi]])) bi += 1;
+    const aDone = ai >= am.length;
+    const bDone = bi >= bm.length;
+    if (aDone !== bDone) return false;
+    if (aDone) return true;
+    if (visible < 4 && !sameBotLook(aBot, bBot)) return false;
+    visible += 1;
+    ai += 1;
+    bi += 1;
+  }
+}
+var RoomAvatar = memo(function RoomAvatar2({ room: room2, roster, size = 36 }) {
+  const [broken, setBroken] = (0, import_react.useState)("");
+  const image = room2.avatar?.image;
+  if (image && image !== broken) return (0, import_react.createElement)(
+    "span",
+    { className: "bt-mark", style: { width: size, height: size }, "aria-hidden": true },
+    (0, import_react.createElement)("img", { className: "bt-mark-img", src: image, alt: "", draggable: false, onError: () => setBroken(image) })
+  );
+  const members = room2.members.map((id) => roster.byId[id]).filter(Boolean);
+  const people = members.length === 1 ? [members[0], null] : members;
+  const seat = (bot, seatSize, key) => bot ? (0, import_react.createElement)(BotMark, { key, bot, size: seatSize }) : (0, import_react.createElement)("span", { key, className: "bt-cluster-you", style: { width: seatSize * 0.92, height: seatSize * 0.92, margin: seatSize * 0.04 } });
+  if (people.length === 0) return (0, import_react.createElement)(BotMark, { size });
+  if (size <= 20 && people.length > 1) {
+    return (0, import_react.createElement)(
+      "span",
+      { className: "bt-stack", style: { "--bt-stack-size": `${size}px` } },
+      people.slice(0, 3).map((bot, index) => seat(bot, size, bot?.id ?? `you-${index}`)),
+      people.length > 3 ? (0, import_react.createElement)("span", { className: "bt-stack-more" }, `+${people.length - 3}`) : null
+    );
+  }
+  const seats = clusterSeats(Math.min(people.length, 4), size);
+  const overflow = people.length > 4 ? people.length - 3 : 0;
+  const gap = size / 14;
+  const rings = seats.map(([x, y, s]) => ({ cx: x + s / 2, cy: y + s / 2, r: s * 0.48 + gap }));
+  return (0, import_react.createElement)(
+    "span",
+    { className: "bt-cluster", style: { width: size, height: size } },
+    seats.map(([x, y, s], index) => {
+      const holes2 = rings.slice(index + 1).filter((ring) => Math.hypot(ring.cx - x - s / 2, ring.cy - y - s / 2) < ring.r + s * 0.46).map((ring) => `radial-gradient(circle at ${ring.cx - x}px ${ring.cy - y}px,transparent ${ring.r}px,#000 ${ring.r + 0.5}px)`);
+      const style = { left: x, top: y, width: s, height: s };
+      if (holes2.length > 0) Object.assign(style, { WebkitMaskImage: holes2.join(","), maskImage: holes2.join(","), WebkitMaskComposite: "source-in", maskComposite: "intersect" });
+      if (overflow > 0 && index === 3) {
+        return (0, import_react.createElement)("span", { key: "more", className: "bt-cluster-more", style: { ...style, width: s * 0.92, height: s * 0.92, margin: s * 0.04, fontSize: Math.max(8, Math.round(s * 0.36)) } }, `+${overflow}`);
+      }
+      const bot = people[index];
+      return (0, import_react.createElement)("span", { key: bot?.id ?? "you", style }, seat(bot, s));
+    })
+  );
+}, sameRoomAvatar, "RoomAvatar");
+
+// src/client/polling.js
+var POLL_MAX_MS = 5e3;
+function pollDelay(base, unchanged) {
+  const steps = Math.min(Math.max(unchanged, 0), 8);
+  return Math.min(base * 2 ** steps, Math.max(base, POLL_MAX_MS));
+}
+function needsIdleSample(computer, settings) {
+  return Object.values(computer?.bots ?? {}).some((entry) => entry?.waitingFor === "user-idle") || Object.values(settings?.bots ?? {}).some((bot) => bot?.level === "foreground" || bot?.level === "full");
+}
+
+// src/client/team-core/actions.js
+function sectionFoldWrites() {
+  const saved = /* @__PURE__ */ new Map();
+  return {
+    note(id, collapsed, revision) {
+      saved.set(id, { revision, collapsed });
+    },
+    reconcile(sections, revision) {
+      if (!sections || saved.size === 0) return sections;
+      for (const [id, fold] of saved) if (fold.revision <= revision) saved.delete(id);
+      return saved.size === 0 ? sections : sections.map((section) => {
+        const fold = saved.get(section.id);
+        return fold ? { ...section, collapsed: fold.collapsed } : section;
+      });
+    }
+  };
+}
+function teamActions({ call: call2, after, partFor, roster, ui, live, cards, heldCards, turnClock, panelFolded, questionDrafts, foldWrites }) {
   const memoryOf = (id) => roster.getSnapshot().roomsById[id] ? { roomId: id } : { botId: id };
+  const subjectOf = (snap, id) => snap.byId?.[id]?.id ?? snap.roomsById?.[id]?.id ?? id;
+  let pastes = 0;
+  const pasteState = (state, sessionId, blocks2) => ({ ...state, paste: { ...state.paste, [sessionId]: blocks2 } });
+  const yieldTo = (state, view) => state.panelYield === true || panelFolded?.(view) === true;
+  const openSideChat = (sessionId, chatId) => {
+    ui.set((state) => ({ ...state, details: sessionId, view: "side", side: chatId ?? null, renaming: false, tab: null, panelYield: yieldTo(state, "side") }));
+  };
+  const clearShortcutsPatch = (state) => state.shortcuts ? { shortcuts: false } : {};
+  const openSettings = (page = "general", id = null) => {
+    ui.set((state) => ({ ...state, ...clearShortcutsPatch(state), settings: { page, id }, menu: null, palette: null, newChat: null }));
+  };
+  const MAX_TURN_CLOCK_SESSIONS = 40;
+  const turnClockOrder = /* @__PURE__ */ new Set();
+  const setTurnClock = (state, sessionId, turns2) => {
+    turnClockOrder.delete(sessionId);
+    turnClockOrder.add(sessionId);
+    const next = { ...state, [sessionId]: turns2 };
+    while (turnClockOrder.size > MAX_TURN_CLOCK_SESSIONS) {
+      const oldest = turnClockOrder.values().next().value;
+      turnClockOrder.delete(oldest);
+      delete next[oldest];
+    }
+    return next;
+  };
+  const sectionSaves = /* @__PURE__ */ new Map();
+  const saveSection = async (payload) => {
+    const { id, collapsed } = payload;
+    if (typeof id !== "string" || !id || typeof collapsed !== "boolean" || Object.keys(payload).some((key) => key !== "id" && key !== "collapsed")) {
+      return after(call2("section-save", payload));
+    }
+    const previous = sectionSaves.get(id);
+    const save = async () => {
+      const reply = await call2("section-save", { ...payload, withRevision: true });
+      const { section: saved, revision } = reply;
+      if (!Number.isSafeInteger(revision)) return after(Promise.resolve(reply));
+      if (!saved) return saved;
+      roster.set((state) => {
+        if (state.revision >= revision) return state;
+        foldWrites?.note(id, saved.collapsed, revision);
+        const section = state.sections?.find((section2) => section2.id === id);
+        if (!section || Boolean(section.collapsed) === Boolean(saved.collapsed)) return state;
+        return { ...state, sections: state.sections.map((entry) => entry === section ? { ...entry, collapsed: saved.collapsed } : entry) };
+      });
+      return saved;
+    };
+    const pending = previous ? previous.then(save, save) : Promise.resolve().then(save);
+    sectionSaves.set(id, pending);
+    ui.set((state) => ({ ...state, sectionFolds: { ...state.sectionFolds, [id]: collapsed } }));
+    try {
+      return await pending;
+    } finally {
+      if (sectionSaves.get(id) === pending) {
+        sectionSaves.delete(id);
+        ui.set((state) => {
+          const sectionFolds = { ...state.sectionFolds };
+          delete sectionFolds[id];
+          return { ...state, sectionFolds };
+        });
+      }
+    }
+  };
+  return {
+    // The pane starts at the rail's edge, so a floating drawer would stick out from under it.
+    openNewChat: (mode, sectionId = null) => {
+      ui.set((state) => ({ ...state, ...clearShortcutsPatch(state), newChat: mode, newChatSection: sectionId ?? null, inbox: false, inboxTarget: null, menu: null, palette: null, leftDrawer: false }));
+    },
+    // The inbox page sits over the conversation column like New chat (inbox.js).
+    openInbox: () => {
+      ui.set((state) => ({ ...state, ...clearShortcutsPatch(state), inbox: true, inboxTarget: null, newChat: null, newChatSection: null, exchange: null, menu: null, palette: null, groupSearch: null, leftDrawer: false }));
+    },
+    closeInbox: () => {
+      ui.set((state) => state.inbox ? { ...state, inbox: false, inboxTarget: null } : state);
+    },
+    setChatCovered: (covered) => ui.set((state) => Boolean(state.chatCovered) === Boolean(covered) ? state : { ...state, chatCovered: Boolean(covered) }),
+    finishMessageJump: (jump) => {
+      if (jump) ui.set((state) => state.messageJump === jump ? { ...state, messageJump: null } : state);
+    },
+    openPalette: (query = "") => {
+      ui.set((state) => ({ ...state, ...clearShortcutsPatch(state), palette: { query, token: Date.now() }, newChat: null, menu: null }));
+    },
+    // The token keeps a late exit timer from closing a palette opened again since.
+    closePalette: (token) => {
+      ui.set((state) => state.palette && (token === void 0 || state.palette.token === token) ? { ...state, palette: null } : state);
+    },
+    // Searching one group's own history, from its header.
+    openGroupSearch: (roomId) => {
+      if (roomId) ui.set((state) => ({ ...state, ...clearShortcutsPatch(state), groupSearch: { roomId, token: Date.now() }, palette: null, newChat: null, menu: null }));
+    },
+    closeGroupSearch: (token) => {
+      ui.set((state) => state.groupSearch && (token === void 0 || state.groupSearch.token === token) ? { ...state, groupSearch: null } : state);
+    },
+    openExchange: (a, b2) => {
+      if (a && b2) ui.set((state) => ({ ...state, exchange: [a, b2] }));
+    },
+    openVoice: (id) => {
+      if (id) ui.set((state) => ({ ...state, voice: id, menu: null }));
+    },
+    closeVoice: () => {
+      ui.set((state) => state.voice ? { ...state, voice: null } : state);
+    },
+    toggleDetails: (id, force) => {
+      ui.set((state) => {
+        const snap = roster.getSnapshot();
+        const sameSubject = state.details !== null && subjectOf(snap, state.details) === subjectOf(snap, id);
+        const details = force || !sameSubject || state.view !== "details" ? id : null;
+        if (details === null && panelFolded?.("details") === true) return { ...state, renaming: false, tab: null, details: id, view: "details", panelYield: true };
+        return { ...state, renaming: false, tab: null, details, view: "details", ...details !== null ? { panelYield: yieldTo(state, "details") } : {}, ...details === null && state.rightPanel !== void 0 ? { rightPanel: null } : {} };
+      });
+    },
+    // The open panel follows the main view; a subject with no browser (a group
+    // chat, an outside Session) settles on the details view. So does one that
+    // does not own the open side chat. Moving between parts of the same Bot or
+    // group keeps the panel's current view, settings/rename state, and tab intact.
+    // Workspace tabs persist across sessions; a non-team session (e.g. Classic Agent)
+    // keeps workspace when tabs exist and closes the panel otherwise.
+    followPanel: (id) => {
+      ui.set((state) => {
+        if (!state.details || state.details === id) return state;
+        const snap = roster.getSnapshot();
+        const hasSubject = snap.byId[id] !== void 0 || snap.roomsById?.[id] !== void 0;
+        const hasWorkspace = (state.rightPanel?.tabs?.length ?? 0) > 0;
+        if (!hasSubject) {
+          if (hasWorkspace) return { ...state, details: id, view: "workspace", task: null, renaming: false, tab: null, side: null };
+          if (state.rightPanel !== void 0) return { ...state, details: null, view: "details", task: null, renaming: false, tab: null, side: null };
+        }
+        if (subjectOf(snap, state.details) === subjectOf(snap, id)) return { ...state, details: id };
+        const view = state.view === "workspace" ? state.rightPanel !== void 0 && !hasWorkspace ? "details" : "workspace" : state.view === "browser" && snap.byId[id] === void 0 ? "details" : state.view === "side" && !(snap.sideChats?.[snap.byId[id]?.id] ?? []).some((chat) => chat?.id === state.side) ? "details" : state.view === "task" ? "details" : state.view;
+        return { ...state, details: id, view, task: null, renaming: false, tab: null };
+      });
+    },
+    showDetails: (id, tab = null) => {
+      ui.set((state) => ({ ...state, inbox: false, details: id, view: "details", renaming: false, tab, panelYield: yieldTo(state, "details") }));
+    },
+    // Opening the conversation would move focus to its composer and blur the name field.
+    renameBot: (id) => {
+      ui.set((state) => ({ ...state, details: id, view: "details", renaming: true, tab: null, panelYield: yieldTo(state, "details") }));
+    },
+    openSettings,
+    // DS Bot's own Models page: the providers DSH serves, their keys and models.
+    openModels: () => openSettings("models"),
+    closeSettings: () => {
+      ui.set((state) => state.settings ? { ...state, settings: null } : state);
+    },
+    openReleaseNotes: (options = {}) => {
+      ui.set((state) => ({ ...state, releaseNotes: { mode: "manual", current: options?.current ?? null, notesUrl: options?.notesUrl ?? null }, menu: null, palette: null }));
+    },
+    closeReleaseNotes: () => {
+      ui.set((state) => state.releaseNotes ? { ...state, releaseNotes: null } : state);
+    },
+    claimReleaseNotes: (version) => after(call2("release-notes-claim", { version })),
+    openMemory: (id) => {
+      ui.set((state) => ({ ...state, memory: id, menu: null, palette: null }));
+    },
+    closeMemory: () => {
+      ui.set((state) => state.memory ? { ...state, memory: null } : state);
+    },
+    openConnectors: () => {
+      ui.set((state) => ({ ...state, ...clearShortcutsPatch(state), settings: { page: "connectors", id: null }, menu: null, palette: null, newChat: null }));
+    },
+    hasPlugins: () => true,
+    openPlugins: (focus = null) => openSettings("plugins", focus),
+    signIn: () => ui.set((state) => ({ ...state, signIn: (state.signIn ?? 0) + 1 })),
+    closeSignIn: () => ui.set((state) => ({ ...state, signIn: null })),
+    learningAnswer: (id, approve) => after(call2("learning-answer", { id, approve })),
+    beginAgentRename: (sessionId) => ui.set((state) => ({ ...state, renameAgent: sessionId })),
+    endAgentRename: () => ui.set((state) => state.renameAgent ? { ...state, renameAgent: null } : state),
+    setPanelView: (view) => {
+      if (view !== "details" && view !== "browser" && view !== "side" && view !== "task" && view !== "workspace") return;
+      ui.set((state) => state.details && state.view !== view ? { ...state, view, ...view === "details" ? { tab: null } : {}, panelYield: yieldTo(state, view) } : state);
+    },
+    openTaskDeck: (targetId, taskId = null) => {
+      if (!targetId) return;
+      ui.set((state) => ({ ...state, taskDeck: { targetId, taskId, token: Date.now() }, approvalOpen: null, goalOpen: null, goalCompose: null, menu: null, palette: null }));
+    },
+    toggleTaskDeck: (targetId) => {
+      if (!targetId) return;
+      ui.set((state) => state.taskDeck?.targetId === targetId ? { ...state, taskDeck: null } : { ...state, taskDeck: { targetId, taskId: null, token: Date.now() }, approvalOpen: null, goalOpen: null, goalCompose: null, menu: null, palette: null });
+    },
+    closeTaskDeck: () => {
+      ui.set((state) => state.taskDeck ? { ...state, taskDeck: null } : state);
+    },
+    openTask: (sessionId, botId, taskId) => {
+      if (!sessionId || !botId || !taskId) return;
+      ui.set((state) => ({ ...state, details: sessionId, view: "task", task: { botId, taskId }, renaming: false, tab: null, panelYield: yieldTo(state, "details") }));
+    },
+    closeTask: () => {
+      ui.set((state) => state.details && state.view === "task" ? { ...state, view: "details", task: null, tab: null } : { ...state, task: null });
+    },
+    stopTask: (botId, taskId) => after(call2("bot-stop-task", { botId, taskId })),
+    sendTask: (botId, taskId, text) => after(call2("bot-task-send", { botId, taskId, text })),
+    readTask: (botId, taskId, cursor, steps = false) => call2("bot-task-read", { botId, taskId, ...cursor ? { cursor } : {}, ...steps ? { steps: true } : {} }),
+    moveToBackground: (botId, sessionId, expectedTurn) => after(call2("bot-move-to-background", {
+      botId,
+      ...sessionId ? { sessionId } : {},
+      ...typeof expectedTurn === "number" ? { expectedTurn } : {},
+      operationId: typeof globalThis.crypto?.randomUUID === "function" ? globalThis.crypto.randomUUID() : `bg-${Date.now()}-${Math.random().toString(36).slice(2)}`
+    })),
+    steerQueueBatch: (sessionId, ids) => call2("bot-steer-queue", { sessionId, ids }),
+    // A side chat on the panel's own view, opened from the strip, the `···`
+    // menus or `/side`. Closing the panel keeps the chats; only a tab's × deletes.
+    openSideChat,
+    // The roster is pulled before the panel opens on a new chat: a view on a chat
+    // the roster does not hold yet folds back into details.
+    newSideChat: async (sessionId) => {
+      const value = await after(call2("side-new", { sessionId }));
+      openSideChat(sessionId, value?.chatId);
+      return value;
+    },
+    sideCall: (name, body) => after(call2(name, body)),
+    askSide: (sessionId, chatId, text) => after(call2("side-ask", { sessionId, chatId, text })),
+    cancelSide: (chatId, entryId) => after(call2("side-cancel", { chatId, entryId })),
+    closeSideChat: (chatId) => {
+      ui.set((state) => state.details && state.view === "side" && state.side === chatId ? { ...state, view: "details", side: null } : state);
+      return after(call2("side-close", { chatId }));
+    },
+    closePanel: () => {
+      ui.set((state) => state.details || state.rightPanel ? { ...state, details: null, ...state.rightPanel !== void 0 ? { rightPanel: null } : {}, view: "details", renaming: false, tab: null, side: null, task: null } : state);
+    },
+    quote: (sessionId, text) => ui.set((state) => ({ ...state, quote: { sessionId, text, token: Date.now() } })),
+    // A long paste becomes a card; its text stays here until it goes back into the box.
+    addPaste: (sessionId, text, name) => {
+      pastes += 1;
+      const block = { id: `paste-${pastes}`, text, name, attachmentId: null };
+      ui.set((state) => pasteState(state, sessionId, [...state.paste?.[sessionId] ?? [], block]));
+      return block.id;
+    },
+    // The shell attachment whose label is that waiting card's own file name.
+    linkPastes: (sessionId, links) => ui.set((state) => {
+      const blocks2 = state.paste?.[sessionId] ?? [];
+      const byBlock = /* @__PURE__ */ new Map();
+      for (const link of links) byBlock.set(link.blockId, link.attachmentId);
+      const linked = blocks2.map((block) => {
+        if (block.attachmentId !== null) return block;
+        const id = byBlock.get(block.id);
+        return id === void 0 ? block : { ...block, attachmentId: id };
+      });
+      return linked.every((block, index) => block === blocks2[index]) ? state : pasteState(state, sessionId, linked);
+    }),
+    // Files put back into a draft get new attachment ids: the cards of `from` wait for
+    // their files again in `to`, and bind by name as on a paste.
+    reopenPastes: (from, to) => ui.set((state) => {
+      const blocks2 = state.paste?.[from] ?? [];
+      if (blocks2.length === 0) return state;
+      const waiting2 = blocks2.map((block) => ({ ...block, attachmentId: null }));
+      if (from === to) return pasteState(state, to, waiting2);
+      const { [from]: _left, ...rest } = state.paste;
+      return { ...state, paste: { ...rest, [to]: [...rest[to] ?? [], ...waiting2] } };
+    }),
+    unlinkPastes: (sessionId, blockIds) => ui.set((state) => {
+      const blocks2 = state.paste?.[sessionId] ?? [];
+      const waiting2 = blocks2.map((block) => blockIds.includes(block.id) && block.attachmentId !== null ? { ...block, attachmentId: null } : block);
+      return waiting2.every((block, index) => block === blocks2[index]) ? state : pasteState(state, sessionId, waiting2);
+    }),
+    removePaste: (sessionId, blockIds) => ui.set((state) => {
+      const blocks2 = state.paste?.[sessionId] ?? [];
+      const kept = blocks2.filter((block) => !blockIds.includes(block.id));
+      return kept.length === blocks2.length ? state : pasteState(state, sessionId, kept);
+    }),
+    clearQuote: (token) => ui.set((state) => state.quote?.token === token ? { ...state, quote: null } : state),
+    setFlags: (id, flags) => after(call2("set-flags", { id, ...flags })),
+    saveSection,
+    reorderSections: (ids) => after(call2("section-order", { ids })),
+    deleteSection: (id) => after(call2("section-delete", { id })),
+    beginSectionRename: (id) => ui.set((state) => ({ ...state, renameSection: id })),
+    endSectionRename: () => ui.set((state) => state.renameSection ? { ...state, renameSection: null } : state),
+    deleteRoom: (id) => after(call2("delete-room", { id })),
+    openMenu: (menu) => {
+      ui.set((state) => ({ ...state, menu, palette: null }));
+    },
+    closeMenu: () => {
+      ui.set((state) => state.menu ? { ...state, menu: null } : state);
+    },
+    closeNewChat: () => {
+      ui.set((state) => state.newChat || state.newChatSection ? { ...state, newChat: null, newChatSection: null } : state);
+    },
+    closeExchange: () => {
+      ui.set((state) => state.exchange ? { ...state, exchange: null } : state);
+    },
+    closeOverlay: () => {
+      ui.set((state) => {
+        const keepPanel = Boolean(state.newChat || state.exchange || state.inbox);
+        return {
+          ...state,
+          newChat: null,
+          newChatSection: null,
+          exchange: null,
+          inbox: false,
+          details: keepPanel ? state.details : null,
+          ...keepPanel || state.rightPanel === void 0 ? {} : { rightPanel: null }
+        };
+      });
+    },
+    createBot: (payload) => after(call2("create-bot", payload)),
+    // The avatar library: photos the user imported once, kept by the host.
+    avatarLibrary: (options = {}) => call2("avatar-library", options),
+    importAvatars: (items) => call2("avatar-import", { items }),
+    deleteAvatar: (id) => call2("avatar-delete", { id }),
+    createRoom: (members, options = {}) => after(call2("create-room", { members, ...options })),
+    updateBot: (id, patch) => after(call2("update-bot", { id, ...patch })),
+    // Give up one wait the Bot has on a hand-off that will not come back.
+    abandonWork: (id) => after(call2("abandon-work", { id })),
+    resumeWork: (id) => after(call2("resume-work", { id })),
+    cancelWork: (id, reason) => after(call2("cancel-work", { id, ...reason ? { reason } : {} })),
+    resumeRoomPause: (roomId) => after(call2("resume-room-pause", { roomId })),
+    refreshModels: () => after(call2("models")).catch(() => {
+    }),
+    // The Agent presets of the profile: the directory the Agent preset picker shows.
+    presets: () => call2("presets"),
+    // One local agent's models: the first look starts its CLI, later ones read what it said.
+    agentModels: (route) => after(call2("local-agent-models", { route })).catch(() => {
+    }),
+    efforts: (ref) => call2("efforts", { ref }),
+    // Model providers and their API keys; DSH keeps them, and a key only travels to the host.
+    providers: () => call2("providers"),
+    chatgpt: () => call2("chatgpt"),
+    chatgptSignIn: (body) => call2("chatgpt-sign-in", body),
+    chatgptCancel: () => call2("chatgpt-cancel"),
+    chatgptSignOut: () => call2("chatgpt-sign-out"),
+    chatgptModels: () => call2("chatgpt-models"),
+    setProviderKey: (provider, value) => after(call2("provider-key", { provider, value })),
+    addProvider: (body) => after(call2("provider-add", body)),
+    providerModels: (body) => call2("provider-models", body),
+    providerDetail: (provider, options) => call2("provider-detail", { provider, ...options }),
+    saveProvider: (body) => after(call2("provider-save", body)),
+    removeProvider: (provider) => after(call2("provider-remove", { provider })),
+    // After a failed turn: the Bot answers the user's last unanswered message, which is never sent again.
+    resume: (botId) => after(call2("resume", { botId })),
+    // Escape hatch when continuous context overflow prevents auto-switching, or manual `/new-part`.
+    newPart: (botId, sessionId, options) => after(call2("new-part", {
+      botId,
+      ...sessionId ? { sessionId } : {},
+      ...options?.manual ? { manual: true } : {},
+      ...options?.clean ? { clean: true } : {}
+    })),
+    folders: () => call2("folders"),
+    folderPick: () => call2("folder-pick"),
+    folderList: (path2, options) => call2("folder-list", { path: path2 ?? "", ...options?.includeHidden ? { includeHidden: true } : {} }),
+    folderMkdir: (path2, name) => call2("folder-mkdir", { path: path2 ?? "", name: name ?? "" }),
+    openExternalUrl: (url) => {
+      const target = typeof url === "string" ? url.trim() : "";
+      if (!/^https?:\/\//i.test(target)) return;
+      if (typeof window !== "undefined" && typeof window.dsBotApp?.openExternal === "function") {
+        return window.dsBotApp.openExternal(target);
+      }
+      if (typeof window !== "undefined" && typeof window.open === "function") {
+        window.open(target, "_blank", "noopener,noreferrer");
+      }
+    },
+    setTeamWorkspace: (path2) => after(call2("team-workspace", { path: path2 })),
+    deleteBot: (id) => after(call2("delete-bot", { id })),
+    releasePrivate: (id) => after(call2("private-release", { id })),
+    duplicateBot: (id) => after(call2("duplicate-bot", { id })),
+    setPrefs: (prefs) => after(call2("set-prefs", prefs)),
+    // Background pictures and a chat's own background (docs/plans/2026-11-21-appearance.md).
+    addBackground: (image) => call2("background-add", { image }),
+    setChatBackground: (body) => after(call2("set-chat-background", body)),
+    setMain: (id, main = true, options = {}) => after(call2("set-main", { id, main, ...options })),
+    updateRoom: (id, patch) => after(call2("update-room", { id, ...patch })),
+    roomTodoCheck: (roomId, id, done) => after(call2("room-todo", { roomId, id, done })),
+    roomTodoRemove: (roomId, id) => after(call2("room-todo", { roomId, id, action: "remove" })),
+    roomTodoClear: (roomId) => after(call2("room-todo", { roomId, action: "clear" })),
+    send: (sessionId, text, options = {}) => after(call2("send", {
+      sessionId: partFor(sessionId),
+      text,
+      ...options.mode === "steer" || options.mode === "queue" ? { mode: options.mode } : {},
+      ...options.images?.length ? { images: options.images } : {},
+      ...options.files?.length ? { files: options.files } : {}
+    })),
+    stageImage: (mediaType, data, name, signal) => call2("stage-image", { mediaType, data, ...name ? { name } : {} }, signal),
+    stageFile: (name, data, mediaType, signal) => call2("stage-file", { name, data, ...mediaType ? { mediaType } : {} }, signal),
+    stopChat: (botId) => after(call2("stop-chat", { botId })),
+    answerQuestion: (sessionId, questionId, answer) => after(call2("answer-question", { sessionId: partFor(sessionId), questionId, answer })),
+    dismissQuestion: (sessionId) => after(call2("dismiss-question", { sessionId })),
+    answerView: (sessionId, viewId, action, values) => after(call2("view-reply", { sessionId: partFor(sessionId), viewId, action, values })),
+    dismissView: (sessionId) => after(call2("dismiss-view", { sessionId: partFor(sessionId) })),
+    deleteBtw: (sessionId, cardId) => after(call2("btw-delete", { sessionId, cardId })),
+    answerApproval: (id, choice) => after(call2("approval-answer", { id, choice })),
+    computerSetEnabled: (enabled) => after(call2("computer-set-enabled", { enabled })),
+    computerSetLevel: (botId, level) => after(call2("computer-set-level", { botId, level })),
+    computerRevokeApp: (botId, appKey) => after(call2("computer-revoke-app", { botId, appKey })),
+    computerProviderRetry: () => after(call2("computer-provider-retry", {})),
+    computerSystemStatus: () => call2("computer-system-status", {}),
+    computerPermission: (permission) => call2("computer-permission", { permission }),
+    computerStop: (botId, all = false) => after(call2("computer-stop", all ? { all: true } : { botId })),
+    computerTakeover: (botId) => after(call2("computer-takeover", { botId })),
+    computerHandback: (botId) => after(call2("computer-handback", { botId })),
+    computerAllowForeground: (botId) => call2("computer-allow-foreground", { botId }),
+    computerAppAnswer: (id, answer) => after(call2("computer-app-answer", { id, answer })),
+    computerHoldAnswer: (botId, { callId, outcome } = {}) => after(call2("computer-hold-answer", { botId, ...callId !== void 0 ? { callId } : {}, outcome })),
+    computerShot: (attachmentId) => call2("computer-shot", { attachmentId }),
+    computerUserActive: (idleSeconds) => call2("computer-user-active", { idleSeconds }),
+    stopMemberWork: (roomId, botId) => after(call2("stop-member-work", { roomId, botId })),
+    stopRoomWork: (roomId) => after(call2("stop-room-work", { roomId })),
+    goalDraft: (roomId, text) => after(call2("goal-draft", { roomId, text })),
+    goalControl: (roomId, goalId, action, stopWork) => after(call2("goal-control", { roomId, goalId, action, ...stopWork ? { stopWork: true } : {} })),
+    // The group task board: the user's note is kept on the task and posted to the
+    // group as a user message that calls its owner; cancelling is the panel's own.
+    taskNote: (roomId, id, text) => after(call2("task-note", { roomId, id, text })),
+    taskCancel: (roomId, id) => after(call2("task-cancel", { roomId, id })),
+    // The goal / approval island: `goalCompose` holds the room whose draft form is
+    // open, `goalOpen` the room whose goal panel is open, `approvalOpen` the room
+    // whose approval panel is open. Goal and approval panels stay mutually exclusive.
+    composeGoal: (roomId) => ui.set((state) => ({ ...state, goalCompose: roomId, goalOpen: roomId, approvalOpen: null, taskDeck: null })),
+    closeGoalCompose: () => ui.set((state) => state.goalCompose ? { ...state, goalCompose: null } : state),
+    toggleGoal: (roomId) => ui.set((state) => ({
+      ...state,
+      goalOpen: state.goalOpen === roomId ? null : roomId,
+      approvalOpen: state.goalOpen === roomId ? state.approvalOpen : null,
+      taskDeck: state.goalOpen === roomId ? state.taskDeck : null
+    })),
+    openGoal: (roomId) => ui.set((state) => ({ ...state, goalOpen: roomId, approvalOpen: null, taskDeck: null })),
+    closeGoal: () => ui.set((state) => state.goalOpen ? { ...state, goalOpen: null } : state),
+    toggleApproval: (roomId) => ui.set((state) => ({
+      ...state,
+      approvalOpen: state.approvalOpen === roomId ? null : roomId,
+      goalOpen: state.approvalOpen === roomId ? state.goalOpen : null,
+      goalCompose: state.approvalOpen === roomId ? state.goalCompose : null,
+      taskDeck: state.approvalOpen === roomId ? state.taskDeck : null
+    })),
+    openApproval: (roomId) => ui.set((state) => ({ ...state, approvalOpen: roomId, goalOpen: null, goalCompose: null, taskDeck: null })),
+    closeApproval: () => ui.set((state) => state.approvalOpen ? { ...state, approvalOpen: null } : state),
+    // Values go out in these requests and never come back in a response.
+    secretSet: (payload) => after(call2("secret-set", payload)),
+    secretAllow: (requestId) => after(call2("secret-allow", { requestId })),
+    secretCancel: (requestId) => after(call2("secret-cancel", { requestId })),
+    secretUpdate: (name, { scope, purpose } = {}) => after(call2("secret-update", { name, scope, purpose })),
+    secretDelete: (name) => after(call2("secret-delete", { name })),
+    secretUnlock: (passphrase) => after(call2("secret-unlock", { passphrase })),
+    secretEncrypt: (passphrase) => after(call2("secret-encrypt", { passphrase })),
+    secretDecrypt: (passphrase) => after(call2("secret-decrypt", { passphrase })),
+    secretRefreshExternal: (providerId, resolve2 = false) => after(call2("secret-refresh-external", { ...providerId ? { providerId } : {}, ...resolve2 ? { resolve: true } : {} })),
+    connectorConnect: (id, payload = {}) => after(call2("connector-connect", { id, ...payload })),
+    connectorDisconnect: (id) => after(call2("connector-disconnect", { id })),
+    connectorRetry: (id) => after(call2("connector-retry", { id })),
+    connectorSignInCode: (id, input) => after(call2("connector-sign-in-code", { id, input })),
+    connectorCancel: (id) => after(call2("connector-cancel", { id })),
+    connectorClient: (id, clientId, clientSecret) => after(call2("connector-client", { id, clientId, clientSecret })),
+    connectorSet: (id, patch) => after(call2("connector-set", { id, ...patch })),
+    connectorAdd: (spec) => after(call2("connector-add", spec)),
+    connectorRemove: (id) => after(call2("connector-remove", { id })),
+    connectorImportScan: () => call2("connector-import-scan", {}),
+    connectorImport: (items) => after(call2("connector-import", { items })),
+    connectorRequestCancel: (requestId) => after(call2("connector-request-cancel", { requestId })),
+    mailAccountAdd: (payload) => after(call2("mail-account-add", payload)),
+    mailAccountRemove: (id) => after(call2("mail-account-remove", { id })),
+    mailRuleSet: (payload) => after(call2("mail-rule-set", payload)),
+    mailSendAnswer: (requestId, choice, extra = {}) => after(call2("mail-send-answer", { requestId, choice, ...extra })),
+    mailSignInCode: (payload) => after(call2("mail-sign-in-code", payload)),
+    // DeepSeek's own document and speech services (api.deepseek.com/v1/tools/*), each
+    // off until enabled. The status answer names the credential ref, never its value.
+    deepseekServices: () => call2("deepseek-services"),
+    // absent keeps a field, null resets it; the full status comes back with the roster.
+    setDeepseekServices: (patch) => after(call2("deepseek-services-config", patch)),
+    // One short piece of speech; the caller queues and plays the WAV it gets back.
+    synthesizeSpeech: (body, signal) => call2("deepseek-synthesize", body, signal),
+    phoneSet: (settings) => after(call2("phone-set", settings)),
+    phonePair: () => after(call2("phone-pair")),
+    phonePairCancel: () => after(call2("phone-pair-cancel")),
+    phoneRemove: (id) => after(call2("phone-remove", { id })),
+    apiSet: (settings) => after(call2("api-set", settings)),
+    apiTokenCreate: (payload) => after(call2("api-token-create", payload)),
+    apiTokenUpdate: (keyId, patch) => after(call2("api-token-update", { keyId, ...patch })),
+    apiTokenRevoke: (keyId) => after(call2("api-token-revoke", { keyId })),
+    apiAudit: (options = {}) => after(call2("api-audit", options)),
+    apiAuditClear: () => call2("api-audit-clear", {}),
+    imAdd: (payload) => after(call2("im-add", payload)),
+    imUpdate: (id, patch) => after(call2("im-update", { id, ...patch })),
+    imRemove: (id) => after(call2("im-remove", { id })),
+    imPair: (id, senderId, allow) => after(call2("im-pair", { id, senderId, allow })),
+    imUnpair: (id, senderId) => after(call2("im-unpair", { id, senderId })),
+    imChat: (id, body) => after(call2("im-chat", { id, ...body })),
+    imRetry: (id) => after(call2("im-retry", { id })),
+    imLoginStart: (payload) => call2("im-login-start", payload),
+    imLoginWait: (payload) => call2("im-login-wait", payload),
+    saveCapability: (capability) => after(call2("capability-save", capability)),
+    deleteCapability: (name) => after(call2("capability-delete", { name })),
+    approveCapability: (name) => after(call2("capability-approve", { name })),
+    setBotCapability: (botId, name, attached, mode = "always") => after(call2("bot-capability", { botId, name, attached, mode })),
+    pluginsList: (refresh = false) => call2("plugins-list", { refresh }),
+    pluginsCatalogRefresh: () => call2("plugins-catalog-refresh", {}),
+    pluginsInstall: (body) => after(call2("plugins-install", body)),
+    pluginsToggle: (id, enabled) => after(call2("plugins-toggle", { id, enabled })),
+    pluginsRemove: (id) => after(call2("plugins-remove", { id })),
+    pluginsUpdate: (id, version) => after(call2("plugins-update", { id, ...version ? { version } : {} })),
+    pluginsConsent: (id) => after(call2("plugins-consent", { id })),
+    pluginsSlotSet: (slot, id) => after(call2("plugins-slot-set", { slot, id })),
+    pluginsBotToggle: (id, botId, enabled) => after(call2("plugins-bot-toggle", { id, botId, enabled })),
+    pluginsCustomSave: (body) => after(call2("plugins-custom-save", body)),
+    pluginsSourceSave: (body) => after(call2("plugins-source-save", body)),
+    pluginsSourceRemove: (id) => after(call2("plugins-source-remove", { id })),
+    pluginsRetry: () => after(call2("plugins-retry", {})),
+    schedules: () => call2("schedules"),
+    scheduleEnable: () => call2("schedule-enable"),
+    scheduleCreate: (task) => call2("schedule-create", task),
+    scheduleDelete: (sessionId, id) => call2("schedule-delete", { sessionId, id }),
+    schedulePause: (sessionId, id, active) => call2("schedule-pause", { sessionId, id, active }),
+    exchange: (a, b2) => call2("exchange", { a, b: b2 }).catch(() => []),
+    exchangeText: (id, a, b2) => call2("exchange-text", { id, ...a !== void 0 && b2 !== void 0 ? { a, b: b2 } : {} }).catch(() => void 0),
+    fileText: (file) => call2("file-text", { file }).catch(() => void 0),
+    roomProgress: (roomId) => call2("room-progress", { roomId }).catch(() => []),
+    groupRows: (roomId, from, to, anchor) => call2("group-rows", { roomId, from, ...to === void 0 ? {} : { to }, ...anchor === void 0 ? {} : { anchor } }).catch(() => null),
+    groupRelayReplies: (sessionId, preview) => call2("group-relay-replies", { sessionId, preview }).catch(() => null),
+    earlier: (sessionId, cursor, deliverables = false) => call2("earlier", { sessionId, cursor: cursor ?? null, ...deliverables ? { deliverables: true } : {} }),
+    // Hours come back in this browser's time zone, so days start at local midnight.
+    usage: () => call2("usage", { timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }),
+    // The details panel's status line: turns, speed, cache hits and context for one Bot.
+    runStats: (botId) => call2("run-stats", { botId }),
+    // `summarize` starts a summary when the entries changed; `regenerate` always does.
+    memoryView: (id, flags = {}) => call2("memory-view", { ...memoryOf(id), ...flags }),
+    memoryAsk: (id, text) => call2("memory-ask", { ...memoryOf(id), text }),
+    memoryLayer: (id, entry, always) => call2("memory-layer", { ...memoryOf(id), topic: entry.topic, text: entry.text, always }),
+    memoryMove: (id, entry, to) => call2("memory-move", { ...memoryOf(id), scope: entry.scope, topic: entry.topic, text: entry.text, to }),
+    memoryTidyUndo: (id, scope, batch) => call2("memory-tidy-undo", { ...memoryOf(id), scope, batch }),
+    memoryPin: (id, entry, pin) => call2("memory-pin", { ...memoryOf(id), scope: entry.scope, topic: entry.topic, text: entry.text, pin }),
+    memoryForget: (id, entry) => call2("memory-forget", { ...memoryOf(id), scope: entry.scope, topic: entry.topic, text: entry.text }),
+    memoryHistory: (id, before) => call2("memory-history", { ...memoryOf(id), ...before === void 0 ? {} : { before } }),
+    memoryRestore: (id, rowId) => call2("memory-restore", { ...memoryOf(id), id: rowId }),
+    diagnostics: (payload) => call2("diagnostics", payload),
+    diagnosticsLog: () => call2("diagnostics-log"),
+    diagnosticsClear: () => call2("diagnostics-clear"),
+    telemetryStatus: () => call2("telemetry-status"),
+    telemetryUpdate: (patch) => after(call2("telemetry-update", patch)),
+    telemetryResetId: () => call2("telemetry-reset-id"),
+    telemetryClearLog: () => call2("telemetry-clear-log"),
+    telemetryClientError: (payload) => call2("telemetry-client-error", payload).catch(() => {
+    }),
+    repoStars: () => call2("repo-stars"),
+    // A failed action away from any form (a menu, the palette) shows as a toast.
+    reportError: (error, where = "action") => {
+      noteClientError(where, error);
+      ui.set((state) => ({ ...state, toast: { text: error?.message ?? String(error), token: Date.now() } }));
+    },
+    // A message with no failure behind it (a review that expired, a window without the
+    // column): a toast, but not in the client-error log.
+    notice: (text) => ui.set((state) => ({ ...state, toast: { text, token: Date.now() } })),
+    dismissToast: (token) => ui.set((state) => state.toast && (token === void 0 || state.toast.token === token) ? { ...state, toast: null } : state),
+    noteTurnTime: (sessionId, turn, key, time) => {
+      if (sessionId === void 0 || !Number.isFinite(turn) || !Number.isFinite(time)) return;
+      turnClock.set((state) => {
+        const turns2 = state[sessionId] ?? {};
+        const entry = turns2[turn] ?? {};
+        const next = key === "first" && entry.first !== void 0 ? Math.min(entry.first, time) : time;
+        if (entry[key] === next) return state;
+        return setTurnClock(state, sessionId, { ...turns2, [turn]: { ...entry, [key]: next } });
+      });
+    },
+    noteTurnPeer: (sessionId, turn, peerId) => {
+      if (sessionId === void 0 || !Number.isFinite(turn)) return;
+      turnClock.set((state) => {
+        const turns2 = state[sessionId] ?? {};
+        const entry = turns2[turn] ?? {};
+        if (entry.peer === peerId) return state;
+        return setTurnClock(state, sessionId, { ...turns2, [turn]: { ...entry, peer: peerId } });
+      });
+    },
+    noteLive: (sessionId, id, entry) => {
+      if (sessionId === void 0) return;
+      live.set((state) => {
+        const own = state[sessionId] ?? {};
+        const prev = own[id];
+        if (entry === null ? prev === void 0 : prev !== void 0 && JSON.stringify({ ...prev, at: 0 }) === JSON.stringify({ ...entry, at: 0 })) return state;
+        const next = { ...own };
+        if (entry === null) delete next[id];
+        else next[id] = { ...entry, at: prev?.at ?? Date.now() };
+        return { ...state, [sessionId]: next };
+      });
+    },
+    noteCards: (sessionId, callIds, delta) => {
+      if (sessionId !== void 0) cards.set((state) => countCards(state, sessionId, callIds, delta));
+    },
+    noteHeldCard: (sessionId, kind, requestId, delta) => {
+      if (sessionId !== void 0) heldCards.set((state) => countCards(state, sessionId, [heldCardKey(kind, requestId)], delta));
+    },
+    readQuestionDraft: (kind, id, subId) => questionDrafts?.readDraft(kind, id, subId) ?? "",
+    noteQuestionDraft: (entry) => {
+      if (!questionDrafts) return;
+      const chatId = entry.chatId ?? chatOfSession(roster?.getSnapshot?.(), entry.sessionId)?.id ?? null;
+      questionDrafts.noteDraft({ ...entry, chatId });
+    },
+    beginQuestionSettle: (kind, id, outcome) => questionDrafts?.beginSettle(kind, id, outcome),
+    finishQuestionSettle: (kind, id, succeeded) => questionDrafts?.finishSettle(kind, id, succeeded),
+    consumeRescuedDraft: (chatId, sessionId, taken) => questionDrafts?.consumeRescue(chatId, sessionId, taken),
+    clearLive: (sessionId) => live.set((state) => {
+      if (!state[sessionId]) return state;
+      const next = { ...state };
+      delete next[sessionId];
+      return next;
+    })
+  };
+}
+function createStoreActions({ store, clearPanelYieldOnToggle = false }) {
+  return {
+    surfaceMode: () => store.surface.getSnapshot().mode,
+    setSidebarPref: (pref) => store.setSidebarPref(pref),
+    setSidebarWidth: (width) => store.setSidebarWidth(width),
+    toggleLeftHidden: () => store.toggleLeftHidden({ clearPanelYield: clearPanelYieldOnToggle }),
+    setLeftDrawer: (on) => store.setLeftDrawer(on),
+    setPanelYield: (on) => store.setPanelYield(on),
+    markUnread: (id) => store.writeUnread(id, true),
+    clearUnread: (id) => store.writeUnread(id, false),
+    beginVisit: (id) => store.beginVisit(id),
+    endVisit: (id) => store.endVisit(id),
+    toggleReaction: (key, index, emoji, legacyKeys2) => store.toggleReaction(key, index, emoji, legacyKeys2),
+    migrateReactions: (key, legacyKeys2) => store.migrateReactions(key, legacyKeys2)
+  };
+}
+function createNavigationActions({
+  call: call2,
+  after,
+  pull,
+  store,
+  onRetry,
+  onRecovered,
+  onMissingAfterRecover,
+  onLand,
+  shouldAbortLand = null,
+  canLandTarget = null,
+  reportError: reportError2
+}) {
+  const { roster, partFor } = store;
+  let seq = 0;
+  const recovering = /* @__PURE__ */ new Set();
+  const bumpNavSeq = () => {
+    seq += 1;
+    return seq;
+  };
+  const currentOfLast = (snap, last) => {
+    if (!last) return void 0;
+    const bot = last.kind === "room" ? void 0 : snap.byId?.[last.botId ?? last.id];
+    if (bot !== void 0) return currentPart(bot);
+    const room2 = snap.roomsById?.[last.roomId ?? last.id];
+    return room2 === void 0 ? void 0 : room2.sessionId ?? room2.id;
+  };
+  return {
+    bumpNavSeq,
+    actions: {
+      navSeq: () => seq,
+      retryOpening: (target) => {
+        if (!target) return;
+        onRetry(target);
+      },
+      recoverOpening: async (botId) => {
+        if (!botId || recovering.has(botId)) return;
+        recovering.add(botId);
+        const mySeq = ++seq;
+        try {
+          await after(call2("recover-session", { botId }));
+          if (mySeq !== seq) return;
+          const bot = roster.getSnapshot().byId?.[botId];
+          if (bot === void 0) {
+            onMissingAfterRecover?.();
+            return;
+          }
+          onRecovered(currentPart(bot));
+        } catch (error) {
+          reportError2?.(error, "reopen-session");
+        } finally {
+          recovering.delete(botId);
+        }
+      },
+      landOn: async (id, last, expectedSeq) => {
+        if (expectedSeq !== void 0 && expectedSeq !== seq) return;
+        const mySeq = ++seq;
+        if (!last && !shouldAbortLand) {
+          const target2 = partFor(id);
+          if (target2 && (!canLandTarget || canLandTarget(target2, last))) onLand(target2);
+          return;
+        }
+        let moved = currentOfLast(roster.getSnapshot(), last);
+        if (last && (moved === void 0 || moved === last.sessionId)) {
+          await pull().catch(() => {
+          });
+          if (mySeq !== seq) return;
+          moved = currentOfLast(roster.getSnapshot(), last);
+        }
+        if (mySeq !== seq) return;
+        if (shouldAbortLand?.(last)) return;
+        const target = moved !== void 0 && moved !== last?.sessionId ? moved : partFor(id);
+        if (!target) return;
+        if (canLandTarget && !canLandTarget(target, last)) return;
+        onLand(target);
+      }
+    }
+  };
+}
+function createUpdateController({
+  call: call2,
+  update,
+  getAppUpdates = () => globalThis.dshDesktop?.protocolVersion === 1 ? globalThis.dshDesktop.updates ?? null : null,
+  getOwnAppUpdates = () => globalThis.dsBotApp?.updates ?? null
+}) {
+  const mergeUpdate = (value) => {
+    if (!value || typeof value !== "object") return;
+    update.set((previous) => ({ ...previous, ...value, app: previous.app, ownApp: previous.ownApp }));
+  };
+  let wakeUpdate = () => {
+  };
+  let scheduleUpdate = () => {
+  };
+  let activeRun = 0;
+  let activeStop = null;
+  const start = () => {
+    activeStop?.();
+    const run2 = ++activeRun;
+    let stopped = false;
+    let updateTimer;
+    const nextDelay = (value) => value?.phase === "installing" || value?.dsh?.phase === "installing" ? 2e3 : 60 * 6e4;
+    const arm = (value) => {
+      clearTimeout(updateTimer);
+      if (!stopped) updateTimer = setTimeout(() => {
+        void pollUpdate();
+      }, nextDelay(value));
+    };
+    const pollUpdate = async () => {
+      clearTimeout(updateTimer);
+      if (stopped) return;
+      const value = await call2("update-check", { fresh: false }).catch(() => null);
+      if (stopped) return;
+      mergeUpdate(value);
+      arm(value);
+    };
+    wakeUpdate = () => {
+      void pollUpdate();
+    };
+    scheduleUpdate = arm;
+    void pollUpdate();
+    let unsubscribeApp = null;
+    const appUpdates = getAppUpdates();
+    if (appUpdates?.status && appUpdates.subscribe) {
+      const takeApp = (app) => {
+        if (!stopped && app) update.set((previous) => ({ ...previous, app }));
+      };
+      void Promise.resolve(appUpdates.status()).then(takeApp, () => {
+      });
+      unsubscribeApp = appUpdates.subscribe(takeApp);
+    }
+    let unsubscribeOwn = null;
+    const ownAppUpdates = getOwnAppUpdates();
+    if (ownAppUpdates?.state && ownAppUpdates.subscribe) {
+      const takeOwn = (ownApp) => {
+        if (!stopped && ownApp) update.set((previous) => ({ ...previous, ownApp }));
+      };
+      void Promise.resolve(ownAppUpdates.state()).then(takeOwn, () => {
+      });
+      unsubscribeOwn = ownAppUpdates.subscribe(takeOwn);
+    }
+    const stop = () => {
+      if (stopped) return;
+      stopped = true;
+      clearTimeout(updateTimer);
+      if (activeRun === run2) {
+        activeStop = null;
+        wakeUpdate = () => {
+        };
+        scheduleUpdate = () => {
+        };
+      }
+      unsubscribeApp?.();
+      unsubscribeOwn?.();
+    };
+    activeStop = stop;
+    return stop;
+  };
+  const actions = {
+    checkUpdate: async () => {
+      const value = await call2("update-check", { fresh: true });
+      mergeUpdate(value);
+      scheduleUpdate(value);
+    },
+    installUpdate: async () => {
+      const value = await call2("update-install");
+      mergeUpdate(value);
+      wakeUpdate();
+    },
+    installDshUpdate: async () => {
+      const dsh = await call2("dsh-update-install");
+      update.set((previous) => ({ ...previous, dsh }));
+      wakeUpdate();
+    },
+    openAppUpdates: async (verified) => {
+      const appUpdates = getAppUpdates();
+      if (!appUpdates?.status) return;
+      const app = await appUpdates.status();
+      if (app) update.set((previous) => ({ ...previous, app }));
+      if (sameVersion(app?.version, verified)) await appUpdates.open?.();
+    },
+    checkOwnApp: async () => {
+      await getOwnAppUpdates()?.check?.();
+    },
+    installOwnApp: async () => {
+      await getOwnAppUpdates()?.install?.();
+    },
+    openOwnApp: async () => {
+      await getOwnAppUpdates()?.open?.();
+    },
+    downloadOwnApp: async () => {
+      await getOwnAppUpdates()?.download?.();
+    },
+    setOwnAppAutoUpdate: async (enabled) => {
+      await getOwnAppUpdates()?.setAutoUpdate?.(enabled === true);
+    }
+  };
+  return { actions, start };
+}
+function createBrowserController({
+  call: call2,
+  store,
+  bridge: bridge3 = (globalThis.dshDesktop?.protocolVersion === 1 ? globalThis.dshDesktop.browser : globalThis.dsBotApp?.browser) ?? null,
+  resolveOwner = null,
+  extraRetainIds = () => [],
+  yieldBrowser = () => true,
+  onTabsEmptied = null,
+  reconcileUi = null,
+  onClosePanel = null
+}) {
+  const { roster, ui } = store;
+  const hasBrowser = Boolean(bridge3);
+  const browserHolds = createSource({});
+  const browserPages = createSource({});
+  const browserTabs = createSource({});
+  let currentBrowsers = null;
+  let detachMirrors = null;
+  let activeRun = 0;
+  let activeStop = null;
+  const detachCurrent = () => {
+    detachMirrors?.();
+    detachMirrors = null;
+  };
+  const ensureBrowsers = () => {
+    if (!bridge3) return null;
+    if (currentBrowsers) return currentBrowsers;
+    const next = createBotBrowsers({ bridge: bridge3, createSource });
+    currentBrowsers = next;
+    browserTabs.set(next.tabs.getSnapshot());
+    browserPages.set(next.pages.getSnapshot());
+    const existingHolds = browserHolds.getSnapshot();
+    if (existingHolds && Object.keys(existingHolds).length > 0) next.setHolds(existingHolds);
+    else browserHolds.set(next.holds.getSnapshot());
+    const offTabs = next.tabs.subscribe(() => {
+      if (currentBrowsers === next) browserTabs.set(next.tabs.getSnapshot());
+    });
+    const offPages = next.pages.subscribe(() => {
+      if (currentBrowsers === next) browserPages.set(next.pages.getSnapshot());
+    });
+    const offHolds = next.holds.subscribe(() => {
+      if (currentBrowsers === next) browserHolds.set(next.holds.getSnapshot());
+    });
+    detachMirrors = () => {
+      offTabs();
+      offPages();
+      offHolds();
+    };
+    return next;
+  };
+  if (hasBrowser) ensureBrowsers();
+  const defaultResolveOwner = (id) => {
+    const bot = id ? roster.getSnapshot().byId?.[id] : void 0;
+    return bot ? { ownerId: bot.id, detailsId: id, isClassic: false } : null;
+  };
+  const ownerOf = resolveOwner ?? defaultResolveOwner;
+  const actions = {};
+  if (hasBrowser) {
+    Object.assign(actions, {
+      openBrowser: (id) => {
+        const target = ownerOf(id);
+        const inst = ensureBrowsers();
+        if (!target || !inst) return;
+        inst.ensureTabs(target.ownerId);
+        if (inst.tabs.getSnapshot()[target.ownerId]?.active == null) inst.openTab(target.ownerId);
+        ui.set((state) => ({
+          ...state,
+          inbox: false,
+          details: target.detailsId,
+          view: "browser",
+          renaming: false,
+          tab: null,
+          panelYield: yieldBrowser(state)
+        }));
+      },
+      toggleBrowser: (id) => {
+        const snap = roster.getSnapshot();
+        if (snap.browser === false) return;
+        const target = ownerOf(id);
+        if (!target) return;
+        const state = ui.getSnapshot();
+        const sameOwner = target.isClassic ? !snap.byId?.[state.details] && !snap.roomsById?.[state.details] : (snap.byId?.[state.details]?.id ?? state.details) === target.ownerId;
+        if (state.details && state.view === "browser" && sameOwner) {
+          onClosePanel?.();
+          return;
+        }
+        actions.openBrowser(target.toggleId ?? target.ownerId);
+      },
+      browserNewTab: (id) => {
+        const target = ownerOf(id);
+        const inst = ensureBrowsers();
+        if (!target || !inst) return null;
+        inst.ensureTabs(target.ownerId);
+        const tabId = inst.openTab(target.ownerId);
+        ui.set((state) => ({
+          ...state,
+          inbox: false,
+          details: target.detailsId,
+          view: "browser",
+          renaming: false,
+          tab: null,
+          panelYield: yieldBrowser(state)
+        }));
+        return tabId;
+      },
+      browserPick: (id, tabId) => {
+        const target = ownerOf(id);
+        const inst = ensureBrowsers();
+        if (!target || !inst) return;
+        inst.activate(target.ownerId, tabId);
+        ui.set((state) => ({
+          ...state,
+          inbox: false,
+          details: target.detailsId,
+          view: "browser",
+          renaming: false,
+          tab: null,
+          panelYield: yieldBrowser(state)
+        }));
+      },
+      browserEnsure: (botId) => ensureBrowsers()?.ensureTabs(botId),
+      browserCloseTab: onTabsEmptied ? async (botId, tabId) => {
+        const inst = ensureBrowsers();
+        if (!inst) return;
+        await inst.closeTab(botId, tabId);
+        const remaining = inst.tabs.getSnapshot()[botId];
+        if (remaining && remaining.ids.length > 0) return;
+        onTabsEmptied(botId);
+      } : (botId, tabId) => ensureBrowsers()?.closeTab(botId, tabId),
+      browserActivate: (botId, tabId) => ensureBrowsers()?.activate(botId, tabId),
+      browserShow: (tabId, box) => ensureBrowsers()?.show(tabId, box),
+      browserNavigate: (tabId, input) => ensureBrowsers()?.navigate(tabId, input),
+      browserCommand: (tabId, name) => ensureBrowsers()?.command(tabId, name),
+      browserFocus: (tabId) => ensureBrowsers()?.focus(tabId),
+      browserTakeover: bridge3.views ? async (botId) => {
+        const result = await call2("browser-takeover", { botId });
+        await bridge3.views.hold(botId, true);
+        return result;
+      } : void 0,
+      browserStop: bridge3.views ? async (botId) => {
+        const result = await call2("browser-stop", { botId });
+        await bridge3.views.hold(botId, true);
+        return result;
+      } : void 0,
+      // `answer` is a handoff card's { callId, outcome }; the panel's Give back sends none.
+      browserGiveBack: bridge3.views ? async (botId, answer = {}) => {
+        const result = await call2("browser-give-back", { botId, ...answer });
+        await bridge3.views.hold(botId, false);
+        return result;
+      } : void 0,
+      // Cookie imports, only where the bridge offers them (the desktop app): an installed
+      // browser profile, a file, or pasted cookies/cURL is previewed, then applied into
+      // the Bot's storage key.
+      browserImport: typeof bridge3.importSources === "function" ? {
+        sources: () => bridge3.importSources(),
+        probe: typeof bridge3.importProbe === "function" ? (source) => bridge3.importProbe(source) : null,
+        pick: () => bridge3.importPick(),
+        paste: typeof bridge3.importPaste === "function" ? (text, defaultUrl) => bridge3.importPaste(text, defaultUrl) : null,
+        launch: typeof bridge3.importLaunch === "function" ? (source) => bridge3.importLaunch(source) : null,
+        openPermission: typeof bridge3.importOpenPermission === "function" ? () => bridge3.importOpenPermission() : null,
+        live: (source, close, requestId) => bridge3.importLive(source, close, requestId),
+        apply: (botId, pending, options) => bridge3.importApply(
+          Array.isArray(botId) ? botId.map((id) => `bot:${id}`) : `bot:${botId}`,
+          pending,
+          options
+        ),
+        cancel: (pending) => bridge3.importCancel(pending)
+      } : null
+    });
+  }
+  const start = () => {
+    if (!hasBrowser) return () => {
+    };
+    activeStop?.();
+    const run2 = ++activeRun;
+    const inst = ensureBrowsers();
+    let stopped = false;
+    let stopReads = null;
+    const sync = () => {
+      if (stopped) return;
+      const snapshot = roster.getSnapshot();
+      if (!snapshot.ready) return;
+      const on = snapshot.browser === true;
+      if (on && !stopReads) stopReads = serveBrowserReads({ browsers: inst, post: call2 });
+      if (!on && stopReads) {
+        stopReads();
+        stopReads = null;
+      }
+      const retainIds = [...snapshot.bots.map((bot) => bot.id), ...extraRetainIds()];
+      void Promise.resolve(inst.retain(retainIds)).catch(() => {
+      });
+      if (reconcileUi) {
+        reconcileUi(snapshot, on);
+      } else {
+        ui.set((state) => state.details && state.view === "browser" && (!on || !snapshot.byId[state.details]) ? { ...state, view: "details" } : state);
+      }
+    };
+    sync();
+    const offRoster = roster.subscribe(sync);
+    const stop = () => {
+      if (stopped) return;
+      stopped = true;
+      offRoster();
+      stopReads?.();
+      stopReads = null;
+      if (activeRun === run2) {
+        activeStop = null;
+        if (currentBrowsers === inst) {
+          currentBrowsers = null;
+          detachCurrent();
+        }
+        inst.dispose();
+      }
+    };
+    activeStop = stop;
+    return stop;
+  };
+  return {
+    get browsers() {
+      return currentBrowsers;
+    },
+    hasBrowser,
+    browserHolds,
+    browserPages,
+    browserTabs,
+    actions,
+    start
+  };
+}
+function startComputerBridge({
+  call: call2,
+  store,
+  onStop,
+  onAllowForeground,
+  appComputer = globalThis.dsBotApp
+}) {
+  if (!appComputer) return () => {
+  };
+  const { roster, computer } = store;
+  let stopped = false;
+  const cleanups = [];
+  if (typeof appComputer.computer === "function") {
+    const nameOf2 = (id) => roster.getSnapshot().byId[id]?.name ?? t("a Bot");
+    const syncComputer = () => {
+      if (stopped) return;
+      const live = computer.getSnapshot();
+      const look = (id) => lookOf(roster.getSnapshot().byId[id]);
+      const rows2 = (live.leases ?? []).map((entry) => ({
+        botId: entry.botId,
+        name: nameOf2(entry.botId),
+        app: entry.kind === "foreground" ? t("In the foreground") : entry.appName,
+        label: entry.kind === "foreground" ? t("{name} · foreground", { name: nameOf2(entry.botId) }) : `${nameOf2(entry.botId)} · ${entry.appName}`,
+        color: look(entry.botId).color,
+        avatar: look(entry.botId).image
+      }));
+      for (const [botId, entry] of Object.entries(live.bots ?? {})) {
+        if (entry.waitingFor === "user-idle") {
+          rows2.push({
+            botId,
+            waiting: true,
+            name: nameOf2(botId),
+            app: t("waits for the computer"),
+            label: t("{name} waits for the computer", { name: nameOf2(botId) }),
+            color: look(botId).color,
+            avatar: look(botId).image
+          });
+        }
+      }
+      appComputer.computer({
+        rows: rows2,
+        labels: { stop: t("Stop"), stopAll: t("Stop all"), letGo: t("Let it continue") }
+      });
+    };
+    syncComputer();
+    cleanups.push(computer.subscribe(syncComputer));
+    cleanups.push(roster.subscribe(() => {
+      const live = computer.getSnapshot();
+      if ((live.leases?.length ?? 0) > 0 || Object.values(live.bots ?? {}).some((entry) => entry?.waitingFor === "user-idle")) {
+        syncComputer();
+      }
+    }));
+  }
+  if (typeof appComputer.computerCursor === "function") {
+    let pollAbort = null;
+    let wakeEnabled = null;
+    let cancelPause = null;
+    const abortPoll = () => {
+      if (pollAbort) {
+        const ctrl = pollAbort;
+        pollAbort = null;
+        ctrl.abort();
+      }
+    };
+    const waitEnabled = () => new Promise((resolve2) => {
+      if (stopped || roster.getSnapshot().computer?.enabled === true) {
+        resolve2();
+        return;
+      }
+      wakeEnabled = resolve2;
+    });
+    const pause = (ms) => new Promise((resolve2) => {
+      if (stopped) {
+        resolve2();
+        return;
+      }
+      const delay = setTimeout(() => {
+        if (cancelPause === cancel) cancelPause = null;
+        resolve2();
+      }, ms);
+      const cancel = () => {
+        clearTimeout(delay);
+        if (cancelPause === cancel) cancelPause = null;
+        resolve2();
+      };
+      cancelPause = cancel;
+    });
+    const notifyEnabled = () => {
+      if (wakeEnabled) {
+        const fn = wakeEnabled;
+        wakeEnabled = null;
+        fn();
+      }
+    };
+    const offCursorRoster = roster.subscribe(() => {
+      if (roster.getSnapshot().computer?.enabled === true) notifyEnabled();
+      else abortPoll();
+    });
+    const runCursor = async () => {
+      let after = 0;
+      while (!stopped) {
+        if (roster.getSnapshot().computer?.enabled !== true) {
+          await waitEnabled();
+          continue;
+        }
+        const ctrl = typeof AbortController === "function" ? new AbortController() : null;
+        pollAbort = ctrl;
+        try {
+          const reply = await call2("computer-cursor-wait", { after }, ctrl?.signal);
+          if (pollAbort === ctrl) pollAbort = null;
+          if (stopped || ctrl?.signal?.aborted) continue;
+          for (const event of reply?.events ?? []) {
+            if (Number.isFinite(event.seq) && event.seq > after) after = event.seq;
+            if (Number.isFinite(event.t) && Number.isFinite(reply?.now) && reply.now - event.t > 3e3) continue;
+            const botLook = lookOf(roster.getSnapshot().byId[event.botId]);
+            appComputer.computerCursor({ ...event, color: botLook.color, avatar: botLook.image });
+          }
+        } catch {
+          if (pollAbort === ctrl) pollAbort = null;
+          if (stopped || ctrl?.signal?.aborted) continue;
+          if (roster.getSnapshot().computer?.enabled === true) await pause(2e3);
+        }
+      }
+    };
+    void runCursor();
+    cleanups.push(() => {
+      abortPoll();
+      offCursorRoster();
+      notifyEnabled();
+      cancelPause?.();
+    });
+  }
+  if (typeof appComputer.idleSeconds === "function") {
+    let idleTimer = 0;
+    const pushIdle = () => {
+      if (stopped) return;
+      const current2 = roster.getSnapshot();
+      if (current2.computer?.enabled !== true) return;
+      if (!needsIdleSample(computer.getSnapshot(), current2.computer)) return;
+      void Promise.resolve(appComputer.idleSeconds()).then((idle) => {
+        if (!stopped && Number.isFinite(idle)) call2("computer-user-active", { idleSeconds: idle }).catch(() => {
+        });
+      }).catch(() => {
+      });
+    };
+    const syncIdle = () => {
+      const enabled = roster.getSnapshot().computer?.enabled === true;
+      if (enabled && !idleTimer) idleTimer = setInterval(pushIdle, 2e3);
+      else if (!enabled && idleTimer) {
+        clearInterval(idleTimer);
+        idleTimer = 0;
+      }
+    };
+    syncIdle();
+    const offIdleRoster = roster.subscribe(syncIdle);
+    cleanups.push(() => {
+      offIdleRoster();
+      if (idleTimer) clearInterval(idleTimer);
+    });
+  }
+  if (typeof appComputer.onComputerAction === "function") {
+    const offAction = appComputer.onComputerAction(({ kind, botId }) => {
+      if (kind === "stop") void onStop?.(botId, false);
+      else if (kind === "stopall") void onStop?.(null, true);
+      else if (kind === "letgo") void onAllowForeground?.(botId);
+    });
+    if (typeof offAction === "function") cleanups.push(offAction);
+  }
+  return () => {
+    stopped = true;
+    for (const cleanup of cleanups) cleanup();
+  };
+}
+
+// src/client/team-actions.js
+function teamActions2({ call: call2, after, partFor, roster, ui, live, cards, heldCards, turnClock, panelFolded, foldWrites }) {
+  const memoryOf = (id) => roster.getSnapshot().roomsById[id] ? { roomId: id } : { botId: id };
+  const sectionSaves = /* @__PURE__ */ new Map();
+  const foldState = foldWrites ?? sectionFoldWrites();
+  const saveSection = async (payload) => {
+    const { id, collapsed } = payload;
+    if (typeof id !== "string" || !id || typeof collapsed !== "boolean" || Object.keys(payload).some((key) => key !== "id" && key !== "collapsed")) {
+      return after(call2("section-save", payload));
+    }
+    const previous = sectionSaves.get(id);
+    const save = async () => {
+      const reply = await call2("section-save", { ...payload, withRevision: true });
+      const { section: saved, revision } = reply;
+      if (!Number.isSafeInteger(revision)) return after(Promise.resolve(reply));
+      if (!saved) return saved;
+      roster.set((state) => {
+        if (state.revision >= revision) return state;
+        foldState?.note(id, saved.collapsed, revision);
+        const section = state.sections?.find((section2) => section2.id === id);
+        if (!section || Boolean(section.collapsed) === Boolean(saved.collapsed)) return state;
+        return { ...state, sections: state.sections.map((entry) => entry === section ? { ...entry, collapsed: saved.collapsed } : entry) };
+      });
+      return saved;
+    };
+    const pending = previous ? previous.then(save, save) : Promise.resolve().then(save);
+    sectionSaves.set(id, pending);
+    ui.set((state) => ({ ...state, sectionFolds: { ...state.sectionFolds, [id]: collapsed } }));
+    try {
+      return await pending;
+    } finally {
+      if (sectionSaves.get(id) === pending) {
+        sectionSaves.delete(id);
+        ui.set((state) => {
+          const sectionFolds = { ...state.sectionFolds };
+          delete sectionFolds[id];
+          return { ...state, sectionFolds };
+        });
+      }
+    }
+  };
   let pastes = 0;
   const pasteState = (state, sessionId, blocks2) => ({ ...state, paste: { ...state.paste, [sessionId]: blocks2 } });
   const yieldTo = (state, view) => state.panelYield === true || panelFolded?.(view) === true;
@@ -27015,6 +34048,7 @@ function teamActions({ call: call2, after, partFor, roster, ui, live, cards, hel
     }),
     clearQuote: (token) => ui.set((state) => state.quote?.token === token ? { ...state, quote: null } : state),
     setFlags: (id, flags) => after(call2("set-flags", { id, ...flags })),
+    saveSection,
     deleteRoom: (id) => after(call2("delete-room", { id })),
     openMenu: (menu) => {
       ui.set((state) => ({ ...state, menu, palette: null }));
@@ -27048,6 +34082,11 @@ function teamActions({ call: call2, after, partFor, roster, ui, live, cards, hel
     efforts: (ref) => call2("efforts", { ref }),
     // Model providers and their API keys; DSH keeps them, and a key only travels to the host.
     providers: () => call2("providers"),
+    chatgpt: () => call2("chatgpt"),
+    chatgptSignIn: (body) => call2("chatgpt-sign-in", body),
+    chatgptCancel: () => call2("chatgpt-cancel"),
+    chatgptSignOut: () => call2("chatgpt-sign-out"),
+    chatgptModels: () => call2("chatgpt-models"),
     setProviderKey: (provider, value) => after(call2("provider-key", { provider, value })),
     addProvider: (body) => after(call2("provider-add", body)),
     providerModels: (body) => call2("provider-models", body),
@@ -27863,556 +34902,13 @@ function writeSkinSurfaceVars(doc, read) {
   };
 }
 
-// src/shared/mentions.js
-var ALL_WORDS = ["all", "everyone", "所有人", "全体"];
-var USER_NAMES = ["user", "you"];
-var speakerOf = (line) => line.botId !== void 0 && USER_NAMES.includes(String(line.who ?? "").trim().toLowerCase()) ? `Bot "${line.who}"` : line.who;
-var NAME_GOES_ON = /^(?:[a-z0-9_\-/\\]|\.[a-z0-9_-])/i;
-var ADDRESS_BEFORE = /[a-z0-9_./]/i;
-var LITERAL = /```[\s\S]*?(?:```|$)|`[^`\n]*`|\[[^\]\n]*\]\([^)\s]*(?:\s+(?:"[^"\n]*"|'[^'\n]*'))?\)/g;
-var fitsAt = (text, at2, word) => text.slice(at2, at2 + word.length).toLowerCase() === word.toLowerCase() && !NAME_GOES_ON.test(text.slice(at2 + word.length));
-var overlaps = (spans, start, end) => spans.some((span) => start < span.end && span.start < end);
-function nameProblem(name) {
-  const text = String(name ?? "").trim();
-  if (text === "") return "A Bot needs a name";
-  if (/[@`\r\n]/.test(text)) return "A Bot name cannot contain @, ` or a line break";
-  if (ALL_WORDS.includes(text.toLowerCase())) return `"${text}" calls everyone in a group, so it cannot be a Bot name`;
-  if (USER_NAMES.includes(text.toLowerCase())) return `"${text}" stands for the user in a chat, so it cannot be a Bot name`;
-  return void 0;
-}
-function referenceSpans(text, labels2 = []) {
-  const spans = [];
-  for (const label of [...labels2].sort((a, b2) => b2.length - a.length)) {
-    const mention = `@${label}`;
-    for (let at2 = text.indexOf(mention); at2 !== -1; at2 = text.indexOf(mention, at2 + 1)) {
-      const end = at2 + mention.length;
-      if (at2 > 0 && ADDRESS_BEFORE.test(text[at2 - 1]) || NAME_GOES_ON.test(text.slice(end)) || overlaps(spans, at2, end)) continue;
-      spans.push({ start: at2, end, label });
-      break;
-    }
-  }
-  return spans.sort((a, b2) => a.start - b2.start);
-}
-function mentionSpans(text, bots, { references = [] } = {}) {
-  const value = String(text ?? "");
-  const skip = [
-    ...[...value.matchAll(LITERAL)].map((match) => ({ start: match.index, end: match.index + match[0].length })),
-    ...referenceSpans(value, references)
-  ];
-  const byLength = bots.filter((bot) => bot?.name).sort((a, b2) => b2.name.length - a.name.length);
-  const spans = [];
-  for (let at2 = value.indexOf("@"); at2 !== -1; at2 = value.indexOf("@", at2 + 1)) {
-    if (at2 > 0 && ADDRESS_BEFORE.test(value[at2 - 1]) || overlaps(skip, at2, at2 + 1)) continue;
-    const bot = byLength.find((candidate) => fitsAt(value, at2 + 1, candidate.name));
-    const all = bot ? void 0 : ALL_WORDS.find((word) => fitsAt(value, at2 + 1, word));
-    if (!bot && !all) continue;
-    const end = at2 + 1 + (bot ? bot.name.length : all.length);
-    spans.push(bot ? { start: at2, end, bot } : { start: at2, end, all: true });
-    at2 = end - 1;
-  }
-  return spans;
-}
-function historicalMentionSpans(text, bots, time, options) {
-  if (!Number.isFinite(time)) return mentionSpans(text, bots, options);
-  const names = [];
-  for (const bot of bots) {
-    if (!bot || Number.isFinite(bot.createdAt) && bot.createdAt > time) continue;
-    const prior = bot.mentionNames?.find((entry) => time < entry.until);
-    names.push(prior ? { name: prior.name, bot } : { name: bot.name, bot });
-  }
-  return mentionSpans(text, names, options).map((span) => span.bot ? { ...span, bot: span.bot.bot, renamed: span.bot.name !== span.bot.bot.name } : span);
-}
-var captureMentionRefs = (text, bots, options) => mentionSpans(text, bots, options).flatMap(({ start, end, bot }) => bot ? [{ start, end, botId: bot.id }] : []);
-var sliceMentionRefs = (refs, start, end) => refs?.flatMap((ref) => ref.start >= start && ref.end <= end ? [{ ...ref, start: ref.start - start, end: ref.end - start }] : []);
-function resolvedMentionSpans(text, bots, time, { references = [], refs } = {}) {
-  if (refs === void 0) return historicalMentionSpans(text, bots, time, { references });
-  const skip = referenceSpans(text, references);
-  return refs.flatMap(({ start, end, botId }) => {
-    if (end > text.length || text[start] !== "@" || overlaps(skip, start, end)) return [];
-    const bot = bots.find((item) => item?.id === botId);
-    return bot ? [{ start, end, bot, renamed: true }] : [];
-  });
-}
-
-// src/shared/assistant-text.js
-var DSML_CLOSING_TAG = /<\/DSML\s+(?:invoke|calls)\s*>/i;
-var DSML_EDGE_TOP = /^(?:[ \t]*<\/DSML\s+(?:invoke|calls)\s*>[ \t]*(?:\r?\n|$))+/i;
-var DSML_EDGE_END = /(?:\r?\n[ \t]*<\/DSML\s+(?:invoke|calls)\s*>[ \t]*)+$/i;
-var DSML_TAG_LINE = /\r?\n[ \t]*<\/DSML\s+(?:invoke|calls)\s*>[ \t]*(?=\r?\n)/gi;
-var DSML_TAG_INLINE = /[ \t]*<\/DSML\s+(?:invoke|calls)\s*>[ \t]*/gi;
-var stripLongNote = (text) => typeof text === "string" ? text.replace(/^\[A long message: \d+ characters\.[^\]\n]*\]\n/, "") : "";
-var stripToolCallTags = (text) => {
-  const value = String(text ?? "");
-  if (!DSML_CLOSING_TAG.test(value)) return value;
-  return value.replace(DSML_EDGE_TOP, "").replace(DSML_EDGE_END, "").replace(DSML_TAG_LINE, "").replace(DSML_TAG_INLINE, (match, offset, whole2) => {
-    const before = offset > 0 ? whole2[offset - 1] : "";
-    const after = whole2[offset + match.length] ?? "";
-    return before && after && !/\s/.test(before) && !/\s/.test(after) ? " " : "";
-  });
-};
-
-// src/client/text.js
-var MENTION_ORIGIN = "https://bots.local/";
-function linkMentions(text, bots, selfId, time, refs) {
-  if (!text || !text.includes("@")) return text;
-  let out = "";
-  let cursor = 0;
-  for (const span of resolvedMentionSpans(text, bots, time, { refs })) {
-    if (!span.bot || span.bot.id === selfId) continue;
-    const label = span.renamed ? span.bot.name : text.slice(span.start + 1, span.end);
-    out += `${text.slice(cursor, span.start)}[${label.replace(/[[\]\\]/g, "\\$&")}](${MENTION_ORIGIN}${span.bot.id})`;
-    cursor = span.end;
-  }
-  return cursor === 0 ? text : out + text.slice(cursor);
-}
-var DRIVE_BACKSLASH_PATH = /^[A-Za-z]:\\/;
-var isEscaped = (text, index) => {
-  let slashes = 0;
-  for (let i = index - 1; i >= 0 && text[i] === "\\"; i -= 1) slashes += 1;
-  return (slashes & 1) === 1;
-};
-var lineEnd = (text, from) => {
-  const nl = text.indexOf("\n", from);
-  return nl === -1 ? text.length : nl + 1;
-};
-var isBlankLine = (text, start, end) => /^[ \t]*\r?\n?$/.test(text.slice(start, end));
-function fenceOpen(line) {
-  const match = /^[ ]{0,3}(`{3,}|~{3,})([^\r\n]*)\r?\n?$/.exec(line);
-  if (!match) return null;
-  const marker = match[1];
-  if (marker[0] === "`" && match[2].includes("`")) return null;
-  return { char: marker[0], length: marker.length };
-}
-function fenceClose(line, fence) {
-  const match = /^[ ]{0,3}(`{3,}|~{3,})[ \t]*\r?\n?$/.exec(line);
-  return Boolean(match && match[1][0] === fence.char && match[1].length >= fence.length);
-}
-function findCodeSpanEnd(text, from, ticks) {
-  let i = from;
-  while (i < text.length) {
-    if (text[i] === "\n") {
-      const next = i + 1;
-      const nextEnd = lineEnd(text, next);
-      if (next < text.length && isBlankLine(text, next, nextEnd)) return -1;
-      i = next;
-      continue;
-    }
-    if (text[i] === "`") {
-      let end = i;
-      while (end < text.length && text[end] === "`") end += 1;
-      if (end - i === ticks) return end;
-      i = end;
-      continue;
-    }
-    i += 1;
-  }
-  return -1;
-}
-function skipLinkWs(text, from) {
-  let i = from;
-  while (i < text.length && (text[i] === " " || text[i] === "	")) i += 1;
-  if (text[i] === "\r" && text[i + 1] === "\n") i += 2;
-  else if (text[i] === "\n") i += 1;
-  else return i;
-  while (i < text.length && (text[i] === " " || text[i] === "	")) i += 1;
-  return i;
-}
-function skipOptionalTitleAndClose(text, from) {
-  let i = skipLinkWs(text, from);
-  if (i >= text.length) return -1;
-  if (text[i] === ")") return i + 1;
-  const open = text[i];
-  if (open !== '"' && open !== "'" && open !== "(") return -1;
-  if (i === from) return -1;
-  const close = open === "(" ? ")" : open;
-  i += 1;
-  while (i < text.length) {
-    const ch = text[i];
-    if (ch === "\\" && i + 1 < text.length) {
-      i += 2;
-      continue;
-    }
-    if (ch === "\n") {
-      const nextEnd = lineEnd(text, i + 1);
-      if (i + 1 < text.length && isBlankLine(text, i + 1, nextEnd)) return -1;
-      i += 1;
-      continue;
-    }
-    if (open === "(" && ch === "(") return -1;
-    if (ch === close) {
-      const after = skipLinkWs(text, i + 1);
-      return text[after] === ")" ? after + 1 : -1;
-    }
-    i += 1;
-  }
-  return -1;
-}
-function normalizeFileLinks(text) {
-  if (typeof text !== "string" || !text.includes("](") || !text.includes("\\")) return text;
-  let out = "";
-  let cursor = 0;
-  let i = 0;
-  let atLineStart = true;
-  let canIndentCode = true;
-  let fence = null;
-  while (i < text.length) {
-    if (atLineStart) {
-      const end = lineEnd(text, i);
-      const line = text.slice(i, end);
-      if (fence !== null) {
-        if (fenceClose(line, fence)) fence = null;
-        i = end;
-        canIndentCode = false;
-        continue;
-      }
-      if (isBlankLine(text, i, end)) {
-        i = end;
-        canIndentCode = true;
-        continue;
-      }
-      const opened = fenceOpen(line);
-      if (opened !== null) {
-        fence = opened;
-        i = end;
-        canIndentCode = false;
-        continue;
-      }
-      if (canIndentCode && /^(?: {4}|\t)/.test(line)) {
-        i = end;
-        continue;
-      }
-      atLineStart = false;
-      canIndentCode = false;
-    }
-    const ch = text[i];
-    if (ch === "\n") {
-      atLineStart = true;
-      i += 1;
-      continue;
-    }
-    if (ch === "`" && !isEscaped(text, i)) {
-      let ticksEnd = i;
-      while (ticksEnd < text.length && text[ticksEnd] === "`") ticksEnd += 1;
-      const spanEnd = findCodeSpanEnd(text, ticksEnd, ticksEnd - i);
-      if (spanEnd !== -1) {
-        i = spanEnd;
-        atLineStart = text[i - 1] === "\n";
-        continue;
-      }
-      i = ticksEnd;
-      continue;
-    }
-    if (ch === "]" && text[i + 1] === "(" && !isEscaped(text, i)) {
-      const destStart = skipLinkWs(text, i + 2);
-      let destInnerStart = destStart;
-      let destInnerEnd = -1;
-      let afterDest = -1;
-      if (text[destStart] === "<") {
-        destInnerStart = destStart + 1;
-        let j = destInnerStart;
-        while (j < text.length && text[j] !== ">" && text[j] !== "\n" && text[j] !== "\r") {
-          if (text[j] === "\\" && j + 1 < text.length && !DRIVE_BACKSLASH_PATH.test(text.slice(destInnerStart, destInnerStart + 3))) {
-            j += 2;
-            continue;
-          }
-          j += 1;
-        }
-        if (text[j] === ">") {
-          destInnerEnd = j;
-          afterDest = j + 1;
-        }
-      } else {
-        const isWinDrive = DRIVE_BACKSLASH_PATH.test(text.slice(destStart, destStart + 3));
-        let j = destStart;
-        let depth = 0;
-        while (j < text.length) {
-          const c = text[j];
-          if (c === " " || c === "	" || c === "\n" || c === "\r") break;
-          if (!isWinDrive && c === "\\" && j + 1 < text.length) {
-            j += 2;
-            continue;
-          }
-          if (c === "(") depth += 1;
-          else if (c === ")") {
-            if (depth === 0) break;
-            depth -= 1;
-          }
-          j += 1;
-        }
-        if (j > destStart && depth === 0) {
-          destInnerEnd = j;
-          afterDest = j;
-        }
-      }
-      if (afterDest !== -1) {
-        const linkEnd = skipOptionalTitleAndClose(text, afterDest);
-        if (linkEnd !== -1) {
-          const dest = text.slice(destInnerStart, destInnerEnd);
-          if (DRIVE_BACKSLASH_PATH.test(dest)) {
-            out += text.slice(cursor, destInnerStart) + dest.replace(/\\/g, "/");
-            cursor = destInnerEnd;
-          }
-          i = linkEnd;
-          atLineStart = text[i - 1] === "\n";
-          continue;
-        }
-      }
-    }
-    i += 1;
-  }
-  return cursor === 0 ? text : out + text.slice(cursor);
-}
-function mentionTarget(event) {
-  const anchor = event.target instanceof Element ? event.target.closest(`a[href^="${MENTION_ORIGIN}"]`) : null;
-  return anchor ? anchor.getAttribute("href").slice(MENTION_ORIGIN.length) : null;
-}
-var MAX_DATE_MS = 864e13;
-var dateFormatters = /* @__PURE__ */ new Map();
-function formatDateCached(ms, key, options) {
-  const value = ms instanceof Date ? ms.getTime() : ms;
-  if (typeof value !== "number" || !Number.isFinite(value) || Math.abs(value) > MAX_DATE_MS) return "Invalid Date";
-  const locale = dateLocale();
-  const cacheKey = `${locale}\0${key}`;
-  let fmt2 = dateFormatters.get(cacheKey);
-  if (fmt2 === void 0) {
-    fmt2 = new Intl.DateTimeFormat(locale, options);
-    if (dateFormatters.size > 32) dateFormatters.clear();
-    dateFormatters.set(cacheKey, fmt2);
-  }
-  return fmt2.format(value);
-}
-function clockTime(ms) {
-  return formatDateCached(ms, "hm", { hour: "numeric", minute: "2-digit" });
-}
-var clock = clockTime;
-var midnight = (value) => new Date(value.getFullYear(), value.getMonth(), value.getDate()).getTime();
-var daysBefore = (date, now2) => Math.round((midnight(new Date(now2)) - midnight(date)) / 864e5);
-function dayLabel(ms) {
-  const date = new Date(ms);
-  const today = /* @__PURE__ */ new Date();
-  const sameDay = date.toDateString() === today.toDateString();
-  return sameDay ? t("Today {time}", { time: clock(ms) }) : `${formatDateCached(date, "wmd", { weekday: "short", month: "short", day: "numeric" })} ${clock(ms)}`;
-}
-function clockLabel(time, now2 = Date.now()) {
-  const date = new Date(time);
-  const days = daysBefore(date, now2);
-  const stamp = clock(time);
-  if (days === 0) return t("Today {time}", { time: stamp });
-  if (days === 1) return t("Yesterday {time}", { time: stamp });
-  const sameYear = date.getFullYear() === new Date(now2).getFullYear();
-  const day = sameYear ? formatDateCached(date, "wmd", { weekday: "short", month: "short", day: "numeric" }) : formatDateCached(date, "wmdy", { weekday: "short", month: "short", day: "numeric", year: "numeric" });
-  return `${day} ${stamp}`;
-}
-function messageClock(time, now2 = Date.now()) {
-  return daysBefore(new Date(time), now2) === 0 ? clock(time) : clockLabel(time, now2);
-}
-function relativeShort(ms) {
-  const diff = Math.max(0, Date.now() - ms);
-  if (diff < 6e4) return t("just now");
-  if (diff < 36e5) return t("{n} min", { n: Math.floor(diff / 6e4) });
-  if (diff < 864e5) return t("{n} h", { n: Math.floor(diff / 36e5) });
-  if (diff < 30 * 864e5) return t("{n} d", { n: Math.floor(diff / 864e5) });
-  return formatDateCached(ms, "md", { month: "short", day: "numeric" });
-}
-function elapsedLabel(ms) {
-  const total = Math.max(0, Math.floor(ms / 1e3));
-  const hours = Math.floor(total / 3600);
-  return `${hours > 0 ? `${hours}h ` : ""}${total >= 60 ? `${Math.floor(total / 60) % 60}m ` : ""}${total % 60}s`;
-}
-var contentText = (content) => (content ?? []).filter((block) => block?.type === "text").map((block) => typeof block.text === "string" ? stripToolCallTags(block.text) : "").join("\n");
-var HEADER = /^\[(Message from|Reply from|Work(?:\s+#W\d+)?(?:\s+from|\s+completed\s+by|\s+cancelled\s+by|\s+·)|Note from|Stopped by|Waiting given up|Group chat|Group post from|Bot team setup|Handoff · part|Secret card)(?:[^\r\n]*\]\r?\n|[^\]\r\n]*\])/;
-var currentPart = (bot) => bot.sessionId ?? bot.id;
-function reminderPrompts(text) {
-  const one = /^reminder_prompt_json: (.*)$/m.exec(text);
-  const batch = /^reminders_json: (.*)$/m.exec(text);
-  try {
-    const prompts = [...one ? [JSON.parse(one[1])] : [], ...batch ? JSON.parse(batch[1]).map((entry) => entry.reminder_prompt) : []];
-    return prompts.filter((prompt) => typeof prompt === "string" && prompt.trim() !== "");
-  } catch {
-    return [];
-  }
-}
-var stripHeader = (text) => text.replace(HEADER, "");
-function latestMemoryChange(news, ids) {
-  const at2 = (id) => news?.[id]?.seen ? news[id].at ?? 0 : 0;
-  return ids.reduce((best, id) => at2(id) > at2(best) ? id : best, ids[0] ?? null);
-}
-function summaryBlocks(text) {
-  const blocks2 = [];
-  let paragraph = [];
-  const flush = () => {
-    if (paragraph.length > 0) blocks2.push({ kind: "p", text: paragraph.join(" ") });
-    paragraph = [];
-  };
-  for (const raw of String(text ?? "").split("\n")) {
-    const line = raw.trim().replace(/\*\*|__/g, "");
-    const heading = /^#{1,6}\s+(.+)$/.exec(line);
-    if (heading) {
-      flush();
-      blocks2.push({ kind: "h", text: heading[1].trim() });
-    } else if (line === "") {
-      flush();
-    } else {
-      paragraph.push(line.replace(/^[-*•]\s+/, ""));
-    }
-  }
-  flush();
-  return blocks2;
-}
-function isHiddenTurn(roster, sessionId, turn) {
-  if (sessionId === void 0 || turn === void 0) return false;
-  return (roster.exchangeTurns[sessionId] ?? []).includes(turn);
-}
-var toolName = (root) => root.name || root.call?.name;
-function toolArgs(root) {
-  if (typeof root.args?.text === "function") {
-    return { text: (key) => root.args.text(key) ?? void 0, value: (key) => typeof root.args.value === "function" ? root.args.value(key) : void 0 };
-  }
-  let parsed;
-  const object = () => {
-    if (parsed === void 0) {
-      try {
-        parsed = JSON.parse(root.argsRaw ?? root.call?.argsRaw ?? "");
-      } catch {
-        parsed = null;
-      }
-      if (typeof parsed !== "object" || Array.isArray(parsed)) parsed = null;
-    }
-    return parsed;
-  };
-  return {
-    text: (key) => {
-      const value = object()?.[key];
-      return typeof value === "string" ? value : void 0;
-    },
-    value: (key) => object()?.[key]
-  };
-}
-var RELAY_ROLES = /* @__PURE__ */ new Set(["request", "reply", "stopped", "ask_back", "answer"]);
-var isRelayContext = (data) => {
-  const source = data?.source;
-  if (source === null || typeof source !== "object" || source.kind !== "bot" || source.handoff === true) return false;
-  if (source.deferred === true || source.resumed === true || source.retried === true || source.silent === true) return false;
-  return RELAY_ROLES.has(source.role) && typeof source.senderSessionId === "string";
-};
-var stepShows = (step) => (step?.blocks ?? []).some((block) => {
-  if (block === void 0 || block.kind === "tool-call") return false;
-  return block.kind === "text" || block.kind === "reasoning" ? String(block.text ?? "").trim() !== "" : true;
-});
-var stepHasReasoning = (step) => (step?.blocks ?? []).some((block) => block?.kind === "reasoning" && String(block.text ?? "").trim() !== "");
-var relayPart = (data, groupPart) => groupPart === void 0 || (stepHasReasoning(data) ? groupPart === "reasoning" : groupPart === "response");
-function relaysBefore(contexts, steps, step) {
-  const index = steps.findIndex((entry) => entry?.step === step?.step);
-  if (index === -1) return [];
-  let prev = -Infinity;
-  for (let cursor = index - 1; cursor >= 0; cursor -= 1) {
-    if (stepShows(steps[cursor])) {
-      prev = steps[cursor].time;
-      break;
-    }
-  }
-  return (contexts ?? []).filter((data) => isRelayContext(data) && typeof data.time === "number" && data.time >= prev && data.time < step.time);
-}
-function commRunOf(order, peers, turn, hiddenTurns = []) {
-  const turns2 = [];
-  for (const entry of order) {
-    const peer = peers[entry];
-    const hidden = hiddenTurns.includes(entry);
-    if (hidden && peer === void 0) continue;
-    turns2.push({ turn: entry, peer, hidden });
-  }
-  const at2 = turns2.findIndex((entry) => entry.turn === turn);
-  if (at2 === -1 || turns2[at2].peer === void 0) return null;
-  const previous = turns2[at2 - 1];
-  if (previous?.peer !== void 0 && previous.hidden) return "folded";
-  let count = 0;
-  const peerIds = [];
-  for (let index = at2; index < turns2.length; index += 1) {
-    const entry = turns2[index];
-    if (entry.peer === void 0 || index > at2 && !turns2[index - 1].hidden) break;
-    count += entry.hidden ? 2 : 1;
-    if (!peerIds.includes(entry.peer)) peerIds.push(entry.peer);
-  }
-  return { count, peerIds };
-}
-function turnOutlineOf(list, id) {
-  return list.projectionsBySession?.[id]?.values?.turnOutline ?? list.byId[id]?.projectionValues?.turnOutline;
-}
-function previewOf(list, id, hiddenTurns = [], cached) {
-  if (cached?.preview && !hiddenTurns.includes(cached.turn)) return cached.preview;
-  const outline2 = turnOutlineOf(list, id);
-  if (!Array.isArray(outline2)) return "";
-  for (let index = outline2.length - 1; index >= 0; index -= 1) {
-    const entry = outline2[index];
-    if (hiddenTurns.includes(entry.turn)) continue;
-    const text = entry.response || entry.prompt || "";
-    if (text !== "") return stripHeader(text).replace(/\s+/g, " ").trim();
-  }
-  return "";
-}
-var formatTokens = (count) => count >= 1e6 ? `${(count / 1e6).toFixed(1)}M` : count >= 1e3 ? `${(count / 1e3).toFixed(1)}K` : String(count);
-function usageOf(list, ids) {
-  let input = 0;
-  let cacheRead = 0;
-  let output = 0;
-  for (const id of ids) {
-    const usage = list.projectionsBySession?.[id]?.values?.tokenUsage;
-    if (!usage) continue;
-    input += (usage.uncachedInputTokens ?? 0) + (usage.cacheReadTokens ?? 0) + (usage.cacheWriteTokens ?? 0);
-    cacheRead += usage.cacheReadTokens ?? 0;
-    output += usage.outputTokens ?? 0;
-  }
-  if (input + output === 0) return "";
-  const hit = input > 0 ? Math.round(cacheRead / input * 100) : 0;
-  return t("{tokens} tok · Cache hit {hit}%", { tokens: formatTokens(input + output), hit });
-}
-function percentText(part, whole2) {
-  if (part >= whole2) return "100";
-  for (let places = 0; places < 3; places += 1) {
-    const text = (part / whole2 * 100).toFixed(places);
-    if (Number(text) < 100) return text;
-  }
-  return "99.99";
-}
-function runStatsOf(values) {
-  const stats = values?.sessionStats;
-  const usage = values?.tokenUsage;
-  const pressure = values?.contextPressure;
-  const shown = [];
-  if (stats?.turns > 0) shown.push({ key: "turns", text: stats.turns === 1 ? t("1 turn") : t("{count} turns", { count: stats.turns }) });
-  if (stats?.decodeMs > 0 && stats.decodeTokens > 0) {
-    const speed = stats.decodeTokens / (stats.decodeMs / 1e3);
-    shown.push({ key: "speed", text: t("{speed} tok/s", { speed: speed >= 10 ? Math.round(speed) : Math.round(speed * 10) / 10 }) });
-  }
-  const prompt = (usage?.uncachedInputTokens ?? 0) + (usage?.cacheReadTokens ?? 0) + (usage?.cacheWriteTokens ?? 0);
-  if (prompt > 0) shown.push({ key: "cache", text: t("Cache hit {hit}%", { hit: percentText(usage.cacheReadTokens ?? 0, prompt) }) });
-  const used = pressure?.projectedTokens ?? pressure?.pressureTokens;
-  if (Number.isFinite(used) && pressure.contextWindow > 0) {
-    shown.push({
-      key: "context",
-      text: t("Context {percent}%", { percent: Math.min(100, Math.round(used / pressure.contextWindow * 100)) }),
-      title: t("{used} of {total} tokens of context in use", { used: formatTokens(used), total: formatTokens(pressure.contextWindow) })
-    });
-  }
-  return shown;
-}
-
-// src/client/effects.js
-var effectsTier = () => {
-  const tier = typeof document === "undefined" ? void 0 : document.body?.dataset?.btEffects || document.documentElement?.dataset?.btEffects;
-  return tier === "reduced" || tier === "off" ? tier : "full";
-};
-var systemReducedMotion = () => typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
-var reducedMotion = () => effectsTier() === "off" || systemReducedMotion();
-var reducedEffects = () => effectsTier() !== "full" || systemReducedMotion();
-
 // src/client/motion.js
-var import_react = require("react");
+var import_react2 = require("react");
 var noHover = () => window.matchMedia?.("(hover: none)").matches === true;
 var viewBottom = () => window.visualViewport ? window.visualViewport.height + window.visualViewport.offsetTop : window.innerHeight;
 function useViewport(enabled = true) {
-  const [tick, setTick] = (0, import_react.useState)(0);
-  (0, import_react.useEffect)(() => {
+  const [tick, setTick] = (0, import_react2.useState)(0);
+  (0, import_react2.useEffect)(() => {
     const viewport = window.visualViewport;
     if (!enabled || !viewport) return void 0;
     const bump = () => setTick((value) => value + 1);
@@ -28537,10 +35033,10 @@ function liveSprings(apply2) {
 }
 var CHOSEN = '[aria-pressed="true"],[aria-selected="true"],[aria-current="page"]';
 function useGlide(key, { axis = "x", selector = CHOSEN, lead = SPRING_LEAD, trail = SPRING_TRAIL, box: given, syncKey } = {}) {
-  const ownBox = (0, import_react.useRef)(null);
+  const ownBox = (0, import_react2.useRef)(null);
   const box = given ?? ownBox;
-  const thumb = (0, import_react.useRef)(null);
-  const own = (0, import_react.useRef)(null);
+  const thumb = (0, import_react2.useRef)(null);
+  const own = (0, import_react2.useRef)(null);
   if (own.current === null) {
     const px = (value) => `${Math.round(Math.max(0, value) * 100) / 100}px`;
     own.current = {
@@ -28645,7 +35141,7 @@ function useGlide(key, { axis = "x", selector = CHOSEN, lead = SPRING_LEAD, trai
     springs.set({ start, end }, forward ? { start: trail, end: lead } : { start: lead, end: trail }, jump || hidden || before === null || reducedMotion());
     container.dataset.glide = "";
   };
-  (0, import_react.useLayoutEffect)(() => {
+  (0, import_react2.useLayoutEffect)(() => {
     const state = own.current;
     const node = box.current;
     const axisChanged = axis !== state.axis;
@@ -28676,7 +35172,7 @@ function useGlide(key, { axis = "x", selector = CHOSEN, lead = SPRING_LEAD, trai
     }
     place(fresh);
   });
-  (0, import_react.useEffect)(() => () => {
+  (0, import_react2.useEffect)(() => () => {
     own.current.observer?.disconnect();
     own.current.observer = null;
     own.current.observedChosen = null;
@@ -28715,9 +35211,9 @@ function fitSegmented(node) {
   return node.dataset.layout;
 }
 function Segmented({ label, value, className, children }) {
-  const box = (0, import_react.useRef)(null);
-  const fitRef = (0, import_react.useRef)({ sig: null, parentW: -1, rowW: -1, nodeW: -1, observer: null, node: null });
-  const syncThumb = (0, import_react.useRef)(null);
+  const box = (0, import_react2.useRef)(null);
+  const fitRef = (0, import_react2.useRef)({ sig: null, parentW: -1, rowW: -1, nodeW: -1, observer: null, node: null });
+  const syncThumb = (0, import_react2.useRef)(null);
   const reconcile = (force = false) => {
     const node = box.current;
     if (!node) return;
@@ -28739,7 +35235,7 @@ function Segmented({ label, value, className, children }) {
     state.nodeW = node.clientWidth;
     syncThumb.current?.();
   };
-  (0, import_react.useLayoutEffect)(() => {
+  (0, import_react2.useLayoutEffect)(() => {
     const node = box.current;
     const state = fitRef.current;
     if (node !== state.node) {
@@ -28759,7 +35255,7 @@ function Segmented({ label, value, className, children }) {
     }
     reconcile(false);
   });
-  (0, import_react.useEffect)(() => {
+  (0, import_react2.useEffect)(() => {
     let alive = true;
     const fonts = typeof document !== "undefined" ? document.fonts : null;
     if (fonts && fonts.status !== "loaded" && fonts.ready) {
@@ -28777,16 +35273,16 @@ function Segmented({ label, value, className, children }) {
   }, []);
   const glide2 = useGlide(value, { axis: "both", box });
   syncThumb.current = glide2.sync;
-  return (0, import_react.createElement)(
+  return (0, import_react2.createElement)(
     "div",
     { ref: box, className: className ? `bt-seg ${className}` : "bt-seg", role: "group", "aria-label": label },
-    (0, import_react.createElement)("span", { ref: glide2.thumb, className: "bt-thumb", "aria-hidden": true }),
+    (0, import_react2.createElement)("span", { ref: glide2.thumb, className: "bt-thumb", "aria-hidden": true }),
     children
   );
 }
 function useFlip(list, key, selector, id = (node) => node.dataset.flip) {
-  const tops = (0, import_react.useRef)(null);
-  (0, import_react.useLayoutEffect)(() => {
+  const tops = (0, import_react2.useRef)(null);
+  (0, import_react2.useLayoutEffect)(() => {
     const container = list.current;
     if (!container) return;
     const next = /* @__PURE__ */ new Map();
@@ -28808,8 +35304,8 @@ function useFlip(list, key, selector, id = (node) => node.dataset.flip) {
   }, [key]);
 }
 function useMorph(box, key, { width: morphWidth = false, curve = SPRING_SHAPE } = {}) {
-  const last = (0, import_react.useRef)({ key, height: null, width: null, node: null, observer: null });
-  (0, import_react.useLayoutEffect)(() => {
+  const last = (0, import_react2.useRef)({ key, height: null, width: null, node: null, observer: null });
+  (0, import_react2.useLayoutEffect)(() => {
     const node = box.current;
     const state = last.current;
     if (node !== state.node) {
@@ -28862,11 +35358,11 @@ function useMorph(box, key, { width: morphWidth = false, curve = SPRING_SHAPE } 
       if (!node.getAnimations().some((other) => other.id === "bt-morph" && other !== animation)) delete node.dataset.morph;
     };
   });
-  (0, import_react.useEffect)(() => () => last.current.observer?.disconnect(), []);
+  (0, import_react2.useEffect)(() => () => last.current.observer?.disconnect(), []);
 }
 function useLinger(value, ms) {
-  const [kept, setKept] = (0, import_react.useState)(value);
-  (0, import_react.useEffect)(() => {
+  const [kept, setKept] = (0, import_react2.useState)(value);
+  (0, import_react2.useEffect)(() => {
     if (value) {
       setKept(value);
       return void 0;
@@ -28888,76 +35384,6 @@ function stepMenuFocus(menu, event, trigger) {
   const next = event.key === "Home" ? 0 : event.key === "End" ? items.length - 1 : event.key === "ArrowDown" ? (current2 + 1) % items.length : current2 <= 0 ? items.length - 1 : current2 - 1;
   items[next]?.focus();
   return true;
-}
-
-// src/client/storage.js
-var STORAGE = {
-  unread: "ds-bot:unread",
-  reactions: "ds-bot:reactions",
-  seen: "ds-bot:seen",
-  prefs: "ds-bot:prefs",
-  surface: "ds-bot:surface",
-  agentSessions: "ds-bot:agent-sessions",
-  agentForks: "ds-bot:pending-agent-forks",
-  browserWidth: "ds-bot:browser-width",
-  browserImportSource: "ds-bot:browser-import-source",
-  sidebar: "ds-bot:sidebar",
-  browsers: "ds-bot.browser.v2",
-  drafts: "ds-bot:drafts",
-  rescuedDrafts: "ds-bot:rescued-drafts"
-};
-var LEGACY_PREFIXES = ["dsh-bot:", "dsh-bot-team:"];
-var LEGACY_BROWSER_KEYS = ["ds-bot.browser.v1", "dsh-bot.browser.v1"];
-var LEGACY_THEMES = { grok: "mono", celadon: "fei" };
-function legacyKeys(key) {
-  if (key === STORAGE.browsers) return LEGACY_BROWSER_KEYS;
-  const name = key.slice(key.indexOf(":") + 1);
-  return LEGACY_PREFIXES.map((prefix) => `${prefix}${name}`);
-}
-var migrateBrowsers = (storage) => {
-  if (storage.getItem(STORAGE.browsers) !== null) {
-    for (const key of LEGACY_BROWSER_KEYS) storage.removeItem(key);
-    return;
-  }
-  for (const key of LEGACY_BROWSER_KEYS) {
-    try {
-      const value = storage.getItem(key);
-      if (value === null) continue;
-      const previous = JSON.parse(value) ?? {};
-      const tabs = Object.fromEntries(Object.entries(previous).filter(([, page]) => page && typeof page === "object").map(([botId, page]) => {
-        const tab = { id: `v1-${botId}`, url: page.url ?? "", title: page.title ?? "" };
-        return [botId, { tabs: [tab], active: tab.id }];
-      }));
-      storage.setItem(STORAGE.browsers, JSON.stringify(tabs));
-      for (const earlier of LEGACY_BROWSER_KEYS) storage.removeItem(earlier);
-      return;
-    } catch {
-    }
-  }
-};
-function migrateStorage(storage = globalThis.localStorage) {
-  for (const key of Object.values(STORAGE)) {
-    if (key === STORAGE.browsers) continue;
-    for (const legacy of legacyKeys(key)) {
-      try {
-        const value = storage.getItem(legacy);
-        if (value !== null && storage.getItem(key) === null) storage.setItem(key, value);
-        storage.removeItem(legacy);
-      } catch {
-      }
-    }
-  }
-  try {
-    migrateBrowsers(storage);
-  } catch {
-  }
-  try {
-    const prefs = JSON.parse(storage.getItem(STORAGE.prefs) ?? "null");
-    if (prefs && Object.hasOwn(LEGACY_THEMES, prefs.theme ?? "")) {
-      storage.setItem(STORAGE.prefs, JSON.stringify({ ...prefs, theme: LEGACY_THEMES[prefs.theme] }));
-    }
-  } catch {
-  }
 }
 
 // src/client/frame-layout.js
@@ -31330,79 +37756,79 @@ body{--bt-return-fill:rgba(127,127,127,.08);--bt-return-fill-hover:rgba(127,127,
 `;
 
 // src/client/icons.js
-var import_react2 = require("react");
+var import_react3 = require("react");
 function PlusIcon() {
-  return (0, import_react2.createElement)("svg", { width: 18, height: 18, viewBox: "0 0 20 20", "aria-hidden": true }, (0, import_react2.createElement)("path", { d: "M10 3.5v13M3.5 10h13", stroke: "currentColor", strokeWidth: 1.6, strokeLinecap: "round" }));
+  return (0, import_react3.createElement)("svg", { width: 18, height: 18, viewBox: "0 0 20 20", "aria-hidden": true }, (0, import_react3.createElement)("path", { d: "M10 3.5v13M3.5 10h13", stroke: "currentColor", strokeWidth: 1.6, strokeLinecap: "round" }));
 }
 function SearchIcon() {
-  return (0, import_react2.createElement)("svg", { width: 16, height: 16, viewBox: "0 0 20 20", "aria-hidden": true }, (0, import_react2.createElement)("circle", { cx: 8.5, cy: 8.5, r: 5.5, stroke: "currentColor", strokeWidth: 1.6, fill: "none" }), (0, import_react2.createElement)("path", { d: "M13 13l4 4", stroke: "currentColor", strokeWidth: 1.6, strokeLinecap: "round" }));
+  return (0, import_react3.createElement)("svg", { width: 16, height: 16, viewBox: "0 0 20 20", "aria-hidden": true }, (0, import_react3.createElement)("circle", { cx: 8.5, cy: 8.5, r: 5.5, stroke: "currentColor", strokeWidth: 1.6, fill: "none" }), (0, import_react3.createElement)("path", { d: "M13 13l4 4", stroke: "currentColor", strokeWidth: 1.6, strokeLinecap: "round" }));
 }
 function SidebarIcon() {
-  return (0, import_react2.createElement)(
+  return (0, import_react3.createElement)(
     "svg",
     { width: 16, height: 16, viewBox: "0 0 20 20", fill: "none", stroke: "currentColor", strokeWidth: 1.6, "aria-hidden": true },
-    (0, import_react2.createElement)("rect", { x: 3, y: 4, width: 14, height: 12, rx: 2.5 }),
-    (0, import_react2.createElement)("path", { d: "M8 4v12" })
+    (0, import_react3.createElement)("rect", { x: 3, y: 4, width: 14, height: 12, rx: 2.5 }),
+    (0, import_react3.createElement)("path", { d: "M8 4v12" })
   );
 }
 function PeopleIcon() {
-  return (0, import_react2.createElement)(
+  return (0, import_react3.createElement)(
     "svg",
     { width: 15, height: 15, viewBox: "0 0 20 20", fill: "none", stroke: "currentColor", strokeWidth: 1.5, strokeLinecap: "round", "aria-hidden": true },
-    (0, import_react2.createElement)("circle", { cx: 7.5, cy: 7, r: 3 }),
-    (0, import_react2.createElement)("path", { d: "M2 16.5c.6-2.8 2.8-4.5 5.5-4.5s4.9 1.7 5.5 4.5" }),
-    (0, import_react2.createElement)("path", { d: "M13 4.3a3 3 0 0 1 0 5.4M15 12.4c1.6.6 2.6 2 3 4.1" })
+    (0, import_react3.createElement)("circle", { cx: 7.5, cy: 7, r: 3 }),
+    (0, import_react3.createElement)("path", { d: "M2 16.5c.6-2.8 2.8-4.5 5.5-4.5s4.9 1.7 5.5 4.5" }),
+    (0, import_react3.createElement)("path", { d: "M13 4.3a3 3 0 0 1 0 5.4M15 12.4c1.6.6 2.6 2 3 4.1" })
   );
 }
 function ArrowUpIcon() {
-  return (0, import_react2.createElement)("svg", { width: 16, height: 16, viewBox: "0 0 20 20", "aria-hidden": true }, (0, import_react2.createElement)("path", { d: "M10 16V4M5 9l5-5 5 5", stroke: "currentColor", strokeWidth: 1.8, fill: "none", strokeLinecap: "round", strokeLinejoin: "round" }));
+  return (0, import_react3.createElement)("svg", { width: 16, height: 16, viewBox: "0 0 20 20", "aria-hidden": true }, (0, import_react3.createElement)("path", { d: "M10 16V4M5 9l5-5 5 5", stroke: "currentColor", strokeWidth: 1.8, fill: "none", strokeLinecap: "round", strokeLinejoin: "round" }));
 }
 function StopIcon() {
-  return (0, import_react2.createElement)("svg", { width: 14, height: 14, viewBox: "0 0 20 20", fill: "currentColor", "aria-hidden": true }, (0, import_react2.createElement)("rect", { x: 5, y: 5, width: 10, height: 10, rx: 2 }));
+  return (0, import_react3.createElement)("svg", { width: 14, height: 14, viewBox: "0 0 20 20", fill: "currentColor", "aria-hidden": true }, (0, import_react3.createElement)("rect", { x: 5, y: 5, width: 10, height: 10, rx: 2 }));
 }
 function MicIcon({ size = 16 }) {
-  return (0, import_react2.createElement)(
+  return (0, import_react3.createElement)(
     "svg",
     { width: size, height: size, viewBox: "0 0 20 20", fill: "none", stroke: "currentColor", strokeWidth: 1.6, strokeLinecap: "round", "aria-hidden": true },
-    (0, import_react2.createElement)("rect", { x: 7, y: 2.5, width: 6, height: 10, rx: 3, fill: "currentColor", stroke: "none" }),
-    (0, import_react2.createElement)("path", { d: "M4.5 9.5a5.5 5.5 0 0 0 11 0M10 15v2.5" })
+    (0, import_react3.createElement)("rect", { x: 7, y: 2.5, width: 6, height: 10, rx: 3, fill: "currentColor", stroke: "none" }),
+    (0, import_react3.createElement)("path", { d: "M4.5 9.5a5.5 5.5 0 0 0 11 0M10 15v2.5" })
   );
 }
 function WaveIcon({ size = 16 }) {
-  return (0, import_react2.createElement)(
+  return (0, import_react3.createElement)(
     "svg",
     { width: size, height: size, viewBox: "0 0 20 20", fill: "currentColor", "aria-hidden": true },
-    [[3, 7.5, 5], [6.5, 4.5, 11], [10, 2.5, 15], [13.5, 5.5, 9], [17, 8, 4]].map(([x, y, height]) => (0, import_react2.createElement)("rect", { key: x, x: x - 1, y, width: 2, height, rx: 1 }))
+    [[3, 7.5, 5], [6.5, 4.5, 11], [10, 2.5, 15], [13.5, 5.5, 9], [17, 8, 4]].map(([x, y, height]) => (0, import_react3.createElement)("rect", { key: x, x: x - 1, y, width: 2, height, rx: 1 }))
   );
 }
 function ShareIcon() {
-  return (0, import_react2.createElement)(
+  return (0, import_react3.createElement)(
     "svg",
     { width: 16, height: 16, viewBox: "0 0 20 20", fill: "none", stroke: "currentColor", strokeWidth: 1.6, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": true },
-    (0, import_react2.createElement)("path", { d: "M10 12.5V3M6.5 6.5L10 3l3.5 3.5M4 11v4.5A1.5 1.5 0 0 0 5.5 17h9a1.5 1.5 0 0 0 1.5-1.5V11" })
+    (0, import_react3.createElement)("path", { d: "M10 12.5V3M6.5 6.5L10 3l3.5 3.5M4 11v4.5A1.5 1.5 0 0 0 5.5 17h9a1.5 1.5 0 0 0 1.5-1.5V11" })
   );
 }
 function CloseIcon() {
-  return (0, import_react2.createElement)("svg", { width: 16, height: 16, viewBox: "0 0 20 20", "aria-hidden": true }, (0, import_react2.createElement)("path", { d: "M5 5l10 10M15 5L5 15", stroke: "currentColor", strokeWidth: 1.6, strokeLinecap: "round" }));
+  return (0, import_react3.createElement)("svg", { width: 16, height: 16, viewBox: "0 0 20 20", "aria-hidden": true }, (0, import_react3.createElement)("path", { d: "M5 5l10 10M15 5L5 15", stroke: "currentColor", strokeWidth: 1.6, strokeLinecap: "round" }));
 }
-var ChevronLeftIcon = () => (0, import_react2.createElement)("svg", { width: 16, height: 16, viewBox: "0 0 20 20", fill: "none", stroke: "currentColor", strokeWidth: 1.6, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": true }, (0, import_react2.createElement)("path", { d: "M12.5 4.5L7 10l5.5 5.5" }));
-var ChevronRightIcon = () => (0, import_react2.createElement)("svg", { width: 14, height: 14, viewBox: "0 0 20 20", fill: "none", stroke: "currentColor", strokeWidth: 1.6, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": true }, (0, import_react2.createElement)("path", { d: "M7.5 4.5L13 10l-5.5 5.5" }));
-var ChevronDownIcon = () => (0, import_react2.createElement)("svg", { width: 14, height: 14, viewBox: "0 0 20 20", fill: "none", stroke: "currentColor", strokeWidth: 1.6, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": true }, (0, import_react2.createElement)("path", { d: "M5 7.5L10 12.5L15 7.5" }));
-var ChevronUpIcon = () => (0, import_react2.createElement)("svg", { width: 14, height: 14, viewBox: "0 0 20 20", fill: "none", stroke: "currentColor", strokeWidth: 1.6, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": true }, (0, import_react2.createElement)("path", { d: "M5 12.5L10 7.5l5 5" }));
+var ChevronLeftIcon = () => (0, import_react3.createElement)("svg", { width: 16, height: 16, viewBox: "0 0 20 20", fill: "none", stroke: "currentColor", strokeWidth: 1.6, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": true }, (0, import_react3.createElement)("path", { d: "M12.5 4.5L7 10l5.5 5.5" }));
+var ChevronRightIcon = () => (0, import_react3.createElement)("svg", { width: 14, height: 14, viewBox: "0 0 20 20", fill: "none", stroke: "currentColor", strokeWidth: 1.6, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": true }, (0, import_react3.createElement)("path", { d: "M7.5 4.5L13 10l-5.5 5.5" }));
+var ChevronDownIcon = () => (0, import_react3.createElement)("svg", { width: 14, height: 14, viewBox: "0 0 20 20", fill: "none", stroke: "currentColor", strokeWidth: 1.6, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": true }, (0, import_react3.createElement)("path", { d: "M5 7.5L10 12.5L15 7.5" }));
+var ChevronUpIcon = () => (0, import_react3.createElement)("svg", { width: 14, height: 14, viewBox: "0 0 20 20", fill: "none", stroke: "currentColor", strokeWidth: 1.6, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": true }, (0, import_react3.createElement)("path", { d: "M5 12.5L10 7.5l5 5" }));
 var lineIcon = (paths) => function LineIcon() {
-  return (0, import_react2.createElement)(
+  return (0, import_react3.createElement)(
     "svg",
     { width: 15, height: 15, viewBox: "0 0 20 20", fill: "none", stroke: "currentColor", strokeWidth: 1.5, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": true },
-    paths.map((d, index) => (0, import_react2.createElement)("path", { key: index, d }))
+    paths.map((d, index) => (0, import_react3.createElement)("path", { key: index, d }))
   );
 };
 var CLOUD = "M6.5 15.25H5.75a3.25 3.25 0 0 1-.55-6.45 4.75 4.75 0 0 1 9.2-1.1 3.75 3.75 0 0 1 .1 7.55H13.5";
 function CloudDownloadIcon({ done = false }) {
-  return (0, import_react2.createElement)(
+  return (0, import_react3.createElement)(
     "svg",
     { width: 16, height: 16, viewBox: "0 0 20 20", fill: "none", stroke: "currentColor", strokeWidth: 1.5, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": true },
-    (0, import_react2.createElement)("path", { d: CLOUD }),
-    done ? (0, import_react2.createElement)("path", { d: "M7.75 13.25l1.75 1.75 3-3.25" }) : (0, import_react2.createElement)("g", { className: "bt-cloud-arrow" }, (0, import_react2.createElement)("path", { d: "M10 9.75v7" }), (0, import_react2.createElement)("path", { d: "M7.75 14.5L10 16.75l2.25-2.25" }))
+    (0, import_react3.createElement)("path", { d: CLOUD }),
+    done ? (0, import_react3.createElement)("path", { d: "M7.75 13.25l1.75 1.75 3-3.25" }) : (0, import_react3.createElement)("g", { className: "bt-cloud-arrow" }, (0, import_react3.createElement)("path", { d: "M10 9.75v7" }), (0, import_react3.createElement)("path", { d: "M7.75 14.5L10 16.75l2.25-2.25" }))
   );
 }
 var SmileIcon = lineIcon(["M10 3.5a6.5 6.5 0 1 1 0 13 6.5 6.5 0 0 1 0-13z", "M7.3 11.6a3.4 3.4 0 0 0 5.4 0", "M7.75 8.25h.01M12.25 8.25h.01"]);
@@ -31411,10 +37837,10 @@ var DotsIcon = lineIcon(["M5 10h.01M10 10h.01M15 10h.01"]);
 var CheckIcon = lineIcon(["M4.5 10.5l3.5 3.5 7.5-8"]);
 var GlobeIcon = lineIcon(["M10 3a7 7 0 1 0 0 14 7 7 0 0 0 0-14z", "M3 10h14", "M10 3c2 2.2 2.9 4.5 2.9 7S12 14.8 10 17c-2-2.2-2.9-4.5-2.9-7S8 5.2 10 3z"]);
 function GripIcon() {
-  return (0, import_react2.createElement)(
+  return (0, import_react3.createElement)(
     "svg",
     { width: 15, height: 15, viewBox: "0 0 20 20", fill: "currentColor", "aria-hidden": true },
-    [[7.5, 5], [12.5, 5], [7.5, 10], [12.5, 10], [7.5, 15], [12.5, 15]].map(([cx, cy]) => (0, import_react2.createElement)("circle", { key: `${cx}-${cy}`, cx, cy, r: 1.25 }))
+    [[7.5, 5], [12.5, 5], [7.5, 10], [12.5, 10], [7.5, 15], [12.5, 15]].map(([cx, cy]) => (0, import_react3.createElement)("circle", { key: `${cx}-${cy}`, cx, cy, r: 1.25 }))
   );
 }
 var RefreshIcon = lineIcon(["M15.5 8.5A5.75 5.75 0 0 0 5 6.6", "M4.5 3.75v3.5H8", "M4.5 11.5A5.75 5.75 0 0 0 15 13.4", "M15.5 16.25v-3.5H12"]);
@@ -31435,14 +37861,14 @@ var ClockIcon = lineIcon(["M10 3.5a6.5 6.5 0 1 1 0 13 6.5 6.5 0 0 1 0-13z", "M10
 var GearIcon = lineIcon(["M10 7.4a2.6 2.6 0 1 1 0 5.2 2.6 2.6 0 0 1 0-5.2z", "M7.85 4.4l.29-1.87a7.7 7.7 0 0 1 3.72 0l.29 1.87a6 6 0 0 1 1.63.94l1.76-.69a7.7 7.7 0 0 1 1.86 3.23l-1.47 1.18a6 6 0 0 1 0 1.88l1.47 1.18a7.7 7.7 0 0 1-1.86 3.23l-1.76-.69a6 6 0 0 1-1.63.94l-.29 1.87a7.7 7.7 0 0 1-3.72 0l-.29-1.87a6 6 0 0 1-1.63-.94l-1.76.69a7.7 7.7 0 0 1-1.86-3.23l1.47-1.18a6 6 0 0 1 0-1.88L2.6 7.88a7.7 7.7 0 0 1 1.86-3.23l1.76.69a6 6 0 0 1 1.63-.94z"]);
 var PinIcon = lineIcon(["M12.5 3l4.5 4.5-3 1.5-2.5 2.5.5 3.5-1.5 1.5L7 13 3.5 16.5", "M7 13l-3.5-3.5L5 8l3.5.5L11 6l1.5-3"]);
 function PinMarkIcon() {
-  return (0, import_react2.createElement)(
+  return (0, import_react3.createElement)(
     "svg",
     { width: 12, height: 12, viewBox: "0 0 20 20", fill: "currentColor", "aria-hidden": true },
-    (0, import_react2.createElement)(
+    (0, import_react3.createElement)(
       "g",
       { transform: "rotate(45 10 10)" },
-      (0, import_react2.createElement)("path", { d: "M8 2.5h4a.9.9 0 0 1 0 1.8h-.4v4.1c0 1.4 1.1 2.6 2.6 3.1l.7.3v1.5H5.1v-1.5l.7-.3c1.5-.5 2.6-1.7 2.6-3.1V4.3H8a.9.9 0 0 1 0-1.8z" }),
-      (0, import_react2.createElement)("path", { d: "M9.35 13.3h1.3v3.6L10 18l-.65-1.1z" })
+      (0, import_react3.createElement)("path", { d: "M8 2.5h4a.9.9 0 0 1 0 1.8h-.4v4.1c0 1.4 1.1 2.6 2.6 3.1l.7.3v1.5H5.1v-1.5l.7-.3c1.5-.5 2.6-1.7 2.6-3.1V4.3H8a.9.9 0 0 1 0-1.8z" }),
+      (0, import_react3.createElement)("path", { d: "M9.35 13.3h1.3v3.6L10 18l-.65-1.1z" })
     )
   );
 }
@@ -31458,10 +37884,10 @@ var ShieldIcon = lineIcon(["M10 2.75l6 2.5v4.5c0 3.7-2.55 6.45-6 7.5-3.45-1.05-6
 var StarLineIcon = lineIcon(["M10 3l2.1 4.3 4.7.7-3.4 3.3.8 4.7L10 13.8 5.8 16l.8-4.7L3.2 8l4.7-.7z"]);
 var CopyIcon = lineIcon(["M8.5 7h6A1.5 1.5 0 0 1 16 8.5v6a1.5 1.5 0 0 1-1.5 1.5h-6A1.5 1.5 0 0 1 7 14.5v-6A1.5 1.5 0 0 1 8.5 7z", "M4 12.5V5.5A1.5 1.5 0 0 1 5.5 4H13"]);
 function QuoteIcon({ size = 14 } = {}) {
-  return (0, import_react2.createElement)(
+  return (0, import_react3.createElement)(
     "svg",
     { width: size, height: size, viewBox: "0 0 20 20", fill: "currentColor", "aria-hidden": true },
-    (0, import_react2.createElement)("path", { d: "M8.4 6.2c-2.2 1-3.5 2.7-3.6 5h1.8A1.9 1.9 0 0 1 8.5 13v1.1A1.9 1.9 0 0 1 6.6 16H5.4a2.4 2.4 0 0 1-2.4-2.4v-.8c0-3.7 1.8-6.4 4.8-7.8l.6 1.2zm7.2 0c-2.2 1-3.5 2.7-3.6 5h1.8a1.9 1.9 0 0 1 1.9 1.9v1.1a1.9 1.9 0 0 1-1.9 1.9h-1.2a2.4 2.4 0 0 1-2.4-2.4v-.8c0-3.7 1.8-6.4 4.8-7.8l.6 1.2z" })
+    (0, import_react3.createElement)("path", { d: "M8.4 6.2c-2.2 1-3.5 2.7-3.6 5h1.8A1.9 1.9 0 0 1 8.5 13v1.1A1.9 1.9 0 0 1 6.6 16H5.4a2.4 2.4 0 0 1-2.4-2.4v-.8c0-3.7 1.8-6.4 4.8-7.8l.6 1.2zm7.2 0c-2.2 1-3.5 2.7-3.6 5h1.8a1.9 1.9 0 0 1 1.9 1.9v1.1a1.9 1.9 0 0 1-1.9 1.9h-1.2a2.4 2.4 0 0 1-2.4-2.4v-.8c0-3.7 1.8-6.4 4.8-7.8l.6 1.2z" })
   );
 }
 var EyeIcon = lineIcon(["M2.5 10s2.8-4.75 7.5-4.75S17.5 10 17.5 10s-2.8 4.75-7.5 4.75S2.5 10 2.5 10z", "M10 8a2 2 0 1 0 0 4 2 2 0 0 0 0-4z"]);
@@ -31501,18 +37927,18 @@ var LockIcon = lineIcon(["M6.5 9V7a3.5 3.5 0 0 1 7 0v2", "M4.5 9h11a2 2 0 0 1 2 
 var WarnIcon = lineIcon(["M10 3.5l7 12.5H3z", "M10 8.5v3.5", "M10 14.2h.01"]);
 var SETTINGS_ICONS = { guide: CompassIcon, general: GearIcon, appearance: PaletteIcon, bots: PeopleIcon, groups: ChatsIcon, im: SendIcon, usage: GaugeIcon };
 function OverviewIcon() {
-  return (0, import_react2.createElement)(
+  return (0, import_react3.createElement)(
     "svg",
     { width: 16, height: 16, viewBox: "0 0 20 20", fill: "none", stroke: "currentColor", strokeWidth: 1.6, "aria-hidden": true },
-    (0, import_react2.createElement)("rect", { x: 3, y: 3, width: 6, height: 6, rx: 1.8 }),
-    (0, import_react2.createElement)("rect", { x: 11, y: 3, width: 6, height: 6, rx: 1.8 }),
-    (0, import_react2.createElement)("rect", { x: 3, y: 11, width: 6, height: 6, rx: 1.8 }),
-    (0, import_react2.createElement)("rect", { x: 11, y: 11, width: 6, height: 6, rx: 1.8 })
+    (0, import_react3.createElement)("rect", { x: 3, y: 3, width: 6, height: 6, rx: 1.8 }),
+    (0, import_react3.createElement)("rect", { x: 11, y: 3, width: 6, height: 6, rx: 1.8 }),
+    (0, import_react3.createElement)("rect", { x: 3, y: 11, width: 6, height: 6, rx: 1.8 }),
+    (0, import_react3.createElement)("rect", { x: 11, y: 11, width: 6, height: 6, rx: 1.8 })
   );
 }
 
 // src/client/ui/card.js
-var import_react3 = require("react");
+var import_react4 = require("react");
 var ACTION_CLASS = {
   primary: "bt-q-submit",
   secondary: "bt-q-btn",
@@ -31524,10 +37950,10 @@ function renderActionButton(item, index) {
   const cls = [ACTION_CLASS[item.variant ?? "secondary"] ?? "bt-q-btn", item.className].filter(Boolean).join(" ");
   const content = !item.icon && !item.kbd ? [item.label] : [
     item.icon ? item.icon : null,
-    (0, import_react3.createElement)("span", null, item.label),
-    item.kbd ? (0, import_react3.createElement)("kbd", { className: "bt-card-kbd", "aria-hidden": true }, item.kbd) : null
+    (0, import_react4.createElement)("span", null, item.label),
+    item.kbd ? (0, import_react4.createElement)("kbd", { className: "bt-card-kbd", "aria-hidden": true }, item.kbd) : null
   ];
-  return (0, import_react3.createElement)("button", {
+  return (0, import_react4.createElement)("button", {
     key: item.key ?? index,
     type: item.type ?? "button",
     className: cls,
@@ -31579,17 +38005,17 @@ function ActionCard({
   wrap: wrap2 = true,
   children = null
 }) {
-  const autoTitleId = (0, import_react3.useId)();
+  const autoTitleId = (0, import_react4.useId)();
   const titleId = givenTitleId ?? (title ? autoTitleId : void 0);
   const dock = mode === "dock";
   const cardClasses = ["bt-q", dock ? "bt-q-raised" : "", className].filter(Boolean).join(" ");
   const hasHead = Boolean(icon3 || dotTone || title || detail || headMeta || badge || onDismiss);
-  const footNode = footer !== null && footer !== void 0 ? footer : Array.isArray(buttons) && buttons.some(Boolean) ? (0, import_react3.createElement)(
+  const footNode = footer !== null && footer !== void 0 ? footer : Array.isArray(buttons) && buttons.some(Boolean) ? (0, import_react4.createElement)(
     "div",
     { className: footClassName ? `bt-q-foot ${footClassName}` : "bt-q-foot" },
     buttons.map(renderActionButton)
   ) : null;
-  const card = (0, import_react3.createElement)(
+  const card = (0, import_react4.createElement)(
     as,
     {
       ref: cardRef,
@@ -31612,35 +38038,35 @@ function ActionCard({
       style: !wrap2 && hidden ? { display: "none" } : void 0,
       ...dataAttrs
     },
-    header !== null ? header : hasHead ? (0, import_react3.createElement)(
+    header !== null ? header : hasHead ? (0, import_react4.createElement)(
       "div",
       { className: headClassName ? `bt-q-head ${headClassName}` : "bt-q-head" },
-      dotTone ? (0, import_react3.createElement)("span", { className: "bt-card-dot", "data-tone": dotTone, "aria-hidden": true }) : null,
-      icon3 ? (0, import_react3.createElement)("span", { className: "bt-card-icon", "aria-hidden": true }, icon3) : null,
-      (0, import_react3.createElement)(
+      dotTone ? (0, import_react4.createElement)("span", { className: "bt-card-dot", "data-tone": dotTone, "aria-hidden": true }) : null,
+      icon3 ? (0, import_react4.createElement)("span", { className: "bt-card-icon", "aria-hidden": true }, icon3) : null,
+      (0, import_react4.createElement)(
         "div",
         { className: "bt-q-text" },
-        title ? (0, import_react3.createElement)("p", { className: "bt-q-title", id: titleId }, title) : null,
-        detail ? (0, import_react3.createElement)("div", { className: "bt-q-detail" }, detail) : null,
+        title ? (0, import_react4.createElement)("p", { className: "bt-q-title", id: titleId }, title) : null,
+        detail ? (0, import_react4.createElement)("div", { className: "bt-q-detail" }, detail) : null,
         headMeta
       ),
       badge,
-      onDismiss ? (0, import_react3.createElement)("button", {
+      onDismiss ? (0, import_react4.createElement)("button", {
         type: "button",
         className: "bt-q-x",
         "aria-label": dismissLabel || t("Dismiss"),
         title: dismissTitle || dismissLabel || t("Dismiss"),
         disabled: dismissDisabled,
         onClick: onDismiss
-      }, (0, import_react3.createElement)(CloseIcon)) : null
+      }, (0, import_react4.createElement)(CloseIcon)) : null
     ) : null,
     children,
-    error ? (0, import_react3.createElement)("div", { className: "bt-card-error", role: "alert" }, error) : null,
+    error ? (0, import_react4.createElement)("div", { className: "bt-card-error", role: "alert" }, error) : null,
     footNode
   );
   if (!wrap2) return card;
   const wrapClasses = [dock ? "bt-q-dock" : "bt-q-inline", wrapperClassName].filter(Boolean).join(" ");
-  return (0, import_react3.createElement)("div", {
+  return (0, import_react4.createElement)("div", {
     className: wrapClasses,
     style: hidden ? { display: "none" } : void 0,
     onFocusCapture,
@@ -31678,8 +38104,8 @@ function SettledCard({
     dismissed ? "bt-q-dismissed" : "",
     className
   ].filter(Boolean).join(" ");
-  const statusTrailing = badge ?? (checked ? (0, import_react3.createElement)("span", { className: "bt-q-check", title: checkedLabel || t("Done") }, (0, import_react3.createElement)(CheckIcon)) : null);
-  const head = expandable ? (0, import_react3.createElement)(
+  const statusTrailing = badge ?? (checked ? (0, import_react4.createElement)("span", { className: "bt-q-check", title: checkedLabel || t("Done") }, (0, import_react4.createElement)(CheckIcon)) : null);
+  const head = expandable ? (0, import_react4.createElement)(
     "button",
     {
       type: "button",
@@ -31688,18 +38114,18 @@ function SettledCard({
       title: open ? t("Show less") : t("Show more"),
       onClick: onToggle
     },
-    icon3 ? (0, import_react3.createElement)("span", { className: "bt-card-icon", "aria-hidden": true }, icon3) : null,
-    (0, import_react3.createElement)("span", { className: "bt-q-text" }, title ? (0, import_react3.createElement)("span", { className: "bt-q-title" }, title) : null),
+    icon3 ? (0, import_react4.createElement)("span", { className: "bt-card-icon", "aria-hidden": true }, icon3) : null,
+    (0, import_react4.createElement)("span", { className: "bt-q-text" }, title ? (0, import_react4.createElement)("span", { className: "bt-q-title" }, title) : null),
     statusTrailing,
-    (0, import_react3.createElement)("span", { className: "bt-q-chevron", "aria-hidden": true }, (0, import_react3.createElement)(ChevronDownIcon))
-  ) : (0, import_react3.createElement)(
+    (0, import_react4.createElement)("span", { className: "bt-q-chevron", "aria-hidden": true }, (0, import_react4.createElement)(ChevronDownIcon))
+  ) : (0, import_react4.createElement)(
     "div",
     { className: "bt-q-head" },
-    icon3 ? (0, import_react3.createElement)("span", { className: "bt-card-icon", "aria-hidden": true }, icon3) : null,
-    (0, import_react3.createElement)("div", { className: "bt-q-text" }, title ? (0, import_react3.createElement)("p", { className: "bt-q-title" }, title) : null),
+    icon3 ? (0, import_react4.createElement)("span", { className: "bt-card-icon", "aria-hidden": true }, icon3) : null,
+    (0, import_react4.createElement)("div", { className: "bt-q-text" }, title ? (0, import_react4.createElement)("p", { className: "bt-q-title" }, title) : null),
     statusTrailing
   );
-  const body = (0, import_react3.createElement)(
+  const body = (0, import_react4.createElement)(
     "div",
     {
       ref: cardRef,
@@ -31714,14 +38140,14 @@ function SettledCard({
     },
     head,
     !open ? summary : null,
-    showBody ? (0, import_react3.createElement)("div", {
+    showBody ? (0, import_react4.createElement)("div", {
       ref: bodyRef,
       className: "bt-q-expand",
       "data-leaving": leaving ? "" : void 0,
       style: leaving ? { "--bt-fold-top": `${foldTop}px` } : void 0
     }, children) : null
   );
-  return inline ? (0, import_react3.createElement)("div", { className: "bt-q-inline" }, body) : body;
+  return inline ? (0, import_react4.createElement)("div", { className: "bt-q-inline" }, body) : body;
 }
 function CardShell({
   icon: icon3 = null,
@@ -31740,7 +38166,7 @@ function CardShell({
   children = null
 }) {
   const running = phase === "preparing" || phase === "start";
-  const headButton = (0, import_react3.createElement)(
+  const headButton = (0, import_react4.createElement)(
     "button",
     {
       type: "button",
@@ -31749,19 +38175,19 @@ function CardShell({
       "aria-expanded": hasBody ? expanded : void 0,
       onClick: hasBody ? onToggle : void 0
     },
-    (0, import_react3.createElement)("span", { className: "dsb-tool-dot", "aria-hidden": true }),
-    icon3 ? (0, import_react3.createElement)("span", { className: "dsb-tool-icon", "aria-hidden": true }, typeof icon3 === "function" ? (0, import_react3.createElement)(icon3) : icon3) : null,
-    (0, import_react3.createElement)("span", { className: "dsb-tool-name" }, label),
-    summary ? (0, import_react3.createElement)("span", { className: "dsb-tool-summary", title: summaryTitle ?? (typeof summary === "string" ? summary : void 0) }, summary) : null,
-    (0, import_react3.createElement)(
+    (0, import_react4.createElement)("span", { className: "dsb-tool-dot", "aria-hidden": true }),
+    icon3 ? (0, import_react4.createElement)("span", { className: "dsb-tool-icon", "aria-hidden": true }, typeof icon3 === "function" ? (0, import_react4.createElement)(icon3) : icon3) : null,
+    (0, import_react4.createElement)("span", { className: "dsb-tool-name" }, label),
+    summary ? (0, import_react4.createElement)("span", { className: "dsb-tool-summary", title: summaryTitle ?? (typeof summary === "string" ? summary : void 0) }, summary) : null,
+    (0, import_react4.createElement)(
       "span",
       { className: "dsb-tool-meta" },
       badges,
-      running ? (0, import_react3.createElement)("span", { className: "dsb-tool-state" }, t("Running")) : isError && (!badges || Array.isArray(badges) && badges.length === 0) ? (0, import_react3.createElement)("span", { className: "dsb-tool-state" }, t("Error")) : duration ? (0, import_react3.createElement)("span", { className: "dsb-tool-time" }, duration) : null,
-      hasBody ? (0, import_react3.createElement)("span", { className: "dsb-tool-chev", "aria-hidden": true }, (0, import_react3.createElement)(ChevronRightIcon)) : null
+      running ? (0, import_react4.createElement)("span", { className: "dsb-tool-state" }, t("Running")) : isError && (!badges || Array.isArray(badges) && badges.length === 0) ? (0, import_react4.createElement)("span", { className: "dsb-tool-state" }, t("Error")) : duration ? (0, import_react4.createElement)("span", { className: "dsb-tool-time" }, duration) : null,
+      hasBody ? (0, import_react4.createElement)("span", { className: "dsb-tool-chev", "aria-hidden": true }, (0, import_react4.createElement)(ChevronRightIcon)) : null
     )
   );
-  return (0, import_react3.createElement)(
+  return (0, import_react4.createElement)(
     "div",
     {
       className: className ? `dsb-tool ${className}` : "dsb-tool",
@@ -31769,17 +38195,17 @@ function CardShell({
       "data-error": isError || void 0,
       "data-open": expanded || void 0
     },
-    headerAction ? (0, import_react3.createElement)(
+    headerAction ? (0, import_react4.createElement)(
       "div",
       { className: "dsb-tool-head-row" },
       headButton,
-      (0, import_react3.createElement)("div", { className: "dsb-tool-head-action" }, headerAction)
+      (0, import_react4.createElement)("div", { className: "dsb-tool-head-action" }, headerAction)
     ) : headButton,
-    expanded && hasBody ? (0, import_react3.createElement)("div", { className: "dsb-tool-body" }, children) : null
+    expanded && hasBody ? (0, import_react4.createElement)("div", { className: "dsb-tool-body" }, children) : null
   );
 }
 function CardDock({ className = "", children }) {
-  return (0, import_react3.createElement)("div", { className: className ? `bt-card-dock ${className}` : "bt-card-dock" }, children);
+  return (0, import_react4.createElement)("div", { className: className ? `bt-card-dock ${className}` : "bt-card-dock" }, children);
 }
 var CARD_CSS = `
 :where(.bt-card-dock){display:flex;flex-direction:column;align-items:center;gap:6px;width:100%;min-width:0}
@@ -31823,8 +38249,8 @@ function ownedPopups(roots) {
 }
 
 // src/client/overlay-hooks.js
-var import_react4 = require("react");
-var useSafeLayoutEffect = typeof window !== "undefined" && typeof document !== "undefined" && typeof import_react4.useLayoutEffect === "function" ? import_react4.useLayoutEffect : import_react4.useEffect;
+var import_react5 = require("react");
+var useSafeLayoutEffect = typeof window !== "undefined" && typeof document !== "undefined" && typeof import_react5.useLayoutEffect === "function" ? import_react5.useLayoutEffect : import_react5.useEffect;
 var inertLocks = /* @__PURE__ */ new WeakMap();
 function acquireInert(element) {
   if (!element || typeof element !== "object") return;
@@ -32106,9 +38532,9 @@ var detachEscapeListeners = () => {
   }
 };
 function useEscape(onClose, active = true, { priority = 0 } = {}) {
-  const ref = (0, import_react4.useRef)(onClose);
+  const ref = (0, import_react5.useRef)(onClose);
   ref.current = onClose;
-  (0, import_react4.useEffect)(() => {
+  (0, import_react5.useEffect)(() => {
     if (!active) return void 0;
     const layer = { ref, priority };
     if (escapeLayers.length === 0) attachEscapeListeners();
@@ -32134,9 +38560,9 @@ function closeTopCloseLayer() {
   return true;
 }
 function useCloseLayer(onClose, active = true, { priority = 0 } = {}) {
-  const ref = (0, import_react4.useRef)(onClose);
+  const ref = (0, import_react5.useRef)(onClose);
   ref.current = onClose;
-  (0, import_react4.useEffect)(() => {
+  (0, import_react5.useEffect)(() => {
     if (!active) return void 0;
     const layer = { ref, priority };
     closeLayers.push(layer);
@@ -32148,7 +38574,7 @@ function useCloseLayer(onClose, active = true, { priority = 0 } = {}) {
 }
 
 // src/client/select-menu.js
-var import_react5 = require("react");
+var import_react6 = require("react");
 var import_react_dom = require("react-dom");
 var MENU_EXIT_MS = 120;
 var TYPEAHEAD_RESET_MS = 500;
@@ -32337,23 +38763,23 @@ function SelectMenu({
   "data-tour": dataTour
 }) {
   const resolvedAriaLabel = ariaLabel ?? label;
-  const listboxId = (0, import_react5.useId)();
-  const button = (0, import_react5.useRef)(null);
-  const menu = (0, import_react5.useRef)(null);
-  const list = (0, import_react5.useRef)(null);
-  const openIntent = (0, import_react5.useRef)(null);
-  const typeahead = (0, import_react5.useRef)({ query: "", at: 0 });
-  const [place, setPlace] = (0, import_react5.useState)(null);
+  const listboxId = (0, import_react6.useId)();
+  const button = (0, import_react6.useRef)(null);
+  const menu = (0, import_react6.useRef)(null);
+  const list = (0, import_react6.useRef)(null);
+  const openIntent = (0, import_react6.useRef)(null);
+  const typeahead = (0, import_react6.useRef)({ query: "", at: 0 });
+  const [place, setPlace] = (0, import_react6.useState)(null);
   const [shownPlace, leaving] = useLinger(place, MENU_EXIT_MS);
   const isOpen = place !== null;
   const tick = useViewport(isOpen);
-  const [resizeTick, setResizeTick] = (0, import_react5.useState)(0);
-  const flat = (0, import_react5.useMemo)(() => flattenOptions(options), [options]);
+  const [resizeTick, setResizeTick] = (0, import_react6.useState)(0);
+  const flat = (0, import_react6.useMemo)(() => flattenOptions(options), [options]);
   const selected = flat.find((option) => Object.is(option.value, value));
   const isDisabled = disabled || flat.length === 0;
   const isPlaceholder = selected === void 0 && placeholder !== "";
   const displayLabel = selected ? selected.label : placeholder || (value !== void 0 && value !== null ? String(value) : "");
-  (0, import_react5.useLayoutEffect)(() => registerPopupOwner(button, menu), []);
+  (0, import_react6.useLayoutEffect)(() => registerPopupOwner(button, menu), []);
   const close = () => {
     openIntent.current = null;
     setPlace(null);
@@ -32363,14 +38789,14 @@ function SelectMenu({
     openIntent.current = intent;
     setPlace(measureSelectPlace(button.current, { variant, minMenuWidth }));
   };
-  (0, import_react5.useEffect)(() => {
+  (0, import_react6.useEffect)(() => {
     if (isDisabled && isOpen) close();
   }, [isDisabled, isOpen]);
   useEscape(() => {
     close();
     button.current?.focus?.({ preventScroll: true });
   }, isOpen, { priority: ESCAPE_PRIORITY.SELECT_MENU });
-  (0, import_react5.useEffect)(() => {
+  (0, import_react6.useEffect)(() => {
     if (!isOpen || typeof window === "undefined") return void 0;
     const onResize2 = () => setResizeTick((count) => count + 1);
     const onDown = (event) => {
@@ -32440,7 +38866,7 @@ function SelectMenu({
       window.removeEventListener("keydown", onKey, true);
     };
   }, [isOpen]);
-  (0, import_react5.useLayoutEffect)(() => {
+  (0, import_react6.useLayoutEffect)(() => {
     if (!isOpen) return;
     const box = menu.current;
     const scroller = list.current ?? box;
@@ -32487,7 +38913,7 @@ function SelectMenu({
   };
   const renderOption = (option, key) => {
     const isSelected = Object.is(option.value, value);
-    return (0, import_react5.createElement)(
+    return (0, import_react6.createElement)(
       "button",
       {
         key,
@@ -32504,16 +38930,16 @@ function SelectMenu({
           }
         }
       },
-      (0, import_react5.createElement)("span", { className: "bt-menu-label" }, option.label),
-      (0, import_react5.createElement)("span", { className: "bt-sel-tick", "aria-hidden": true }, isSelected ? (0, import_react5.createElement)(CheckIcon) : null)
+      (0, import_react6.createElement)("span", { className: "bt-menu-label" }, option.label),
+      (0, import_react6.createElement)("span", { className: "bt-sel-tick", "aria-hidden": true }, isSelected ? (0, import_react6.createElement)(CheckIcon) : null)
     );
   };
   const menuContent = (options ?? []).map((entry, index) => {
     if (isGroup(entry)) {
-      return (0, import_react5.createElement)(
+      return (0, import_react6.createElement)(
         "div",
         { key: `g:${entry.group}:${index}`, role: "group", "aria-label": entry.group, className: "bt-sel-group-box" },
-        (0, import_react5.createElement)("div", { className: "bt-sel-group", "aria-hidden": true }, entry.group),
+        (0, import_react6.createElement)("div", { className: "bt-sel-group", "aria-hidden": true }, entry.group),
         entry.options.map((option, optIndex) => renderOption(option, `${String(option.value)}:${optIndex}`))
       );
     }
@@ -32522,10 +38948,10 @@ function SelectMenu({
   const triggerClass = className ? `bt-sel ${className}` : "bt-sel";
   const popupClass = `bt-menu bt-sel-menu${shownPlace?.bottom !== void 0 ? " bt-menu-up" : ""}${menuClassName ? ` ${menuClassName}` : ""}`;
   const portalTarget = typeof document === "undefined" ? null : document.body;
-  return (0, import_react5.createElement)(
-    import_react5.Fragment,
+  return (0, import_react6.createElement)(
+    import_react6.Fragment,
     null,
-    (0, import_react5.createElement)(
+    (0, import_react6.createElement)(
       "button",
       {
         ref: button,
@@ -32563,10 +38989,10 @@ function SelectMenu({
           }
         }
       },
-      (0, import_react5.createElement)("span", { className: "bt-sel-label" }, displayLabel),
-      (0, import_react5.createElement)("span", { className: "bt-sel-caret", "aria-hidden": true }, (0, import_react5.createElement)(ChevronDownIcon))
+      (0, import_react6.createElement)("span", { className: "bt-sel-label" }, displayLabel),
+      (0, import_react6.createElement)("span", { className: "bt-sel-caret", "aria-hidden": true }, (0, import_react6.createElement)(ChevronDownIcon))
     ),
-    shownPlace && portalTarget ? (0, import_react_dom.createPortal)((0, import_react5.createElement)("div", {
+    shownPlace && portalTarget ? (0, import_react_dom.createPortal)((0, import_react6.createElement)("div", {
       ref: menu,
       id: listboxId,
       role: "listbox",
@@ -32577,14 +39003,14 @@ function SelectMenu({
       "data-compact": variant === "compact" ? "" : void 0,
       "data-leaving": leaving ? "" : void 0,
       style: shownPlace
-    }, (0, import_react5.createElement)("div", { ref: list, className: "bt-sel-list", role: "none" }, menuContent)), portalTarget) : null
+    }, (0, import_react6.createElement)("div", { ref: list, className: "bt-sel-list", role: "none" }, menuContent)), portalTarget) : null
   );
 }
 
 // src/client/ui/controls.js
-var import_react6 = require("react");
+var import_react7 = require("react");
 function Switch({ on, label, disabled = false, className = "", onChange }) {
-  return (0, import_react6.createElement)("button", {
+  return (0, import_react7.createElement)("button", {
     type: "button",
     role: "switch",
     className: className ? `bt-switch ${className}` : "bt-switch",
@@ -32592,29 +39018,29 @@ function Switch({ on, label, disabled = false, className = "", onChange }) {
     "aria-label": label,
     disabled,
     onClick: () => onChange(!on)
-  }, (0, import_react6.createElement)("span", { className: "bt-switch-knob", "aria-hidden": true }));
+  }, (0, import_react7.createElement)("span", { className: "bt-switch-knob", "aria-hidden": true }));
 }
 function SwitchRow({ label, hint = null, on, disabled = false, onChange, className = "", tour = null }) {
-  return (0, import_react6.createElement)(
+  return (0, import_react7.createElement)(
     "div",
     {
       className: className ? `bt-set-row bt-bs-row ${className}` : "bt-set-row bt-bs-row",
       "data-tour": tour || void 0
     },
-    (0, import_react6.createElement)(
+    (0, import_react7.createElement)(
       "span",
       { className: "bt-set-copy" },
-      (0, import_react6.createElement)("span", { className: "bt-bs-label" }, label),
-      hint ? (0, import_react6.createElement)("span", { className: "bt-set-hint" }, hint) : null
+      (0, import_react7.createElement)("span", { className: "bt-bs-label" }, label),
+      hint ? (0, import_react7.createElement)("span", { className: "bt-set-hint" }, hint) : null
     ),
-    (0, import_react6.createElement)(Switch, { on, label, disabled, onChange })
+    (0, import_react7.createElement)(Switch, { on, label, disabled, onChange })
   );
 }
 function InlineText({ label, value, placeholder, required = false, maxLength, multiline = false, className, autoFocus = false, disabled = false, onSave, onDone }) {
-  const [draft, setDraft] = (0, import_react6.useState)(null);
-  const reverting = (0, import_react6.useRef)(false);
-  const field = (0, import_react6.useRef)(null);
-  (0, import_react6.useEffect)(() => {
+  const [draft, setDraft] = (0, import_react7.useState)(null);
+  const reverting = (0, import_react7.useRef)(false);
+  const field = (0, import_react7.useRef)(null);
+  (0, import_react7.useEffect)(() => {
     const node = field.current;
     if (!autoFocus || disabled || !node) return;
     node.focus();
@@ -32647,7 +39073,7 @@ function InlineText({ label, value, placeholder, required = false, maxLength, mu
       finish(outcome);
     }
   };
-  return (0, import_react6.createElement)(multiline ? "textarea" : "input", {
+  return (0, import_react7.createElement)(multiline ? "textarea" : "input", {
     ref: field,
     className: className ?? (multiline ? "bt-bs-input bt-bs-area" : "bt-bs-input"),
     value: draft ?? value ?? "",
@@ -32674,53 +39100,53 @@ function InlineText({ label, value, placeholder, required = false, maxLength, mu
   });
 }
 function SettingSection({ title = null, action = null, className = "", tour = null, children }) {
-  return (0, import_react6.createElement)(
+  return (0, import_react7.createElement)(
     "section",
     {
       className: className ? `bt-set-section ${className}` : "bt-set-section",
       "data-tour": tour || void 0
     },
-    action ? (0, import_react6.createElement)("div", { className: "bt-la-sec-head" }, title ? (0, import_react6.createElement)("h3", null, title) : null, action) : title ? (0, import_react6.createElement)("h3", null, title) : null,
-    (0, import_react6.createElement)("div", { className: "bt-set-card" }, children)
+    action ? (0, import_react7.createElement)("div", { className: "bt-la-sec-head" }, title ? (0, import_react7.createElement)("h3", null, title) : null, action) : title ? (0, import_react7.createElement)("h3", null, title) : null,
+    (0, import_react7.createElement)("div", { className: "bt-set-card" }, children)
   );
 }
 function SettingCard({ title = null, children }) {
-  return (0, import_react6.createElement)(SettingSection, { title }, children);
+  return (0, import_react7.createElement)(SettingSection, { title }, children);
 }
 function SettingRow({ label, hint = null, stack = false, asLabel = false, className = "", tour = null, children = null }) {
   if (asLabel) {
-    return (0, import_react6.createElement)(
+    return (0, import_react7.createElement)(
       "label",
       {
         className: [stack ? "bt-set-row bt-bs-row bt-bs-stack" : "bt-set-row bt-bs-row", className].filter(Boolean).join(" "),
         "data-tour": tour || void 0
       },
-      (0, import_react6.createElement)(
+      (0, import_react7.createElement)(
         "span",
         { className: "bt-set-copy" },
-        (0, import_react6.createElement)("span", { className: "bt-bs-label" }, label),
-        hint ? (0, import_react6.createElement)("span", { className: "bt-set-hint" }, hint) : null
+        (0, import_react7.createElement)("span", { className: "bt-bs-label" }, label),
+        hint ? (0, import_react7.createElement)("span", { className: "bt-set-hint" }, hint) : null
       ),
       children
     );
   }
-  return (0, import_react6.createElement)(
+  return (0, import_react7.createElement)(
     "div",
     {
       className: [stack ? "bt-set-row bt-bs-stack" : "bt-set-row", className].filter(Boolean).join(" "),
       "data-tour": tour || void 0
     },
-    (0, import_react6.createElement)(
+    (0, import_react7.createElement)(
       "div",
       { className: "bt-set-copy" },
-      (0, import_react6.createElement)("span", null, label),
-      hint ? (0, import_react6.createElement)("span", { className: "bt-set-hint" }, hint) : null
+      (0, import_react7.createElement)("span", null, label),
+      hint ? (0, import_react7.createElement)("span", { className: "bt-set-hint" }, hint) : null
     ),
-    children ? (0, import_react6.createElement)("div", { className: "bt-set-control" }, children) : null
+    children ? (0, import_react7.createElement)("div", { className: "bt-set-control" }, children) : null
   );
 }
 function Choice({ label, value, options, pick: pick2, className = "bt-look-seg", translate = true, disabled = false }) {
-  return (0, import_react6.createElement)(Segmented, { label, value, className }, options.map(([id, text]) => (0, import_react6.createElement)("button", {
+  return (0, import_react7.createElement)(Segmented, { label, value, className }, options.map(([id, text]) => (0, import_react7.createElement)("button", {
     key: id,
     type: "button",
     "aria-pressed": value === id,
@@ -32732,20 +39158,20 @@ function Choice({ label, value, options, pick: pick2, className = "bt-look-seg",
 }
 function StatusAlert({ error = "", notice = "", className = "" }) {
   if (!error && !notice) return null;
-  return (0, import_react6.createElement)("div", {
+  return (0, import_react7.createElement)("div", {
     className: [error ? "bt-error" : "bt-set-hint", className].filter(Boolean).join(" "),
     role: error ? "alert" : "status"
   }, error || notice);
 }
 function EmptyState({ children, className = "" }) {
-  return (0, import_react6.createElement)("div", { className: className ? `bt-empty ${className}` : "bt-empty" }, children);
+  return (0, import_react7.createElement)("div", { className: className ? `bt-empty ${className}` : "bt-empty" }, children);
 }
 function SearchInput({ value, onChange, placeholder = "", label = "", className = "", autoFocus = false }) {
-  return (0, import_react6.createElement)(
+  return (0, import_react7.createElement)(
     "div",
     { className: className ? `bt-ui-search ${className}` : "bt-ui-search" },
-    (0, import_react6.createElement)("span", { className: "bt-ui-search-ico", "aria-hidden": true }, (0, import_react6.createElement)(SearchIcon)),
-    (0, import_react6.createElement)("input", {
+    (0, import_react7.createElement)("span", { className: "bt-ui-search-ico", "aria-hidden": true }, (0, import_react7.createElement)(SearchIcon)),
+    (0, import_react7.createElement)("input", {
       type: "search",
       className: "bt-ui-search-input",
       value,
@@ -32755,12 +39181,12 @@ function SearchInput({ value, onChange, placeholder = "", label = "", className 
       spellCheck: false,
       onChange: (event) => onChange(event.target.value)
     }),
-    value ? (0, import_react6.createElement)("button", {
+    value ? (0, import_react7.createElement)("button", {
       type: "button",
       className: "bt-ui-search-clear",
       "aria-label": t("Clear"),
       onClick: () => onChange("")
-    }, (0, import_react6.createElement)(CloseIcon)) : null
+    }, (0, import_react7.createElement)(CloseIcon)) : null
   );
 }
 var CONTROLS_CSS = `
@@ -32777,7 +39203,7 @@ var CONTROLS_CSS = `
 `;
 
 // src/client/ui/dialog.js
-var import_react7 = require("react");
+var import_react8 = require("react");
 var import_react_dom2 = require("react-dom");
 function Dialog({
   open = true,
@@ -32808,9 +39234,9 @@ function Dialog({
   dataAttrs = null,
   children = null
 }) {
-  const internalRef = (0, import_react7.useRef)(null);
+  const internalRef = (0, import_react8.useRef)(null);
   const ref = externalRef ?? internalRef;
-  const maskRef = (0, import_react7.useRef)(null);
+  const maskRef = (0, import_react8.useRef)(null);
   const setMaskRef = (node2) => {
     maskRef.current = node2;
     if (typeof layerRef === "function") layerRef(node2);
@@ -32823,7 +39249,7 @@ function Dialog({
     onClose?.();
   }, open && !leaving && typeof onClose === "function", { priority: escapePriority });
   useModalFocusTrap(ref, open && !leaving && focusTrap, { initialFocusRef, isolateRootRef: maskRef });
-  (0, import_react7.useEffect)(() => {
+  (0, import_react8.useEffect)(() => {
     if (!open || leaving || !autoFocus || focusTrap) return;
     ref.current?.focus?.({ preventScroll: true });
   }, [open, leaving, autoFocus, focusTrap, ref]);
@@ -32834,7 +39260,7 @@ function Dialog({
   const handleBackdrop = () => {
     if (closeOnBackdrop && !leaving) onClose?.();
   };
-  const node = (0, import_react7.createElement)(
+  const node = (0, import_react8.createElement)(
     "div",
     {
       ref: setMaskRef,
@@ -32850,14 +39276,14 @@ function Dialog({
         if (event.target === event.currentTarget && event.detail === 0) handleBackdrop();
       } : void 0
     },
-    scrimClassName ? (0, import_react7.createElement)("div", {
+    scrimClassName ? (0, import_react8.createElement)("div", {
       className: scrimClassName,
       style: scrimStyle,
       "data-bt-dialog-scrim": "",
       "aria-hidden": true,
       onClick: handleBackdrop
     }) : null,
-    (0, import_react7.createElement)(
+    (0, import_react8.createElement)(
       as,
       {
         ref,
@@ -32871,20 +39297,20 @@ function Dialog({
         onSubmit,
         ...dataAttrs
       },
-      header !== null ? header : title !== null ? (0, import_react7.createElement)(
+      header !== null ? header : title !== null ? (0, import_react8.createElement)(
         "div",
         { className: "bt-ui-dialog-head" },
-        (0, import_react7.createElement)("h2", { className: "bt-ui-dialog-title" }, title),
-        onClose ? (0, import_react7.createElement)("button", {
+        (0, import_react8.createElement)("h2", { className: "bt-ui-dialog-title" }, title),
+        onClose ? (0, import_react8.createElement)("button", {
           type: "button",
           className: "bt-icon-btn bt-ui-dialog-close",
           "aria-label": t("Close"),
           title: t("Close"),
           onClick: onClose
-        }, (0, import_react7.createElement)(CloseIcon)) : null
+        }, (0, import_react8.createElement)(CloseIcon)) : null
       ) : null,
       children,
-      footer ? (0, import_react7.createElement)("div", { className: "bt-ui-dialog-foot" }, footer) : null
+      footer ? (0, import_react8.createElement)("div", { className: "bt-ui-dialog-foot" }, footer) : null
     )
   );
   if (portal) {
@@ -32913,24 +39339,24 @@ var DIALOG_CSS = `
 `;
 
 // src/client/ui/island.js
-var import_react8 = require("react");
+var import_react9 = require("react");
 function IslandNotice({ shown, icon: icon3 = null, label, className = "" }) {
-  const inner = (0, import_react8.useRef)(null);
-  const [width, setWidth] = (0, import_react8.useState)(0);
-  (0, import_react8.useLayoutEffect)(() => {
+  const inner = (0, import_react9.useRef)(null);
+  const [width, setWidth] = (0, import_react9.useState)(0);
+  (0, import_react9.useLayoutEffect)(() => {
     if (shown) setWidth(inner.current?.scrollWidth ?? 0);
   }, [label, shown]);
-  return (0, import_react8.createElement)(
+  return (0, import_react9.createElement)(
     "span",
     {
       className: className ? `bt-pill-mem ${className}` : "bt-pill-mem",
       "aria-hidden": true,
       style: { "--bt-mem-w": `${width}px` }
     },
-    (0, import_react8.createElement)(
+    (0, import_react9.createElement)(
       "span",
       { className: "bt-pill-mem-in", ref: inner },
-      icon3 ? (0, import_react8.createElement)("span", { className: "bt-pill-mem-ico" }, icon3) : null,
+      icon3 ? (0, import_react9.createElement)("span", { className: "bt-pill-mem-ico" }, icon3) : null,
       label
     )
   );
@@ -32954,40 +39380,40 @@ function IslandPod({
   const interactive = typeof onClick === "function";
   const barClasses = ["bt-island-pod-bar", barClassName, className].filter(Boolean).join(" ");
   const content = [
-    dotTone ? (0, import_react8.createElement)("span", { key: "dot", className: "bt-island-pod-dot", "data-tone": dotTone, "aria-hidden": true }) : null,
-    icon3 ? (0, import_react8.createElement)("span", { key: "ico", className: "bt-island-pod-ico", "aria-hidden": true }, icon3) : null,
-    (0, import_react8.createElement)("span", { key: "lbl", className: "bt-island-pod-label" }, label),
-    meta ? (0, import_react8.createElement)("span", { key: "meta", className: "bt-island-pod-meta" }, meta) : null,
-    count !== null && count !== void 0 ? (0, import_react8.createElement)("span", { key: "cnt", className: "bt-island-pod-count" }, count) : null,
+    dotTone ? (0, import_react9.createElement)("span", { key: "dot", className: "bt-island-pod-dot", "data-tone": dotTone, "aria-hidden": true }) : null,
+    icon3 ? (0, import_react9.createElement)("span", { key: "ico", className: "bt-island-pod-ico", "aria-hidden": true }, icon3) : null,
+    (0, import_react9.createElement)("span", { key: "lbl", className: "bt-island-pod-label" }, label),
+    meta ? (0, import_react9.createElement)("span", { key: "meta", className: "bt-island-pod-meta" }, meta) : null,
+    count !== null && count !== void 0 ? (0, import_react9.createElement)("span", { key: "cnt", className: "bt-island-pod-count" }, count) : null,
     faces,
     action,
-    expandable && interactive ? (0, import_react8.createElement)("span", { key: "chev", className: "bt-goal-chev", "aria-hidden": true }, (0, import_react8.createElement)(ChevronDownIcon)) : null
+    expandable && interactive ? (0, import_react9.createElement)("span", { key: "chev", className: "bt-goal-chev", "aria-hidden": true }, (0, import_react9.createElement)(ChevronDownIcon)) : null
   ];
-  const bar = interactive ? (0, import_react8.createElement)("button", {
+  const bar = interactive ? (0, import_react9.createElement)("button", {
     type: "button",
     className: barClasses,
     "aria-expanded": expandable ? open : void 0,
     onClick,
     ...barAttrs
-  }, ...content) : (0, import_react8.createElement)("div", { className: barClasses, ...barAttrs }, ...content);
-  return (0, import_react8.createElement)(import_react8.Fragment, null, bar, open ? panel : null);
+  }, ...content) : (0, import_react9.createElement)("div", { className: barClasses, ...barAttrs }, ...content);
+  return (0, import_react9.createElement)(import_react9.Fragment, null, bar, open ? panel : null);
 }
 function IslandPanel({ label, className = "", footer = null, children }) {
-  return (0, import_react8.createElement)(
+  return (0, import_react9.createElement)(
     "div",
     {
       className: className ? `bt-island-panel ${className}` : "bt-island-panel",
       role: "region",
       "aria-label": label
     },
-    (0, import_react8.createElement)("div", { className: "bt-island-panel-body" }, children),
-    footer ? (0, import_react8.createElement)("div", { className: "bt-island-panel-foot" }, footer) : null
+    (0, import_react9.createElement)("div", { className: "bt-island-panel-body" }, children),
+    footer ? (0, import_react9.createElement)("div", { className: "bt-island-panel-foot" }, footer) : null
   );
 }
 function IslandPager({ count, index, onStep, onSelect = null, label = "", keyboard = true }) {
-  const stepRef = (0, import_react8.useRef)(onStep);
+  const stepRef = (0, import_react9.useRef)(onStep);
   stepRef.current = onStep;
-  (0, import_react8.useEffect)(() => {
+  (0, import_react9.useEffect)(() => {
     if (!keyboard || count <= 1 || typeof window === "undefined") return void 0;
     const onKey = (event) => {
       if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
@@ -33005,19 +39431,19 @@ function IslandPager({ count, index, onStep, onSelect = null, label = "", keyboa
     return () => window.removeEventListener("keydown", onKey);
   }, [keyboard, count]);
   if (count <= 1) return null;
-  return (0, import_react8.createElement)(
+  return (0, import_react9.createElement)(
     "div",
     { className: "bt-island-pager", role: "group", "aria-label": label || t("Items") },
-    (0, import_react8.createElement)("button", {
+    (0, import_react9.createElement)("button", {
       type: "button",
       className: "bt-island-page-btn",
       "aria-label": t("Previous"),
       onClick: () => onStep(-1)
-    }, (0, import_react8.createElement)(ChevronLeftIcon)),
-    onSelect ? (0, import_react8.createElement)(
+    }, (0, import_react9.createElement)(ChevronLeftIcon)),
+    onSelect ? (0, import_react9.createElement)(
       "span",
       { className: "bt-island-page-dots", "aria-hidden": true },
-      Array.from({ length: count }, (_, i) => (0, import_react8.createElement)("button", {
+      Array.from({ length: count }, (_, i) => (0, import_react9.createElement)("button", {
         key: i,
         type: "button",
         tabIndex: -1,
@@ -33026,20 +39452,20 @@ function IslandPager({ count, index, onStep, onSelect = null, label = "", keyboa
         onClick: () => onSelect(i)
       }))
     ) : null,
-    (0, import_react8.createElement)("span", { className: "bt-island-page-num" }, `${index + 1}/${count}`),
-    (0, import_react8.createElement)("button", {
+    (0, import_react9.createElement)("span", { className: "bt-island-page-num" }, `${index + 1}/${count}`),
+    (0, import_react9.createElement)("button", {
       type: "button",
       className: "bt-island-page-btn",
       "aria-label": t("Next"),
       onClick: () => onStep(1)
-    }, (0, import_react8.createElement)(ChevronRightIcon))
+    }, (0, import_react9.createElement)(ChevronRightIcon))
   );
 }
 function IslandDismiss({ island, close }) {
-  const closeRef = (0, import_react8.useRef)(close);
+  const closeRef = (0, import_react9.useRef)(close);
   closeRef.current = close;
   useEscape(() => closeRef.current?.(), true, { priority: ESCAPE_PRIORITY.ISLAND });
-  (0, import_react8.useEffect)(() => {
+  (0, import_react9.useEffect)(() => {
     const onDown = (event) => {
       if (!island.current?.contains(event.target)) closeRef.current?.();
     };
@@ -33060,19 +39486,19 @@ function DynamicIsland({
   className = "",
   dataAttrs = null
 }) {
-  const island = (0, import_react8.useRef)(null);
-  const leaveTimer = (0, import_react8.useRef)(null);
-  const [hovered, setHovered] = (0, import_react8.useState)(false);
+  const island = (0, import_react9.useRef)(null);
+  const leaveTimer = (0, import_react9.useRef)(null);
+  const [hovered, setHovered] = (0, import_react9.useState)(false);
   const visiblePods = pods.filter((entry) => entry && entry.node !== null && entry.node !== void 0);
   const hasPods = visiblePods.length > 0;
   const anyOpen = expanded || visiblePods.some((entry) => entry.open === true);
   const compact2 = hoverReveal && hasPods && !anyOpen && !hovered;
   const resolvedMorphKey = compact2 ? `compact:${morphKey}` : morphKey;
   useMorph(island, resolvedMorphKey, { width: true });
-  (0, import_react8.useEffect)(() => () => {
+  (0, import_react9.useEffect)(() => () => {
     if (leaveTimer.current) clearTimeout(leaveTimer.current);
   }, []);
-  (0, import_react8.useEffect)(() => {
+  (0, import_react9.useEffect)(() => {
     if (!hoverReveal || !hasPods) setHovered(false);
   }, [hoverReveal, hasPods]);
   const onEnter = hoverReveal ? () => {
@@ -33091,7 +39517,7 @@ function DynamicIsland({
   } : void 0;
   const canDismiss = (anyOpen || dismissible) && typeof onClose === "function";
   const hasTop = pill !== null && pill !== void 0 || Boolean(compact2 && compactBadge);
-  return (0, import_react8.createElement)(
+  return (0, import_react9.createElement)(
     "div",
     {
       ref: island,
@@ -33103,15 +39529,15 @@ function DynamicIsland({
       onMouseLeave: onLeave,
       ...dataAttrs
     },
-    canDismiss ? (0, import_react8.createElement)(IslandDismiss, { island, close: onClose }) : null,
-    hasTop ? (0, import_react8.createElement)("div", { className: "bt-island-top" }, pill, compact2 ? compactBadge : null) : null,
-    compact2 || !hasPods ? null : (0, import_react8.createElement)(
+    canDismiss ? (0, import_react9.createElement)(IslandDismiss, { island, close: onClose }) : null,
+    hasTop ? (0, import_react9.createElement)("div", { className: "bt-island-top" }, pill, compact2 ? compactBadge : null) : null,
+    compact2 || !hasPods ? null : (0, import_react9.createElement)(
       "div",
       { className: "bt-goal-pod" },
-      visiblePods.map((entry, idx) => (0, import_react8.createElement)(
-        import_react8.Fragment,
+      visiblePods.map((entry, idx) => (0, import_react9.createElement)(
+        import_react9.Fragment,
         { key: entry.id ?? idx },
-        idx > 0 ? (0, import_react8.createElement)("span", { className: "bt-island-sep", "aria-hidden": true }) : null,
+        idx > 0 ? (0, import_react9.createElement)("span", { className: "bt-island-sep", "aria-hidden": true }) : null,
         entry.node
       ))
     )
@@ -33151,30 +39577,30 @@ var ISLAND_CSS = `
 `;
 
 // src/client/ui/slider.js
-var import_react9 = require("react");
-function clamp(value, min, max) {
+var import_react10 = require("react");
+function clamp3(value, min, max) {
   return Math.max(min, Math.min(max, value));
 }
 function snapContinuous(ratio, min, max, step) {
   const raw = min + ratio * (max - min);
   const snapped = step > 0 ? Math.round((raw - min) / step) * step + min : raw;
   const decimals = String(step).includes(".") ? String(step).split(".")[1].length : 0;
-  return clamp(Number(snapped.toFixed(decimals)), min, max);
+  return clamp3(Number(snapped.toFixed(decimals)), min, max);
 }
 function useRestingValue(value, onCommit, delay) {
-  const [shown, setShown] = (0, import_react9.useState)(value);
-  const pending = (0, import_react9.useRef)(void 0);
-  const timer2 = (0, import_react9.useRef)(0);
+  const [shown, setShown] = (0, import_react10.useState)(value);
+  const pending = (0, import_react10.useRef)(void 0);
+  const timer2 = (0, import_react10.useRef)(0);
   const flush = () => {
     clearTimeout(timer2.current);
     const next = pending.current;
     pending.current = void 0;
     if (next !== void 0) next.commit?.(next.value);
   };
-  (0, import_react9.useEffect)(() => {
+  (0, import_react10.useEffect)(() => {
     if (pending.current === void 0) setShown(value);
   }, [value]);
-  (0, import_react9.useEffect)(() => flush, []);
+  (0, import_react10.useEffect)(() => flush, []);
   const pick2 = (next, immediate = false) => {
     setShown(next);
     if (!delay || immediate) {
@@ -33219,29 +39645,29 @@ function Slider({
   trackClassName = ""
 }) {
   const isStepped = Array.isArray(stops) && stops.length > 0;
-  const track = (0, import_react9.useRef)(null);
-  const drag = (0, import_react9.useRef)(null);
-  const [dragRatio, setDragRatio] = (0, import_react9.useState)(null);
+  const track = (0, import_react10.useRef)(null);
+  const drag = (0, import_react10.useRef)(null);
+  const [dragRatio, setDragRatio] = (0, import_react10.useState)(null);
   const [shownContinuous, pickContinuous] = useRestingValue(
     isStepped ? 0 : value,
     onCommit,
     delay
   );
   const count = isStepped ? stops.length : 0;
-  const safeIndex = isStepped ? clamp(
+  const safeIndex = isStepped ? clamp3(
     controlledIndex !== null && controlledIndex !== void 0 ? controlledIndex : Math.max(0, stops.findIndex((stop) => (stop.value ?? null) === (value ?? null))),
     0,
     Math.max(0, count - 1)
   ) : 0;
   const activeStop = isStepped ? stops[safeIndex] : null;
-  const restRatio = isStepped ? count <= 1 ? 1 : safeIndex / (count - 1) : max > min ? clamp((shownContinuous - min) / (max - min), 0, 1) : 0;
+  const restRatio = isStepped ? count <= 1 ? 1 : safeIndex / (count - 1) : max > min ? clamp3((shownContinuous - min) / (max - min), 0, 1) : 0;
   const ratio = dragRatio ?? restRatio;
   const ratioAt = (clientX) => {
     const rect = track.current?.getBoundingClientRect();
     if (!rect || rect.width <= 0) return restRatio;
     const inset = isStepped ? 11 : 8;
     const span = Math.max(1, rect.width - inset * 2);
-    return clamp((clientX - rect.left - inset) / span, 0, 1);
+    return clamp3((clientX - rect.left - inset) / span, 0, 1);
   };
   const updateFromRatio = (r, isDragMove = false) => {
     if (isStepped) {
@@ -33303,11 +39729,11 @@ function Slider({
     }
     const bigStep = step * 5;
     const delta = event.key === "ArrowLeft" || event.key === "ArrowDown" ? -step : event.key === "ArrowRight" || event.key === "ArrowUp" ? step : event.key === "PageDown" ? -bigStep : event.key === "PageUp" ? bigStep : 0;
-    const next = event.key === "Home" ? min : event.key === "End" ? max : clamp(Number((shownContinuous + delta).toFixed(4)), min, max);
+    const next = event.key === "Home" ? min : event.key === "End" ? max : clamp3(Number((shownContinuous + delta).toFixed(4)), min, max);
     onChange?.(next);
     pickContinuous(next, false);
   };
-  const trackNode = (0, import_react9.createElement)(
+  const trackNode = (0, import_react10.createElement)(
     "div",
     {
       ref: track,
@@ -33329,10 +39755,10 @@ function Slider({
       onLostPointerCapture: finishDrag,
       onKeyDown
     },
-    (0, import_react9.createElement)("span", { className: isStepped ? "bt-slider-fill bt-effort-fill" : "bt-slider-fill bt-slider-fill-slim", "aria-hidden": true }),
+    (0, import_react10.createElement)("span", { className: isStepped ? "bt-slider-fill bt-effort-fill" : "bt-slider-fill bt-slider-fill-slim", "aria-hidden": true }),
     isStepped && showDots ? stops.map((stop, index) => {
       const dotRatio = count <= 1 ? 1 : index / (count - 1);
-      return (0, import_react9.createElement)("span", {
+      return (0, import_react10.createElement)("span", {
         key: stop.key ?? stop.value ?? `stop-${index}`,
         className: "bt-slider-dot bt-effort-dot",
         "data-filled": dotRatio <= ratio + 1e-3 || void 0,
@@ -33340,45 +39766,45 @@ function Slider({
         "aria-hidden": true
       });
     }) : null,
-    (0, import_react9.createElement)("span", { className: isStepped ? "bt-slider-knob bt-effort-knob" : "bt-slider-knob bt-slider-knob-slim", "aria-hidden": true })
+    (0, import_react10.createElement)("span", { className: isStepped ? "bt-slider-knob bt-effort-knob" : "bt-slider-knob bt-slider-knob-slim", "aria-hidden": true })
   );
   if (isStepped) {
-    return (0, import_react9.createElement)(
+    return (0, import_react10.createElement)(
       "div",
       {
         className: className ? `bt-slider bt-effort-bar ${className}` : "bt-slider bt-effort-bar",
         role: "group",
         "aria-label": headerLabel || label
       },
-      headerLabel ? (0, import_react9.createElement)(
+      headerLabel ? (0, import_react10.createElement)(
         "div",
         { className: "bt-effort-head" },
-        (0, import_react9.createElement)("span", { className: "bt-effort-label" }, headerLabel),
-        (0, import_react9.createElement)(
+        (0, import_react10.createElement)("span", { className: "bt-effort-label" }, headerLabel),
+        (0, import_react10.createElement)(
           "span",
           { className: "bt-effort-meta" },
-          defaultTag ? (0, import_react9.createElement)("span", { className: "bt-effort-tag" }, defaultTag) : null,
-          (0, import_react9.createElement)("span", { className: "bt-effort-val" }, valueLabel || activeStop?.label || ""),
-          onReset ? (0, import_react9.createElement)("button", {
+          defaultTag ? (0, import_react10.createElement)("span", { className: "bt-effort-tag" }, defaultTag) : null,
+          (0, import_react10.createElement)("span", { className: "bt-effort-val" }, valueLabel || activeStop?.label || ""),
+          onReset ? (0, import_react10.createElement)("button", {
             type: "button",
             className: resetClassName,
             "aria-label": resetLabel || t("Default"),
             disabled: disabled || resetDisabled,
             onClick: onReset
-          }, (0, import_react9.createElement)(ResetIcon)) : null
+          }, (0, import_react10.createElement)(ResetIcon)) : null
         )
       ) : null,
       trackNode
     );
   }
-  return (0, import_react9.createElement)(
+  return (0, import_react10.createElement)(
     "div",
     {
       className: className ? `bt-range bt-slider-row ${className}` : "bt-range bt-slider-row",
       style: { "--bt-fill": `${ratio * 100}%` }
     },
     trackNode,
-    showValue ? (0, import_react9.createElement)("output", null, format(shownContinuous)) : null
+    showValue ? (0, import_react10.createElement)("output", null, format(shownContinuous)) : null
   );
 }
 var SLIDER_CSS = `
@@ -33395,18 +39821,18 @@ var SLIDER_CSS = `
 `;
 
 // src/client/ui/popover.js
-var import_react10 = require("react");
+var import_react11 = require("react");
 var import_react_dom3 = require("react-dom");
 var MENU_EXIT_MS2 = 120;
 function useAnchoredMenu(minWidth = 240, align = "right", onDismiss) {
-  const [anchor, setAnchor] = (0, import_react10.useState)(null);
-  const [place, setPlace] = (0, import_react10.useState)(null);
+  const [anchor, setAnchor] = (0, import_react11.useState)(null);
+  const [place, setPlace] = (0, import_react11.useState)(null);
   const [shownPlace, leaving] = useLinger(place, MENU_EXIT_MS2);
-  const button = (0, import_react10.useRef)(null);
-  const menu = (0, import_react10.useRef)(null);
-  const dismissRef = (0, import_react10.useRef)(onDismiss);
+  const button = (0, import_react11.useRef)(null);
+  const menu = (0, import_react11.useRef)(null);
+  const dismissRef = (0, import_react11.useRef)(onDismiss);
   dismissRef.current = onDismiss;
-  (0, import_react10.useLayoutEffect)(() => registerPopupOwner(button, menu), [button, menu]);
+  (0, import_react11.useLayoutEffect)(() => registerPopupOwner(button, menu), [button, menu]);
   const tick = useViewport(anchor !== null || Boolean(shownPlace));
   const close = () => {
     setAnchor(null);
@@ -33416,7 +39842,7 @@ function useAnchoredMenu(minWidth = 240, align = "right", onDismiss) {
     close();
     dismissRef.current?.(reason);
   };
-  (0, import_react10.useEffect)(() => {
+  (0, import_react11.useEffect)(() => {
     if (place === null) return void 0;
     const onDown = (event) => {
       if (menu.current?.contains(event.target) || button.current?.contains(event.target)) return;
@@ -33444,7 +39870,7 @@ function useAnchoredMenu(minWidth = 240, align = "right", onDismiss) {
     button.current?.focus();
   }, place !== null, { priority: ESCAPE_PRIORITY.MENU });
   const open = () => setAnchor({});
-  (0, import_react10.useLayoutEffect)(() => {
+  (0, import_react11.useLayoutEffect)(() => {
     if (anchor === null || !button.current) return;
     const rect = button.current.getBoundingClientRect();
     const width = Math.min(Math.max(minWidth, rect.width), window.innerWidth - 16);
@@ -33457,12 +39883,12 @@ function useAnchoredMenu(minWidth = 240, align = "right", onDismiss) {
   return { isOpen: place !== null, shownPlace, leaving, button, menu, open, close };
 }
 function useInlineMenu() {
-  const [isOpen, setOpen] = (0, import_react10.useState)(false);
-  const root = (0, import_react10.useRef)(null);
-  const button = (0, import_react10.useRef)(null);
-  const menu = (0, import_react10.useRef)(null);
+  const [isOpen, setOpen] = (0, import_react11.useState)(false);
+  const root = (0, import_react11.useRef)(null);
+  const button = (0, import_react11.useRef)(null);
+  const menu = (0, import_react11.useRef)(null);
   const close = () => setOpen(false);
-  (0, import_react10.useEffect)(() => {
+  (0, import_react11.useEffect)(() => {
     if (!isOpen) return void 0;
     const onDown = (event) => {
       if (!root.current?.contains(event.target)) close();
@@ -33485,19 +39911,19 @@ function useInlineMenu() {
 }
 function Collapse({ open, children }) {
   const [shown] = useLinger(open, SPRING_SHAPE.duration);
-  const [expanded, setExpanded] = (0, import_react10.useState)(open);
-  const box = (0, import_react10.useRef)(null);
-  const last = (0, import_react10.useRef)(children);
+  const [expanded, setExpanded] = (0, import_react11.useState)(open);
+  const box = (0, import_react11.useRef)(null);
+  const last = (0, import_react11.useRef)(children);
   if (open) last.current = children;
-  (0, import_react10.useLayoutEffect)(() => {
+  (0, import_react11.useLayoutEffect)(() => {
     if (open) void box.current?.offsetHeight;
     setExpanded(open);
   }, [open]);
   if (!shown) return null;
-  return (0, import_react10.createElement)(
+  return (0, import_react11.createElement)(
     "div",
     { ref: box, className: "bt-collapse", "data-open": expanded || void 0 },
-    (0, import_react10.createElement)("div", { className: "bt-collapse-in" }, open ? children : last.current)
+    (0, import_react11.createElement)("div", { className: "bt-collapse-in" }, open ? children : last.current)
   );
 }
 function PopoverMenu({
@@ -33513,7 +39939,7 @@ function PopoverMenu({
   if (!place || typeof document === "undefined") return null;
   const up = place.bottom !== void 0;
   const classes = ["bt-menu", up ? "bt-menu-up" : "", className].filter(Boolean).join(" ");
-  return (0, import_react_dom3.createPortal)((0, import_react10.createElement)("div", {
+  return (0, import_react_dom3.createPortal)((0, import_react11.createElement)("div", {
     ref: menuRef,
     className: classes,
     role,
@@ -33754,3590 +40180,6 @@ var APP_TILE_CSS = `
 [data-bt-motion=off] .bt-app,[data-bt-motion=off] .bt-app *,[data-bt-motion=off] .bt-app::after{animation:none!important;transition:none!important}
 @media (prefers-reduced-motion:reduce){.bt-app[data-fresh]::after,.bt-app[data-fresh] .bt-app-icon,.bt-app[data-fresh] .bt-app-btn-done{animation:none}}
 `;
-
-// src/client/avatar/clips.js
-var TURN = 5;
-function bezier(x1, y1, x2, y2) {
-  const cx = 3 * x1, bx = 3 * (x2 - x1) - cx, ax = 1 - cx - bx;
-  const cy = 3 * y1, by = 3 * (y2 - y1) - cy, ay = 1 - cy - by;
-  const sampleX = (t2) => ((ax * t2 + bx) * t2 + cx) * t2;
-  const sampleY = (t2) => ((ay * t2 + by) * t2 + cy) * t2;
-  const slopeX = (t2) => (3 * ax * t2 + 2 * bx) * t2 + cx;
-  return (x) => {
-    let t2 = x;
-    for (let i = 0; i < 6; i += 1) {
-      const dx = sampleX(t2) - x;
-      const slope = slopeX(t2);
-      if (Math.abs(dx) < 1e-5 || Math.abs(slope) < 1e-6) break;
-      t2 -= dx / slope;
-    }
-    return sampleY(Math.max(0, Math.min(1, t2)));
-  };
-}
-var EASES = {
-  linear: (t2) => t2,
-  in: bezier(0.5, 0, 0.9, 0.5),
-  out: bezier(0.15, 0.6, 0.4, 1),
-  inOut: bezier(0.45, 0, 0.25, 1),
-  // Fast start that lands soft: eyes snapping to a new spot.
-  snap: bezier(0.1, 0.8, 0.2, 1),
-  // Overshoots and settles back.
-  back: bezier(0.3, 1.5, 0.55, 1)
-};
-function sampleTrack(keys, t2) {
-  if (t2 <= keys[0][0]) return keys[0][1];
-  for (let i = 1; i < keys.length; i += 1) {
-    const [t1, v1, ease2] = keys[i];
-    if (t2 <= t1) {
-      const [t0, v0] = keys[i - 1];
-      const span = t1 - t0;
-      const k = span <= 0 ? 1 : (EASES[ease2] ?? EASES.inOut)((t2 - t0) / span);
-      return v0 + (v1 - v0) * k;
-    }
-  }
-  return keys[keys.length - 1][1];
-}
-var CHANNELS = ["x", "y", "yaw", "pitch", "roll", "sq", "scale", "gx", "gy", "lid", "pupil"];
-var MIRRORED = /* @__PURE__ */ new Set(["x", "yaw", "roll", "gx"]);
-function clip(dur, tracks, extra = {}) {
-  return { dur, tracks, ...extra };
-}
-var jitter = (rng, value, spread = 0.15) => value * (1 + (rng() * 2 - 1) * spread);
-var side = (rng) => rng() < 0.5 ? -1 : 1;
-var mirror = (made, s) => {
-  if (s === 1) return made;
-  const tracks = {};
-  for (const [name, keys] of Object.entries(made.tracks)) tracks[name] = MIRRORED.has(name) ? keys.map(([t2, v, e]) => [t2, -v, e]) : keys;
-  return { ...made, tracks };
-};
-var at = (keys, k) => keys.map(([t2, v, e]) => [t2 * k, v, e]);
-var HOP = 0.84;
-function hopTracks(h115, pace = 1) {
-  return {
-    y: at([[0, 0], [0.1, 0.8, "out"], [0.3, -h115, "out"], [0.36, -h115, "linear"], [0.54, 0, "in"], [0.84, 0, "linear"]], pace),
-    sq: at([[0, 0], [0.1, 0.09, "out"], [0.2, -0.09, "out"], [0.36, 0, "inOut"], [0.54, 0, "linear"], [0.6, 0.12, "out"], [0.72, -0.035, "inOut"], [0.84, 0, "inOut"]], pace),
-    pitch: at([[0, 0], [0.1, 3], [0.3, -4], [0.56, 2.5], [0.76, 0]], pace)
-  };
-}
-var CLIPS = {
-  // ---- Idle: small signs of life between states.
-  glance(rng) {
-    const s = side(rng);
-    const hold = 0.7 + rng() * 0.9;
-    const gx = 0.55 + rng() * 0.3;
-    const gy = rng() * 0.6 - 0.32;
-    return mirror(clip(hold + 0.62, {
-      gx: [[0, 0], [0.1, gx, "snap"], [0.1 + hold, gx, "linear"], [0.28 + hold, 0, "inOut"]],
-      gy: [[0, 0], [0.1, gy, "snap"], [0.1 + hold, gy, "linear"], [0.28 + hold, 0, "inOut"]],
-      yaw: [[0, 0], [0.12, 0, "linear"], [0.5, 2.5, "inOut"], [0.1 + hold, 2.5, "linear"], [0.62 + hold, 0, "inOut"]],
-      roll: [[0, 0], [0.12, 0, "linear"], [0.5, -1.5, "inOut"], [0.1 + hold, -1.5, "linear"], [0.62 + hold, 0, "inOut"]]
-    }), s);
-  },
-  lookAround(rng) {
-    const k = jitter(rng, 1, 0.12);
-    return mirror(clip(2.3 * k, {
-      gx: at([[0, 0], [0.1, 0.8, "snap"], [0.9, 0.8, "linear"], [1.05, -0.7, "snap"], [1.8, -0.7, "linear"], [2.05, 0, "inOut"], [2.3, 0]], k),
-      yaw: at([[0, 0], [0.5, 4, "inOut"], [0.95, 4, "linear"], [1.55, -3.5, "inOut"], [1.85, -3.5, "linear"], [2.3, 0, "inOut"]], k),
-      x: at([[0, 0], [0.5, 1.4, "inOut"], [0.95, 1.4, "linear"], [1.55, -1.2, "inOut"], [1.85, -1.2, "linear"], [2.3, 0, "inOut"]], k),
-      roll: at([[0, 0], [0.5, -2.5, "inOut"], [0.95, -2.5, "linear"], [1.55, 2, "inOut"], [1.85, 2, "linear"], [2.3, 0, "inOut"]], k),
-      pitch: at([[0, 0], [0.5, -2], [1.55, -1], [2.3, 0]], k)
-    }, { blink: [0.98 * k] }), side(rng));
-  },
-  // Looks up at you for a moment, as if checking in: a glance away, then straight
-  // out of the screen, a little taller.
-  checkIn(rng) {
-    const hold = 0.9 + rng() * 0.8;
-    return clip(hold + 1, {
-      gx: [[0, 0], [0.12, -0.5, "snap"], [0.45, 0, "inOut"], [hold + 1, 0]],
-      gy: [[0, 0], [0.45, -0.12, "inOut"], [0.5 + hold, -0.12, "linear"], [hold + 1, 0, "inOut"]],
-      y: [[0, 0], [0.5, -1.6, "back"], [0.5 + hold, -1.6, "linear"], [hold + 1, 0, "inOut"]],
-      scale: [[0, 0], [0.5, 0.03, "back"], [0.5 + hold, 0.03, "linear"], [hold + 1, 0, "inOut"]],
-      pitch: [[0, 0], [0.5, -5, "inOut"], [0.5 + hold, -5, "linear"], [hold + 1, 0, "inOut"]]
-    }, { blink: [0.22], face: [[0.55, "content"], [hold + 0.45, null]] });
-  },
-  stretch() {
-    return clip(1.4, {
-      sq: [[0, 0], [0.18, 0.07, "out"], [0.55, -0.12, "out"], [0.95, -0.12, "linear"], [1.15, 0.05, "inOut"], [1.4, 0, "inOut"]],
-      pitch: [[0, 0], [0.55, -10], [0.95, -10, "linear"], [1.25, 0]],
-      y: [[0, 0], [0.18, 0.8, "out"], [0.55, -1], [1.2, 0]],
-      lid: [[0, 0], [0.5, 0.75], [0.95, 0.75, "linear"], [1.15, 0]]
-    });
-  },
-  hop(rng) {
-    return clip(0.84, hopTracks(jitter(rng, 11)), { face: [[0.12, "wide"], [0.7, null]] });
-  },
-  sway(rng) {
-    return mirror(clip(1.8, {
-      roll: [[0, 0], [0.4, 6], [0.95, -4], [1.4, 1.5], [1.8, 0]],
-      x: [[0, 0], [0.4, 1.5], [0.95, -1], [1.8, 0]],
-      gx: [[0, 0], [0.4, -0.2], [0.95, 0.2], [1.8, 0]]
-    }), side(rng));
-  },
-  breathe() {
-    return clip(2.6, {
-      scale: [[0, 0], [1.2, 0.022], [2.6, 0]],
-      y: [[0, 0], [1.2, -0.4], [2.6, 0]]
-    });
-  },
-  // A happy little turn all the way around.
-  twirl() {
-    return clip(1.05, {
-      ...hopTracks(9),
-      yaw: [[0, 0], [0.12, -10, "out"], [0.78, 360, "inOut"], [1.05, 360, "linear"]]
-    }, { commit: true, face: [[0.16, "happy"], [0.95, null]] });
-  },
-  peek(rng) {
-    return mirror(clip(1.9, {
-      x: [[0, 0], [0.4, 4], [1.4, 4, "linear"], [1.9, 0]],
-      roll: [[0, 0], [0.4, -5], [1.4, -5, "linear"], [1.9, 0]],
-      gx: [[0, 0], [0.15, 0.85, "snap"], [1.4, 0.85, "linear"], [1.7, 0]],
-      pitch: [[0, 0], [0.4, 3], [1.4, 3, "linear"], [1.9, 0]]
-    }), side(rng));
-  },
-  // ---- Thinking: the head tips slowly to one side and stays there a while, then to the
-  // other. The slow tilt is what reads as thinking, down to the smallest mark.
-  ponder(rng) {
-    const hold = 0.7 + rng() * 0.8;
-    return mirror(clip(1.4 + hold, {
-      roll: [[0, 0], [0.7, 12], [0.7 + hold, 12, "linear"], [1.4 + hold, 0]],
-      x: [[0, 0], [0.7, 3.5], [0.7 + hold, 3.5, "linear"], [1.4 + hold, 0]],
-      pitch: [[0, 0], [0.7, -2], [0.7 + hold, -2, "linear"], [1.4 + hold, 0]],
-      gx: [[0, 0], [0.5, 0.3], [0.7 + hold, 0.3, "linear"], [1.3 + hold, 0]]
-    }), side(rng));
-  },
-  // Tips the head the other way and looks up to the other side.
-  ponderSwap() {
-    return clip(2.4, {
-      roll: [[0, 0], [0.6, -17], [1.8, -17, "linear"], [2.4, 0]],
-      x: [[0, 0], [0.6, -4], [1.8, -4, "linear"], [2.4, 0]],
-      gx: [[0, 0], [0.16, -0.95, "snap"], [1.8, -0.95, "linear"], [2.15, 0]],
-      yaw: [[0, 0], [0.6, -3], [1.8, -3, "linear"], [2.4, 0]]
-    }, { blink: [0.3] });
-  },
-  hmm() {
-    return clip(0.7, {
-      pitch: [[0, 0], [0.14, 5, "out"], [0.32, 0], [0.46, 4, "out"], [0.66, 0]],
-      y: [[0, 0], [0.14, 0.6], [0.32, 0], [0.46, 0.5], [0.66, 0]]
-    });
-  },
-  // ---- Searching: quick looks one way, the other, and back, the body following the
-  // eyes. Quick and side to side, unlike thinking's slow tilt.
-  scan(rng) {
-    return mirror(clip(1.5, {
-      gx: [[0, 0], [0.08, 0.95, "snap"], [0.5, 0.95, "linear"], [0.58, -0.95, "snap"], [1, -0.95, "linear"], [1.08, 0.6, "snap"], [1.3, 0.6, "linear"], [1.5, 0]],
-      x: [[0, 0], [0.25, 4.5], [0.5, 4.5, "linear"], [0.75, -4.5], [1, -4.5, "linear"], [1.25, 2], [1.5, 0]],
-      roll: [[0, 0], [0.25, 4], [0.75, -4], [1.25, 2], [1.5, 0]],
-      yaw: [[0, 0], [0.25, 3], [0.75, -3], [1.25, 1.5], [1.5, 0]],
-      pitch: [[0, 0], [0.3, 2], [1.2, 2, "linear"], [1.5, 0]]
-    }, { blink: [0.55] }), side(rng));
-  },
-  peer() {
-    return clip(1.3, {
-      pitch: [[0, 0], [0.3, 8, "out"], [0.9, 8, "linear"], [1.3, 0]],
-      scale: [[0, 0], [0.3, 0.045, "out"], [0.9, 0.045, "linear"], [1.3, 0]],
-      lid: [[0, 0], [0.3, 0.35], [0.9, 0.35, "linear"], [1.2, 0]],
-      y: [[0, 0], [0.3, 1], [1.3, 0]]
-    });
-  },
-  sniff() {
-    return clip(0.62, {
-      y: [[0, 0], [0.1, 1.2, "out"], [0.22, 0], [0.34, 1.2, "out"], [0.48, 0], [0.62, 0]],
-      pitch: [[0, 0], [0.1, 4, "out"], [0.22, 0], [0.34, 4, "out"], [0.48, 0], [0.62, 0]]
-    });
-  },
-  // ---- Working: a quick, steady beat with the head down, as if typing. The fastest
-  // regular rhythm of any state.
-  type(rng) {
-    const s = side(rng);
-    return clip(0.82, {
-      pitch: [[0, 0], [0.09, 4, "out"], [0.2, 0], [0.29, 3.5, "out"], [0.4, 0], [0.49, 4, "out"], [0.6, 0], [0.69, 3, "out"], [0.82, 0]],
-      y: [[0, 0], [0.09, 1.8, "out"], [0.2, 0], [0.29, 1.6, "out"], [0.4, 0], [0.49, 1.8, "out"], [0.6, 0], [0.69, 1.3, "out"], [0.82, 0]],
-      sq: [[0, 0], [0.09, 0.02], [0.2, 0], [0.49, 0.02], [0.6, 0], [0.82, 0]],
-      gx: [[0, 0], [0.12, -0.3 * s], [0.7, 0.3 * s, "linear"], [0.82, 0]]
-    });
-  },
-  nodWork() {
-    return clip(0.6, {
-      pitch: [[0, 0], [0.22, 8, "out"], [0.42, -2], [0.6, 0]],
-      y: [[0, 0], [0.22, 1.2, "out"], [0.6, 0]]
-    });
-  },
-  read(rng) {
-    return mirror(clip(1.8, {
-      gx: [[0, 0], [0.12, -0.5, "snap"], [1.5, 0.5, "linear"], [1.8, 0]],
-      roll: [[0, 0], [0.9, 2], [1.8, 0]],
-      yaw: [[0, 0], [0.4, -2], [1.5, 2.5], [1.8, 0]]
-    }, { blink: [1.55] }), side(rng));
-  },
-  bob() {
-    return clip(0.55, hopTracks(3.5, 0.55 / HOP));
-  },
-  // ---- Sending a message on: wind up, dash toward the chat, come back.
-  dash() {
-    return clip(1.1, {
-      x: [[0, 0], [0.22, -3.5], [0.36, 8, "snap"], [0.62, 8, "linear"], [0.9, -1], [1.1, 0]],
-      roll: [[0, 0], [0.22, -7], [0.36, 9, "snap"], [0.62, 6], [0.9, -2], [1.1, 0]],
-      sq: [[0, 0], [0.22, 0.06], [0.34, -0.1, "out"], [0.5, 0], [1.1, 0]],
-      yaw: [[0, 0], [0.22, -3], [0.36, 4, "snap"], [0.9, 0], [1.1, 0]],
-      gx: [[0, 0], [0.18, 0.9, "snap"], [0.8, 0.9, "linear"], [1, 0]]
-    });
-  },
-  // ---- Relaying in a group: leans to one side as if taking the words, then swings
-  // across to pass them on. Even, both ways, unlike sending's one dash.
-  relay(rng) {
-    return mirror(clip(2, {
-      x: [[0, 0], [0.4, -6], [0.75, -6, "linear"], [1.2, 6], [1.6, 6, "linear"], [2, 0]],
-      roll: [[0, 0], [0.4, -6], [0.75, -6, "linear"], [1.2, 6], [1.6, 6, "linear"], [2, 0]],
-      yaw: [[0, 0], [0.4, -4.5], [0.75, -4.5, "linear"], [1.2, 4], [1.6, 4, "linear"], [2, 0]],
-      gx: [[0, 0], [0.1, -0.85, "snap"], [0.75, -0.85, "linear"], [0.85, 0.85, "snap"], [1.6, 0.85, "linear"], [1.9, 0]]
-    }, { blink: [0.8] }), side(rng));
-  },
-  // ---- Waiting on other Bots: taps its foot, three quick small hops on the spot, and
-  // looks over to where the work went.
-  tap() {
-    return clip(0.96, {
-      y: [[0, 0], [0.1, -3.5, "out"], [0.2, 0, "in"], [0.42, -3.5, "out"], [0.52, 0, "in"], [0.74, -3.5, "out"], [0.84, 0, "in"], [0.96, 0]],
-      sq: [[0, 0], [0.2, 0.045, "out"], [0.3, 0], [0.52, 0.045, "out"], [0.62, 0], [0.84, 0.045, "out"], [0.96, 0]]
-    });
-  },
-  // Looks over to one side, where the work went, and leans after it for a while.
-  patient(rng) {
-    const hold = 0.8 + rng() * 0.8;
-    return mirror(clip(1.2 + hold, {
-      x: [[0, 0], [0.6, 3.5], [0.6 + hold, 3.5, "linear"], [1.2 + hold, 0]],
-      roll: [[0, 0], [0.6, 5], [0.6 + hold, 5, "linear"], [1.2 + hold, 0]],
-      yaw: [[0, 0], [0.6, 3], [0.6 + hold, 3, "linear"], [1.2 + hold, 0]],
-      gx: [[0, 0], [0.12, 0.8, "snap"], [0.7 + hold, 0.8, "linear"], [1.1 + hold, 0]]
-    }), side(rng));
-  },
-  sigh() {
-    return clip(1.5, {
-      sq: [[0, 0], [0.5, -0.04], [1.1, 0.05], [1.5, 0]],
-      lid: [[0, 0], [0.9, 0.4], [1.4, 0]],
-      pitch: [[0, 0], [0.5, -2], [1.1, 4], [1.5, 0]]
-    });
-  },
-  // ---- Background tasks: working's nod, at half its pace: busy, but calmly.
-  hum() {
-    return clip(1.4, {
-      pitch: [[0, 0], [0.3, 9, "out"], [0.7, 0], [1, 8, "out"], [1.4, 0]],
-      y: [[0, 0], [0.3, 4.5, "out"], [0.7, 0], [1, 4, "out"], [1.4, 0]],
-      sq: [[0, 0], [0.3, 0.05, "out"], [0.7, 0], [1, 0.045, "out"], [1.4, 0]]
-    });
-  },
-  // ---- Needs you: two hops to catch your eye, and two smaller ones every few seconds
-  // until you answer.
-  attention() {
-    return clip(0.96, {
-      y: [[0, 0], [0.08, 0.6, "out"], [0.24, -10, "out"], [0.4, 0, "in"], [0.46, 0.4, "out"], [0.6, -7, "out"], [0.76, 0, "in"], [0.96, 0]],
-      sq: [[0, 0], [0.08, 0.07, "out"], [0.16, -0.08, "out"], [0.3, 0], [0.4, 0.1, "out"], [0.5, -0.06, "out"], [0.64, 0], [0.76, 0.08, "out"], [0.86, -0.02], [0.96, 0]],
-      pupil: [[0, 0], [0.24, 0.08], [0.6, 0.06], [0.96, 0]]
-    });
-  },
-  call() {
-    return clip(0.9, {
-      y: [[0, 0], [0.07, 0.5, "out"], [0.22, -7, "out"], [0.38, 0, "in"], [0.44, 0.4, "out"], [0.58, -5, "out"], [0.74, 0, "in"], [0.9, 0]],
-      sq: [[0, 0], [0.07, 0.06, "out"], [0.15, -0.07, "out"], [0.3, 0], [0.38, 0.08, "out"], [0.47, -0.05, "out"], [0.6, 0], [0.74, 0.06, "out"], [0.82, -0.015], [0.9, 0]],
-      scale: [[0, 0], [0.22, 0.04], [0.58, 0.03], [0.9, 0]],
-      pupil: [[0, 0], [0.22, 0.06], [0.9, 0]]
-    });
-  },
-  // ---- Failed: shakes its head, no, and sinks with a sigh now and then.
-  shake() {
-    return clip(0.8, {
-      x: [[0, 0], [0.1, 5, "out"], [0.24, -5], [0.38, 4.2], [0.52, -3.2], [0.66, 1.2], [0.8, 0]],
-      roll: [[0, 0], [0.1, 6, "out"], [0.24, -6], [0.38, 5], [0.52, -3.5], [0.66, 1.2], [0.8, 0]],
-      yaw: [[0, 0], [0.1, 3], [0.24, -3], [0.38, 2.5], [0.52, -2], [0.8, 0]]
-    });
-  },
-  slump() {
-    return clip(1.6, {
-      y: [[0, 0], [0.5, -1.2], [1.1, 2.6, "in"], [1.6, 0]],
-      sq: [[0, 0], [0.5, -0.04], [1.1, 0.07, "out"], [1.6, 0]],
-      pitch: [[0, 0], [0.5, -3], [1.1, 5], [1.6, 0]],
-      lid: [[0, 0], [0.9, 0.35], [1.5, 0]]
-    });
-  },
-  // ---- Done: a small celebration, not the same one every time.
-  celebrate() {
-    return clip(1.15, {
-      ...hopTracks(14),
-      yaw: [[0, 0], [0.1, -12, "out"], [0.62, 360, "inOut"], [1.15, 360, "linear"]]
-    }, { commit: true, face: [[0.14, "happy"]], accent: "sparkle" });
-  },
-  nodHappy() {
-    return clip(0.82, {
-      pitch: [[0, 0], [0.18, 9, "out"], [0.38, -2], [0.54, 6, "out"], [0.78, 0]],
-      y: [[0, 0], [0.18, 1.4, "out"], [0.38, 0], [0.54, 1, "out"], [0.78, 0]]
-    }, { face: [[0.06, "happy"]], accent: "sparkle" });
-  },
-  hopHappy(rng) {
-    return clip(0.84, { ...hopTracks(jitter(rng, 10)), pupil: [[0, 0], [0.3, 0.06], [0.84, 0]] }, { face: [[0.08, "happy"]], accent: "sparkle" });
-  },
-  // ---- Asleep: now and then one eye opens a crack, looks to one side, then at you,
-  // and shuts quickly, as if it was never awake.
-  sneak(rng) {
-    const s = side(rng);
-    const hold = 0.45 + rng() * 0.5;
-    const back = 0.95 + hold;
-    return clip(back + 1, {
-      gx: [[0, 0], [0.32, 0, "linear"], [0.44, 0.7 * s, "snap"], [0.44 + hold, 0.7 * s, "linear"], [0.58 + hold, 0, "snap"], [back + 0.4, 0, "linear"], [back + 0.75, 0]],
-      gy: [[0, 0], [0.32, 0, "linear"], [0.44, 0.15, "snap"], [0.44 + hold, 0.15, "linear"], [0.58 + hold, 0, "snap"], [back + 1, 0]],
-      pitch: [[0, 0], [0.4, -2.5], [back + 0.3, -2.5, "linear"], [back + 1, 0]],
-      y: [[0, 0], [0.4, -0.6], [back + 0.3, -0.6, "linear"], [back + 1, 0]]
-    }, { face: [[0.12, "peek"], [back + 0.35, null]] });
-  },
-  // ---- Waking from a doze.
-  wake() {
-    return clip(1.2, {
-      sq: [[0, 0], [0.2, 0.05], [0.5, -0.1, "out"], [0.8, 0.03], [1.2, 0]],
-      pitch: [[0, 0], [0.5, -6], [1.2, 0]],
-      y: [[0, 0], [0.5, -1.5], [1.2, 0]]
-    }, { face: [[0, "surprised"], [0.4, null]], blink: [0.5] });
-  },
-  // ---- Answers to the pointer.
-  // A poke: one bounce, then a spin, then two, then it gets dizzy.
-  pokeBounce(rng) {
-    return clip(0.7, { ...hopTracks(jitter(rng, 8, 0.1), 0.7 / HOP), pupil: [[0, 0], [0.12, 0.1, "out"], [0.5, 0], [0.7, 0]] }, { face: [[0.06, "happy"], [0.62, null]] });
-  },
-  pokeSpin() {
-    return clip(0.9, {
-      ...hopTracks(8),
-      yaw: [[0, 0], [0.08, -10, "out"], [0.62, 360, "inOut"], [0.9, 360, "linear"]]
-    }, { commit: true, face: [[0.1, "happy"], [0.82, null]], accent: "confetti" });
-  },
-  pokeSpin2() {
-    return clip(1.25, {
-      ...hopTracks(12),
-      yaw: [[0, 0], [0.1, -14, "out"], [0.95, 720, "inOut"], [1.25, 720, "linear"]]
-    }, { commit: true, face: [[0.1, "happy"], [1.15, null]], accent: "confetti" });
-  },
-  dizzy() {
-    return clip(1.9, {
-      roll: [[0, 0], [0.2, 12], [0.45, -10], [0.7, 8], [0.95, -6], [1.2, 4], [1.45, -2], [1.7, 0]],
-      yaw: [[0, 0], [0.3, -5], [0.6, 4], [0.9, -3], [1.2, 2], [1.6, 0]],
-      x: [[0, 0], [0.25, 2], [0.55, -2], [0.85, 1.5], [1.15, -1], [1.5, 0]],
-      y: [[0, 0], [0.4, 1], [1.9, 0]]
-    }, { commit: true, face: [[0, "dizzy"], [1.65, null]], blink: [1.66] });
-  },
-  // Petting: leans into the pointer and purrs.
-  nuzzle(rng) {
-    return mirror(clip(0.85, {
-      roll: [[0, 0], [0.42, 4], [0.85, 0]],
-      sq: [[0, 0], [0.42, 0.025], [0.85, 0]],
-      y: [[0, 0], [0.42, 0.4], [0.85, 0]]
-    }), side(rng));
-  },
-  // A new Bot arrives.
-  appear() {
-    return clip(0.8, {
-      scale: [[0, -0.55], [0.28, 0.08, "out"], [0.46, -0.025], [0.62, 0], [0.8, 0]],
-      y: [[0, 5], [0.28, -3, "out"], [0.5, 0], [0.8, 0]],
-      sq: [[0, 0], [0.28, -0.06], [0.46, 0.05], [0.62, 0], [0.8, 0]]
-    }, { commit: true, face: [[0.32, "happy"], [0.74, null]] });
-  }
-};
-var blinkClip = (double = false) => clip(double ? 0.5 : 0.26, {
-  lid: double ? [[0, 0], [0.065, 1, "in"], [0.1, 1, "linear"], [0.2, 0, "out"], [0.27, 0, "linear"], [0.33, 1, "in"], [0.36, 1, "linear"], [0.5, 0, "out"]] : [[0, 0], [0.07, 1, "in"], [0.11, 1, "linear"], [0.26, 0, "out"]],
-  pupil: double ? [[0, 0], [0.2, 0.03], [0.27, 0], [0.45, 0.03], [0.5, 0]] : [[0, 0], [0.2, 0.03], [0.26, 0]]
-});
-
-// src/client/avatar/face.js
-var CAPSULE = { kind: "capsule", w: 1, h: 1, dx: 0, dy: 0, top: 0, topTilt: 0, bottom: 0, bottomTilt: 0, bottomCurve: 0 };
-var eye = (shape) => ({ ...CAPSULE, ...shape });
-var both = (shape) => [eye(shape), eye(shape)];
-var FACES = {
-  neutral: both({}),
-  // Attention: a little bigger, as when someone looks up at you.
-  wide: both({ w: 1.1, h: 1.12 }),
-  // Surprise pops wider still; the engine plays it short.
-  surprised: both({ w: 1.2, h: 1.2 }),
-  // Calm concentration: the upper lids come down to a level line.
-  focus: both({ top: 0.3, h: 0.98 }),
-  // Pondering: lower lids raised, the far eye a touch narrower.
-  think: [eye({ bottom: 0.2, bottomTilt: 8, top: 0.06 }), eye({ bottom: 0.26, bottomTilt: 8, top: 0.16 })],
-  // Inspecting something: one eye opens, the other narrows.
-  curious: [eye({ w: 1.08, h: 1.1 }), eye({ w: 0.92, h: 0.86, top: 0.18, topTilt: -8 })],
-  // At ease: softer, shorter eyes that sit a little low, the lower lids bowed up.
-  content: both({ w: 1.08, h: 0.7, dy: 0.08, bottom: 0.08, bottomCurve: 0.06 }),
-  // Drowsy: heavy lids that droop to the outside.
-  sleepy: both({ top: 0.58, topTilt: 10 }),
-  // Sorry or unsure: the inner corners rise.
-  worried: both({ top: 0.24, topTilt: 18, h: 0.95 }),
-  // Set on a task: the inner corners drop.
-  determined: both({ top: 0.28, topTilt: -16 }),
-  // Closed and happy: upturned arcs.
-  happy: [{ kind: "stroke", curve: "arch" }, { kind: "stroke", curve: "arch" }],
-  // Closed and at rest: gentle downturned arcs.
-  asleep: [{ kind: "stroke", curve: "rest" }, { kind: "stroke", curve: "rest" }],
-  wink: [{ kind: "stroke", curve: "arch" }, eye({ w: 1.04, h: 1.04 })],
-  // Pretending to sleep: one eye open a crack.
-  peek: [{ kind: "stroke", curve: "rest" }, eye({ w: 0.96, top: 0.46, topTilt: 4, bottom: 0.06, bottomCurve: 0.03 })],
-  dizzy: [{ kind: "stroke", curve: "cross" }, { kind: "stroke", curve: "cross" }]
-};
-var FACE_NAMES = Object.keys(FACES);
-var lerp = (a, b2, t2) => a + (b2 - a) * t2;
-function mixEye(a, b2, t2) {
-  if (t2 <= 0) return a;
-  if (t2 >= 1) return b2;
-  if (a.kind !== "capsule" || b2.kind !== "capsule") return t2 < 0.5 ? a : b2;
-  const out = { kind: "capsule" };
-  for (const key of Object.keys(CAPSULE)) if (key !== "kind") out[key] = lerp(a[key], b2[key], t2);
-  return out;
-}
-var blendable = (a, b2) => a.every((shape, index) => shape.kind === "capsule" && b2[index].kind === "capsule");
-var CAP_POINTS = 16;
-var SIDE_POINTS = 8;
-function capsule(W, H) {
-  const r = W / 2;
-  const a = Math.max(0, H / 2 - r);
-  const ry2 = Math.min(r, H / 2);
-  const points = [];
-  for (let i = 0; i <= CAP_POINTS; i += 1) {
-    const angle = Math.PI + Math.PI * i / CAP_POINTS;
-    points.push(Math.cos(angle) * r, -a + Math.sin(angle) * ry2);
-  }
-  for (let i = 1; i < SIDE_POINTS; i += 1) points.push(r, -a + 2 * a * i / SIDE_POINTS);
-  for (let i = 0; i <= CAP_POINTS; i += 1) {
-    const angle = Math.PI * i / CAP_POINTS;
-    points.push(Math.cos(angle) * r, a + Math.sin(angle) * ry2);
-  }
-  for (let i = 1; i < SIDE_POINTS; i += 1) points.push(-r, a - 2 * a * i / SIDE_POINTS);
-  return points;
-}
-var LID_ROUND = 0.6;
-var EYE_POINTS = 56;
-function liddedEye(w, h115, top, bottom) {
-  const r = w / 2;
-  const a = Math.max(0, h115 / 2 - r);
-  const ry2 = Math.min(r, h115 / 2);
-  const deepest = (lid) => [-r, 0, r].map((x) => lid.at(x));
-  const kTop = top ? Math.min(LID_ROUND * w, Math.max(0, Math.max(...deepest(top)) + h115 / 2)) : 0;
-  const kBottom = bottom ? Math.min(LID_ROUND * w, Math.max(0, h115 / 2 - Math.min(...deepest(bottom)))) : 0;
-  const body = (x, y) => a > 0 ? Math.hypot(x, Math.max(Math.abs(y) - a, 0)) - r : (Math.hypot(x / r, y / ry2) - 1) * ry2;
-  const inside = (x, y) => {
-    let d = body(x, y);
-    if (top) d = smoothMax(d, top.distance(x, y, 1), kTop);
-    if (bottom) d = smoothMax(d, bottom.distance(x, y, -1), kBottom);
-    return d;
-  };
-  const upper = top ? Math.max(-h115 / 2, top.at(0)) : -h115 / 2;
-  const lower = bottom ? Math.min(h115 / 2, bottom.at(0)) : h115 / 2;
-  const cy = (upper + lower) / 2;
-  const reach = Math.hypot(w, h115);
-  const points = [];
-  for (let i = 0; i < EYE_POINTS; i += 1) {
-    const angle = Math.PI + 2 * Math.PI * i / EYE_POINTS;
-    const dx = Math.cos(angle);
-    const dy = Math.sin(angle);
-    const t2 = edgeAlong((s) => inside(dx * s, cy + dy * s), reach);
-    points.push(dx * t2, cy + dy * t2);
-  }
-  return points;
-}
-function edgeAlong(f, reach) {
-  let lo = 0, hi = reach;
-  let flo = f(lo), fhi = f(hi);
-  if (flo >= 0) return 0;
-  let t2 = hi;
-  let last = 0;
-  for (let i = 0; i < 24; i += 1) {
-    t2 = (lo * fhi - hi * flo) / (fhi - flo);
-    const ft = f(t2);
-    if (Math.abs(ft) < 1e-4) break;
-    if (ft < 0) {
-      lo = t2;
-      flo = ft;
-      if (last < 0) fhi /= 2;
-      last = -1;
-    } else {
-      hi = t2;
-      fhi = ft;
-      if (last > 0) flo /= 2;
-      last = 1;
-    }
-  }
-  return t2;
-}
-function lidOf(y0, slope, bow, width) {
-  const at2 = (x) => {
-    const k = 2 * x / width;
-    return y0 + slope * x - bow * Math.max(0, 1 - k * k);
-  };
-  const tilt = (x) => {
-    const k = 2 * x / width;
-    return slope + (Math.abs(k) < 1 ? 8 * bow * x / (width * width) : 0);
-  };
-  return { at: at2, distance: (x, y, side2) => side2 * (at2(x) - y) / Math.hypot(1, tilt(x)) };
-}
-function smoothMax(a, b2, k) {
-  if (k <= 0) return Math.max(a, b2);
-  const h115 = Math.max(k - Math.abs(a - b2), 0) / k;
-  return Math.max(a, b2) + h115 * h115 * k / 4;
-}
-function stroke(centerline, width, out) {
-  const n = centerline.length / 2;
-  const left = [];
-  const right = [];
-  const half = width / 2;
-  for (let i = 0; i < n; i += 1) {
-    const i0 = Math.max(0, i - 1);
-    const i1 = Math.min(n - 1, i + 1);
-    let tx = centerline[i1 * 2] - centerline[i0 * 2];
-    let ty = centerline[i1 * 2 + 1] - centerline[i0 * 2 + 1];
-    const l = Math.hypot(tx, ty) || 1;
-    tx /= l;
-    ty /= l;
-    const x = centerline[i * 2];
-    const y = centerline[i * 2 + 1];
-    left.push(x - ty * half, y + tx * half);
-    right.push(x + ty * half, y - tx * half);
-  }
-  const points = [...left];
-  const cap = (cx, cy, from) => {
-    for (let k = 1; k < 8; k += 1) {
-      const angle = from - Math.PI * k / 8;
-      points.push(cx + Math.cos(angle) * half, cy + Math.sin(angle) * half);
-    }
-  };
-  const ex = centerline[(n - 1) * 2], ey = centerline[(n - 1) * 2 + 1];
-  cap(ex, ey, Math.atan2(left[left.length - 1] - ey, left[left.length - 2] - ex));
-  for (let i = n - 1; i >= 0; i -= 1) points.push(right[i * 2], right[i * 2 + 1]);
-  const sx = centerline[0], sy = centerline[1];
-  cap(sx, sy, Math.atan2(right[1] - sy, right[0] - sx));
-  out.push(points);
-}
-function quadratic(x0, y0, cx, cy, x1, y1, steps = 10) {
-  const points = [];
-  for (let i = 0; i <= steps; i += 1) {
-    const t2 = i / steps;
-    const m = 1 - t2;
-    points.push(m * m * x0 + 2 * m * t2 * cx + t2 * t2 * x1, m * m * y0 + 2 * m * t2 * cy + t2 * t2 * y1);
-  }
-  return points;
-}
-function eyePolygons(shape, W, H, side2, closed = 0) {
-  const out = [];
-  if (shape.kind === "capsule") {
-    const w = W * shape.w;
-    const h115 = H * shape.h;
-    const inner = -side2;
-    const top = shape.top > 0 ? lidOf(-h115 / 2 + shape.top * h115, Math.tan(shape.topTilt * Math.PI / 180) * -inner, 0, w) : null;
-    const bottom = shape.bottom > 0 ? lidOf(h115 / 2 - shape.bottom * h115, Math.tan(shape.bottomTilt * Math.PI / 180) * -inner, shape.bottomCurve * h115, w) : null;
-    const points = top || bottom ? liddedEye(w, h115, top, bottom) : capsule(w, h115);
-    for (let i = 0; i < points.length; i += 2) {
-      points[i] += shape.dx * W;
-      points[i + 1] += shape.dy * H;
-    }
-    out.push(points);
-  } else if (shape.curve === "arch") {
-    stroke(quadratic(-0.6 * W, 0.1 * H, 0, -0.3 * H, 0.6 * W, 0.1 * H, 14), 0.48 * W, out);
-  } else if (shape.curve === "rest") {
-    stroke(quadratic(-0.58 * W, 0.02 * H, 0, 0.26 * H, 0.58 * W, 0.02 * H), 0.38 * W, out);
-  } else if (shape.curve === "cross") {
-    const r = 0.62 * W;
-    stroke([-r, -r, r, r], 0.36 * W, out);
-    stroke([-r, r, r, -r], 0.36 * W, out);
-  }
-  if (closed > 0) {
-    let top = Infinity;
-    let bottom = -Infinity;
-    for (const points of out) for (let i = 1; i < points.length; i += 2) {
-      top = Math.min(top, points[i]);
-      bottom = Math.max(bottom, points[i]);
-    }
-    const height = bottom - top;
-    const pivot = top + height * 0.62;
-    const slit = Math.min(1, 0.2 * W / Math.max(height, 1e-6));
-    const k = 1 - Math.min(1, closed) * (1 - slit);
-    for (const points of out) for (let i = 1; i < points.length; i += 2) points[i] = pivot + (points[i] - pivot) * k;
-  }
-  return out;
-}
-
-// src/client/avatar/states.js
-var STATES = {
-  idle: {
-    face: "neutral",
-    pose: {},
-    idle: { bag: { glance: 4, lookAround: 2, checkIn: 2, sway: 2, breathe: 2, stretch: 1, hop: 1, peek: 1, twirl: 0.5 }, gap: [3.5, 9] },
-    blink: [2.4, 6.4]
-  },
-  thinking: {
-    face: "think",
-    pose: { pitch: -7, roll: 7, gx: 0.3, gy: -0.65 },
-    loop: { bag: { ponder: 2, ponderSwap: 1.5, hmm: 0.5 }, gap: [0.2, 0.9] },
-    compact: { bag: { ponder: 1, ponderSwap: 1 }, gap: [0.2, 0.9] },
-    blink: [3, 7],
-    accent: "dots"
-  },
-  searching: {
-    face: "curious",
-    pose: { pitch: 4 },
-    loop: { bag: { scan: 3, peer: 1, sniff: 1 }, gap: [0.1, 0.6] },
-    compact: { bag: { scan: 1 }, gap: [0.2, 0.8] },
-    blink: [2.5, 5]
-  },
-  working: {
-    face: "focus",
-    pose: { pitch: 6, gy: 0.35 },
-    loop: { bag: { type: 4, read: 2, nodWork: 1, bob: 1 }, gap: [0, 0.35] },
-    compact: { bag: { type: 2, bob: 1 }, gap: [0.1, 0.6] },
-    blink: [2.5, 6]
-  },
-  sending: {
-    face: "determined",
-    pose: {},
-    enter: { dash: 1 },
-    loop: { bag: { dash: 1 }, gap: [0.4, 1] },
-    blink: [3, 6]
-  },
-  relaying: {
-    face: "neutral",
-    pose: {},
-    loop: { bag: { relay: 1 }, gap: [0.2, 0.8] },
-    blink: [3, 6]
-  },
-  // Waiting for work it handed on: taps its foot, and looks over to where the work went.
-  waiting: {
-    face: "neutral",
-    pose: { roll: -2 },
-    loop: { bag: { tap: 2, patient: 2, sigh: 1 }, gap: [1, 2.6] },
-    compact: { bag: { tap: 1, patient: 1 }, gap: [1, 2.6] },
-    blink: [2, 5]
-  },
-  // Background tasks run while its chat is idle: working's nod at half the pace.
-  background: {
-    face: "neutral",
-    pose: { pitch: 3, gy: 0.3 },
-    loop: { bag: { hum: 1 }, gap: [0.9, 1.8] },
-    blink: [2.5, 6]
-  },
-  // Needs your answer: sits up, eyes wide and on you, and hops to catch your eye every
-  // few seconds until you answer, at every motion level.
-  alert: {
-    face: "wide",
-    pose: { pitch: -5, y: -1, scale: 0.03 },
-    enter: { attention: 1 },
-    loop: { bag: { call: 1 }, gap: [2.4, 4.2] },
-    blink: [2, 4.5]
-  },
-  // The last turn failed: slumped and worried, it shakes its head now and then until a
-  // turn goes through.
-  failed: {
-    face: "worried",
-    pose: { pitch: 8, y: 2.5, roll: -6, sq: 0.04 },
-    enter: { slump: 1 },
-    loop: { bag: { shake: 2, slump: 1 }, gap: [2.6, 4.6] },
-    compact: { bag: { shake: 1 }, gap: [2.6, 4.6] },
-    blink: [3, 7]
-  },
-  done: {
-    face: "happy",
-    pose: {},
-    enter: { celebrate: 1, nodHappy: 2, hopHappy: 2 },
-    compactEnter: { nodHappy: 1, hopHappy: 1 },
-    next: "idle",
-    hold: 1.6,
-    blink: false
-  },
-  // Finished with a reply you have not read: a soft smile, nothing more (the row's
-  // unread dot says the rest).
-  replied: {
-    face: "content",
-    pose: {},
-    blink: [3, 7]
-  },
-  sleeping: {
-    face: "asleep",
-    pose: { pitch: 9, roll: -6, y: 1.5, sq: 0.03 },
-    loop: { bag: { breathe: 1 }, gap: [0.3, 0.8] },
-    blink: false,
-    accent: "z",
-    settle: 0.35
-  }
-};
-var STATE_ALIASES = { orbit: "relaying" };
-var stateName = (name) => Object.hasOwn(STATES, name) ? name : STATE_ALIASES[name] ?? "idle";
-
-// src/client/avatar/engine.js
-var SPRINGS = {
-  x: [13, 0.7],
-  y: [13, 0.7],
-  yaw: [9, 0.78],
-  pitch: [11, 0.75],
-  roll: [11, 0.7],
-  sq: [16, 0.42],
-  scale: [14, 0.6],
-  gx: [30, 0.9],
-  gy: [30, 0.9],
-  lid: [22, 1],
-  pupil: [18, 0.55]
-};
-function random(seed) {
-  let a = seed >>> 0;
-  return () => {
-    a = a + 1831565813 | 0;
-    let t2 = Math.imul(a ^ a >>> 15, 1 | a);
-    t2 = t2 + Math.imul(t2 ^ t2 >>> 7, 61 | t2) ^ t2;
-    return ((t2 ^ t2 >>> 14) >>> 0) / 4294967296;
-  };
-}
-var lodOf = (size) => size >= 48 ? "hero" : size >= 28 ? "row" : "chip";
-var FACE_BLEND = 0.22;
-var ONE_SHOT = { sparkle: 1.1, confetti: 1.7 };
-var ACCENT_RUN = 600;
-var Z_RUN = 8;
-var SWAP_CLOSE = 0.075;
-var POKE_WINDOW = 1.6;
-var SNEAK_FIRST = [7, 14];
-var SNEAK_DEEPER = 1.7;
-var REST_GAP = [4, 7];
-var AMBIENT = /* @__PURE__ */ new Set(["idle", "sleeping"]);
-var Avatar = class {
-  constructor({ seed = 1, size = 36, live = false, tier = "normal", effects = "full", state = "idle" } = {}) {
-    this.rng = random(seed);
-    this.time = 0;
-    this.size = size;
-    this.lod = lodOf(size);
-    this.live = live;
-    this.tier = tier;
-    this.effects = effects;
-    this.springs = Object.fromEntries(CHANNELS.map((name) => [name, { x: 0, v: 0, target: 0 }]));
-    this.springs.scale.x = 0;
-    this.clips = [];
-    this.frame = { face: FACES.neutral, closed: [0, 0], accent: null };
-    for (const name of CHANNELS) this.frame[name] = 0;
-    this.face = { from: FACES.neutral, to: FACES.neutral, mix: 1, name: "neutral", swap: null };
-    this.override = { face: null, faceUntil: 0, pose: null };
-    this.gazeTarget = null;
-    this.petting = null;
-    this.pokes = { count: 0, last: -Infinity };
-    this.saccade = { gx: 0, gy: 0, until: 0, next: 0 };
-    this.dozing = false;
-    this.resting = false;
-    this.state = null;
-    this.setState(state, { instant: true });
-  }
-  get still() {
-    return this.effects === "off";
-  }
-  get calm() {
-    return this.effects !== "full";
-  }
-  // Whether the mark answers the pointer (petting, following it).
-  get follows() {
-    return !this.calm && this.tier !== "quiet";
-  }
-  // Whether the frame is the flat art: nothing playing, every channel at zero, and open
-  // neutral eyes, now and on the next tick. Until a mark leaves this pose it needs no model.
-  get atRest() {
-    if (this.clips.length > 0 || this.frame.accent || this.face.swap || this.face.mix < 1 || this.face.name !== "neutral" || this.faceWanted() !== "neutral") return false;
-    for (const name of CHANNELS) {
-      const spring2 = this.springs[name];
-      if (spring2.x !== 0 || spring2.v !== 0 || spring2.target !== 0) return false;
-    }
-    return true;
-  }
-  setOptions({ size, live, tier, effects }) {
-    if (size !== void 0) {
-      this.size = size;
-      this.lod = lodOf(size);
-    }
-    if (live !== void 0) this.live = live;
-    if (tier !== void 0) this.tier = tier;
-    if (effects !== void 0) this.effects = effects;
-    if (this.still) this.clips = [];
-    if (!this.follows) {
-      this.gazeTarget = null;
-      this.petting = null;
-    }
-    if (this.calm && this.frame.accent && !ONE_SHOT[this.frame.accent.kind]) this.frame.accent = null;
-    if (!Number.isFinite(this.nextLoop)) this.nextLoop = this.time + 0.3;
-    this.retarget();
-  }
-  // ---- State.
-  setState(name, { instant = false } = {}) {
-    const next = stateName(name);
-    if (next === this.state && !instant) return;
-    const was = this.state;
-    this.state = next;
-    this.stateSince = this.time;
-    const def = STATES[next];
-    for (const play of this.clips) if (!play.commit && !play.blink) play.fade = -1;
-    if (was === "sleeping" && next !== "sleeping" && !this.still) this.play("wake");
-    if (next === "sleeping") this.sneak = { wait: SNEAK_FIRST[0] + this.rng() * (SNEAK_FIRST[1] - SNEAK_FIRST[0]), at: 0 };
-    if (!this.still && !instant) {
-      const enter = this.lod === "chip" && def.compactEnter ? def.compactEnter : def.enter;
-      if (enter) this.play(this.draw(enter));
-    }
-    this.nextLoop = this.time + (def.enter ? 0.6 : 0.15 + this.rng() * 0.4);
-    this.nextBlink = this.time + 0.6 + this.rng() * 1.6;
-    this.retarget();
-    if (instant) this.snap();
-  }
-  // Dozing: a resting mark nods off after a long while without input, and wakes on input.
-  doze(on) {
-    if (on === this.dozing) return;
-    this.dozing = on;
-    if (on && this.state === "idle") this.setState("sleeping");
-    else if (!on && this.state === "sleeping") this.setState("idle");
-  }
-  // ---- Actions.
-  play(name, options = {}) {
-    const make = CLIPS[name];
-    if (!make || this.still) return null;
-    const clip3 = make(this.rng);
-    const play = { name, clip: clip3, t: 0, weight: 1, fade: 0, commit: !!clip3.commit, blink: false, ...options };
-    this.clips.push(play);
-    if (clip3.accent && this.lod !== "chip") this.burst(clip3.accent);
-    return play;
-  }
-  // A one-shot accent, each with its own seed. Confetti thrown while some is still in
-  // the air joins it, so the first burst falls on instead of vanishing.
-  burst(kind) {
-    const seed = Math.floor(this.rng() * 2 ** 31);
-    const accent = this.frame.accent;
-    if (kind === "confetti" && accent?.kind === "confetti") accent.bursts.push({ at: accent.t, seed });
-    else this.frame.accent = kind === "confetti" ? { kind, t: 0, bursts: [{ at: 0, seed }] } : { kind, t: 0, seed };
-  }
-  blink(double = this.rng() < 0.18) {
-    if (this.still) return;
-    const shape = this.shownFace();
-    if (shape.some((eye2) => eye2.kind !== "capsule")) return;
-    this.clips.push({ name: "blink", clip: blinkClip(double), t: 0, weight: 1, fade: 0, commit: true, blink: true });
-  }
-  // Holds an expression for `hold` seconds (Infinity until cleared with null).
-  setFace(name, hold = 1.6) {
-    this.override.face = name && FACES[name] ? name : null;
-    this.override.faceUntil = this.time + hold;
-  }
-  // Looks somewhere for a while: eyes go first, the head follows.
-  look(gx, gy, hold = 1.2) {
-    if (this.calm) return;
-    this.saccade = { gx: clamp2(gx, -1, 1), gy: clamp2(gy, -1, 1), until: this.time + hold, next: this.time + hold + 2 };
-    this.retarget();
-  }
-  // Follows a point: {x, y} from the mark's middle in mark radii, or null to stop.
-  gaze(point) {
-    this.gazeTarget = point && this.follows ? point : null;
-    this.retarget();
-  }
-  // Petting: the pointer rests on the mark. `side` is where the pointer sits (-1 left).
-  pet(on, side2 = 1) {
-    const allowed2 = on && this.follows;
-    if (!!this.petting === allowed2) return;
-    this.petting = allowed2 ? { since: this.time, side: side2 < 0 ? -1 : 1 } : null;
-    if (!allowed2) {
-      for (const play of this.clips) if (play.name === "nuzzle") play.fade = -1;
-      this.blink(false);
-    }
-    this.nextLoop = this.time + 0.25;
-    this.retarget();
-  }
-  // A click: each quick poke goes one step further, from a bounce to a dizzy spell.
-  poke() {
-    if (this.still || this.tier === "quiet") return;
-    if (this.clips.some((play) => play.commit && !play.blink && play.name.startsWith("poke"))) return;
-    const quick = this.time - this.pokes.last < POKE_WINDOW;
-    this.pokes.count = quick ? this.pokes.count + 1 : 1;
-    this.pokes.last = this.time;
-    if (this.calm) {
-      this.play("pokeBounce");
-      return;
-    }
-    const step = ["pokeBounce", "pokeSpin", "pokeSpin2"][this.pokes.count - 1];
-    if (step) this.play(step);
-    else {
-      this.play("dizzy");
-      this.pokes.count = 0;
-    }
-  }
-  // ---- Running.
-  // Moves time on by dt seconds. Returns whether the frame changed: anything moving, or,
-  // with motion off, a face or pose that switched in place. A mark whose frame did not
-  // change can stop asking for frames until `wakeIn()`.
-  tick(dt) {
-    dt = Math.max(dt, 0);
-    if (dt > 0.1) {
-      if (this.settled) this.time += dt - 0.1;
-      dt = 0.1;
-    }
-    this.time += dt;
-    const def = STATES[this.state];
-    if (this.override.face && this.time >= this.override.faceUntil) this.override.face = null;
-    if (def.next && this.time - this.stateSince >= def.hold && !this.clips.some((play) => play.commit && !play.blink)) this.setState(def.next);
-    this.schedule();
-    let moving = false;
-    let changed = false;
-    const settle = STATES[this.state].settle ?? 1;
-    for (const name of CHANNELS) {
-      const spring2 = this.springs[name];
-      if (this.still) {
-        if (spring2.x !== spring2.target) changed = true;
-        spring2.x = spring2.target;
-        spring2.v = 0;
-        continue;
-      }
-      const [w0, zeta] = SPRINGS[name];
-      const w = w0 * settle;
-      let rest = dt;
-      while (rest > 0) {
-        const h115 = Math.min(rest, 1 / 240);
-        const a = w * w * (spring2.target - spring2.x) - 2 * zeta * w * spring2.v;
-        spring2.v += a * h115;
-        spring2.x += spring2.v * h115;
-        rest -= h115;
-      }
-      if (Math.abs(spring2.target - spring2.x) > 1e-3 || Math.abs(spring2.v) > 1e-3) moving = true;
-      else {
-        spring2.x = spring2.target;
-        spring2.v = 0;
-      }
-    }
-    const out = {};
-    for (const name of CHANNELS) out[name] = this.springs[name].x;
-    let clipFace = null;
-    let blinks = 0;
-    for (const play of this.clips) {
-      play.t += dt;
-      if (play.fade < 0) play.weight = Math.max(0, play.weight - dt / 0.25);
-      const { clip: clip3 } = play;
-      const t2 = Math.min(play.t, clip3.dur);
-      for (const [name, keys] of Object.entries(clip3.tracks)) out[name] += sampleTrack(keys, t2) * play.weight;
-      if (clip3.face) {
-        for (const [at2, face] of clip3.face) if (t2 >= at2) clipFace = face === null ? void 0 : face;
-      }
-      if (clip3.blink) {
-        for (const at2 of clip3.blink) if (!play.blinked?.includes(at2) && t2 >= at2) {
-          (play.blinked ??= []).push(at2);
-          blinks += 1;
-        }
-      }
-      moving = true;
-    }
-    this.clips = this.clips.filter((play) => play.t < play.clip.dur && play.weight > 0);
-    if (blinks > 0) this.blink(false);
-    if (this.updateFace(clipFace ?? this.faceWanted(), dt)) changed = true;
-    if (this.face.mix < 1 || this.face.swap) moving = true;
-    let swapLid = 0;
-    if (this.face.swap) {
-      const s = this.face.swap;
-      s.t += dt;
-      swapLid = s.t < SWAP_CLOSE ? s.t / SWAP_CLOSE : Math.max(0, 1 - (s.t - SWAP_CLOSE) / 0.16);
-      if (!s.done && s.t >= SWAP_CLOSE) {
-        this.face.from = FACES[s.name];
-        this.face.to = FACES[s.name];
-        this.face.mix = 1;
-        s.done = true;
-      }
-      if (s.t >= SWAP_CLOSE + 0.16) this.face.swap = null;
-    }
-    const closed = clamp2(out.lid + swapLid, 0, 1);
-    Object.assign(this.frame, out, {
-      face: this.shownFace(),
-      closed: [closed, closed],
-      pupil: out.pupil
-    });
-    const held = STATES[this.state].accent;
-    let accent = this.frame.accent;
-    if (accent && !ONE_SHOT[accent.kind] && (accent.kind !== held || this.calm)) accent = this.frame.accent = null;
-    if (!accent && held && this.lod === "hero" && !this.calm) accent = this.frame.accent = { kind: held, t: 0 };
-    if (accent) {
-      if (ONE_SHOT[accent.kind]) {
-        accent.t += dt;
-        const life = ONE_SHOT[accent.kind];
-        const bursts = accent.bursts;
-        if (bursts) while (bursts.length > 0 && accent.t - bursts[0].at > life) bursts.shift();
-        if (bursts ? bursts.length === 0 : accent.t > life) this.frame.accent = null;
-        moving = true;
-      } else if ((!this.resting || accent.kind === "z" && accent.t < Z_RUN) && accent.t < ACCENT_RUN) {
-        accent.t += dt;
-        moving = true;
-      }
-    }
-    this.settled = !moving;
-    return moving || changed;
-  }
-  // Seconds until the next thing this mark will do on its own.
-  wakeIn() {
-    if (this.clips.length > 0 || this.face.swap || this.face.mix < 1) return 0;
-    const times = [];
-    const def = STATES[this.state];
-    if (def.next) times.push(this.stateSince + def.hold);
-    if (this.override.face) times.push(this.override.faceUntil);
-    if (this.sneaks()) times.push(this.sneakAt());
-    if (this.still) return Math.max(0, Math.min(...times) - this.time);
-    if (this.resting) {
-      if (this.stateLoop(def)) times.push(this.nextLoop);
-      return Math.max(0, Math.min(...times.filter(Number.isFinite)) - this.time);
-    }
-    if (this.loopOf(def)) times.push(this.nextLoop);
-    if (this.blinks()) times.push(this.nextBlink);
-    if (this.glances()) times.push(this.saccade.until > this.time ? this.saccade.until : this.saccade.next);
-    return Math.max(0, Math.min(...times.filter(Number.isFinite)) - this.time);
-  }
-  // Resting: nobody has touched the window for a while. Moves under way finish. A state
-  // keeps showing what the Bot is doing, a move every REST_GAP seconds, also under a
-  // pointer left on the mark: someone glancing at the screen to see how the work goes is
-  // not touching anything. Idle and asleep hold still; fidgets, glances, blinks and
-  // petting wait for input.
-  rest(on) {
-    const changed = this.resting !== on;
-    this.resting = on;
-    if (changed && this.petting) this.retarget();
-    if (!on) {
-      this.nextLoop = Math.min(this.nextLoop, this.time + 0.4 + this.rng() * 1.2);
-      this.nextBlink = Math.min(this.nextBlink, this.time + 0.3 + this.rng());
-    }
-  }
-  // ---- Inside.
-  schedule() {
-    if (this.still) return;
-    const def = STATES[this.state];
-    if (this.sneaks() && this.time >= this.sneakAt() && !this.clips.some((play) => !play.blink)) {
-      this.play("sneak");
-      this.sneak = { wait: this.sneak.wait * SNEAK_DEEPER, at: this.time };
-    }
-    if (this.resting) {
-      this.loopOn(def, this.stateLoop(def), REST_GAP);
-      return;
-    }
-    if (this.blinks() && this.time >= this.nextBlink) {
-      this.blink();
-      this.nextBlink = this.time + def.blink[0] + this.rng() * (def.blink[1] - def.blink[0]);
-    }
-    if (this.glances()) {
-      const s = this.saccade;
-      if (s.until > 0 && this.time >= s.until) {
-        s.until = 0;
-        s.gx = 0;
-        s.gy = 0;
-        this.retarget();
-      }
-      if (s.until === 0 && this.time >= s.next) {
-        s.gx = (this.rng() * 2 - 1) * 0.3;
-        s.gy = (this.rng() * 2 - 1) * 0.18;
-        s.until = this.time + 0.5 + this.rng() * 1.3;
-        s.next = s.until + 2.5 + this.rng() * 4;
-        this.retarget();
-      }
-    }
-    const loop2 = this.loopOf(def);
-    this.loopOn(def, loop2, loop2?.gap);
-  }
-  // Plays the next clip of `loop` once its time has come, `gap` seconds [min, max] after
-  // the last one ends.
-  loopOn(def, loop2, gap) {
-    if (this.time < this.nextLoop) return;
-    if (this.clips.some((play) => !play.blink && play.weight >= 1)) return;
-    if (!loop2) {
-      this.nextLoop = this.petted || def.next ? this.time + 0.5 : Infinity;
-      return;
-    }
-    this.play(this.draw(loop2.bag));
-    const dur = this.clips.at(-1)?.clip.dur ?? 0;
-    this.nextLoop = this.time + dur + gap[0] + this.rng() * (gap[1] - gap[0]);
-  }
-  // Blinks are part of every state's motion (they repeat, so reduced motion has none);
-  // at rest only a lively mark blinks.
-  blinks() {
-    const def = STATES[this.state];
-    return !!def.blink && !this.calm && (!AMBIENT.has(this.state) || this.petted || this.live && this.tier === "lively");
-  }
-  // Peeks while asleep, on large lively marks (only they doze off).
-  sneaks() {
-    return this.state === "sleeping" && !!this.sneak && this.live && this.tier === "lively" && !this.calm && this.lod !== "chip";
-  }
-  sneakAt() {
-    return (this.sneak.at || this.stateSince) + this.sneak.wait;
-  }
-  // Small glances while resting, on large lively marks.
-  glances() {
-    return this.state === "idle" && this.live && this.tier === "lively" && !this.calm && this.lod !== "chip" && !this.gazeTarget && !this.petted;
-  }
-  loopOf(def) {
-    if (this.calm) return null;
-    if (this.petted) return { bag: { nuzzle: 1 }, gap: [0.05, 0.3] };
-    const own = this.stateLoop(def);
-    if (own) return own;
-    if (def.lively && this.tier === "lively") return def.lively;
-    if (def.idle && this.live && this.tier === "lively" && this.lod !== "chip") return def.idle;
-    return null;
-  }
-  // Petting counts while someone is around: a pointer left on the mark of a resting
-  // window is nobody's hand, so the mark shows its state, face and pose.
-  get petted() {
-    return !!this.petting && !this.resting;
-  }
-  // The moves that show what the Bot is doing: they play at every motion level, and on
-  // through a resting window, also under a pointer left on the mark. Idle and asleep
-  // show nothing going on, so a resting window holds them still.
-  stateLoop(def) {
-    if (this.calm) return null;
-    if (this.resting ? AMBIENT.has(this.state) : this.petted) return null;
-    return this.lod === "chip" && def.compact || def.loop || null;
-  }
-  // A weighted draw that avoids playing the same clip twice in a row.
-  draw(bag) {
-    const entries2 = Object.entries(bag).filter(([name]) => CLIPS[name]);
-    const pool = entries2.length > 1 ? entries2.filter(([name]) => name !== this.lastDrawn) : entries2;
-    const total = pool.reduce((sum, [, weight]) => sum + weight, 0);
-    let pick2 = this.rng() * total;
-    for (const [name, weight] of pool) {
-      pick2 -= weight;
-      if (pick2 <= 0) {
-        this.lastDrawn = name;
-        return name;
-      }
-    }
-    this.lastDrawn = pool[pool.length - 1]?.[0];
-    return this.lastDrawn;
-  }
-  retarget() {
-    const pose = STATES[this.state].pose;
-    const target = Object.fromEntries(CHANNELS.map((name) => [name, pose[name] ?? 0]));
-    const g = this.gazeTarget;
-    if (g) {
-      const fx = clamp2(g.x / 2.5, -1, 1);
-      const fy = clamp2(g.y / 2.5, -1, 1);
-      target.gx = fx;
-      target.gy = fy * 0.85;
-      target.x += fx * 1.4;
-      target.roll -= fx * 3;
-      target.pitch += fy * 3;
-    } else if (this.saccade.until > this.time) {
-      target.gx += this.saccade.gx;
-      target.gy += this.saccade.gy;
-    }
-    if (this.petted) {
-      target.x = (pose.x ?? 0) + this.petting.side * 1.2;
-      target.roll = (pose.roll ?? 0) - this.petting.side * 5;
-      target.pitch -= 2;
-      target.sq += 0.03;
-      target.gx = 0;
-      target.gy = 0;
-    }
-    if (this.state === "sleeping" || this.state === "done") {
-      target.gx = pose.gx ?? 0;
-      target.gy = pose.gy ?? 0;
-    }
-    for (const name of CHANNELS) this.springs[name].target = target[name];
-  }
-  snap() {
-    for (const name of CHANNELS) {
-      const s = this.springs[name];
-      s.x = s.target;
-      s.v = 0;
-    }
-    const face = FACES[STATES[this.state].face];
-    this.face = { from: face, to: face, mix: 1, name: STATES[this.state].face, swap: null };
-  }
-  // The face the mark is going to, clips aside: a held face over petting over the state's.
-  faceWanted() {
-    if (this.override.face && this.time < this.override.faceUntil) return this.override.face;
-    if (this.petted) return this.time - this.petting.since > 0.35 ? "happy" : "content";
-    return STATES[this.state].face;
-  }
-  shownFace() {
-    const { from, to, mix } = this.face;
-    return mix >= 1 ? to : [mixEye(from[0], to[0], ease(mix)), mixEye(from[1], to[1], ease(mix))];
-  }
-  // Moves the face toward `name`; returns whether it set out for a new one.
-  updateFace(name, dt) {
-    const face = this.face;
-    const fresh = name !== face.name;
-    if (fresh) {
-      const target = FACES[name] ?? FACES.neutral;
-      const shown = this.shownFace();
-      face.name = name;
-      if (this.still) {
-        face.from = target;
-        face.to = target;
-        face.mix = 1;
-        face.swap = null;
-      } else if (blendable(shown, target)) {
-        face.from = shown;
-        face.to = target;
-        face.mix = 0;
-        face.swap = null;
-      } else {
-        face.swap = { name, t: 0, done: false };
-        face.from = shown;
-        face.to = shown;
-        face.mix = 1;
-      }
-    }
-    if (face.mix < 1) face.mix = Math.min(1, face.mix + dt / FACE_BLEND);
-    return fresh;
-  }
-};
-var clamp2 = (value, lo, hi) => Math.max(lo, Math.min(hi, value));
-var ease = (t2) => t2 * t2 * (3 - 2 * t2);
-
-// src/client/avatar/steps.js
-var STEP_MS = 1;
-var clock2 = () => performance.now();
-
-// src/client/avatar/sdf.js
-var sub = (a, b2) => [a[0] - b2[0], a[1] - b2[1], a[2] - b2[2]];
-var dot = (a, b2) => a[0] * b2[0] + a[1] * b2[1] + a[2] * b2[2];
-var len = (a) => Math.hypot(a[0], a[1], a[2]);
-var norm = (a) => {
-  const l = len(a);
-  return [a[0] / l, a[1] / l, a[2] / l];
-};
-var cross = (a, b2) => [a[1] * b2[2] - a[2] * b2[1], a[2] * b2[0] - a[0] * b2[2], a[0] * b2[1] - a[1] * b2[0]];
-var rad = (deg) => deg * Math.PI / 180;
-var mul = (m, p) => [dot(m[0], p), dot(m[1], p), dot(m[2], p)];
-var mm = (a, b2) => a.map((row) => [0, 1, 2].map((j) => row[0] * b2[0][j] + row[1] * b2[1][j] + row[2] * b2[2][j]));
-var tr = (m) => [0, 1, 2].map((i) => [m[0][i], m[1][i], m[2][i]]);
-var rx = (d) => {
-  const c = Math.cos(rad(d)), s = Math.sin(rad(d));
-  return [[1, 0, 0], [0, c, -s], [0, s, c]];
-};
-var ry = (d) => {
-  const c = Math.cos(rad(d)), s = Math.sin(rad(d));
-  return [[c, 0, s], [0, 1, 0], [-s, 0, c]];
-};
-var rz = (d) => {
-  const c = Math.cos(rad(d)), s = Math.sin(rad(d));
-  return [[c, -s, 0], [s, c, 0], [0, 0, 1]];
-};
-var sphere = (c, r) => (p) => len(sub(p, c)) - r;
-function ellipsoid(c, radii, turn) {
-  const m = turn ? tr(rz(turn)) : null;
-  return (p) => {
-    let q = sub(p, c);
-    if (m) q = mul(m, q);
-    const k0 = len([q[0] / radii[0], q[1] / radii[1], q[2] / radii[2]]);
-    const k1 = len([q[0] / radii[0] ** 2, q[1] / radii[1] ** 2, q[2] / radii[2] ** 2]);
-    return k1 === 0 ? -Math.min(...radii) : k0 * (k0 - 1) / k1;
-  };
-}
-function roundBox(c, half, r) {
-  return (p) => {
-    const q = sub(p, c).map((v, i) => Math.abs(v) - (half[i] - r));
-    return len(q.map((v) => Math.max(v, 0))) + Math.min(Math.max(...q), 0) - r;
-  };
-}
-function capsule2(a, b2, r) {
-  const ba = sub(b2, a);
-  return (p) => {
-    const pa = sub(p, a);
-    const h115 = Math.max(0, Math.min(1, dot(pa, ba) / dot(ba, ba)));
-    return len(sub(pa, ba.map((v) => v * h115))) - r;
-  };
-}
-function roundCone(a, b2, r1, r2) {
-  const ba = sub(b2, a);
-  const l2 = dot(ba, ba);
-  const rr = r1 - r2;
-  const a2 = l2 - rr * rr;
-  const il2 = 1 / l2;
-  return (p) => {
-    const pa = sub(p, a);
-    const y = dot(pa, ba);
-    const z = y - l2;
-    const xv = sub(pa.map((v) => v * l2), ba.map((v) => v * y));
-    const x2 = dot(xv, xv);
-    const y2 = y * y * l2;
-    const z2 = z * z * l2;
-    const k = Math.sign(rr) * rr * rr * x2;
-    if (Math.sign(z) * a2 * z2 > k) return Math.sqrt(x2 + z2) * il2 - r2;
-    if (Math.sign(y) * a2 * y2 < k) return Math.sqrt(x2 + y2) * il2 - r1;
-    return (Math.sqrt(x2 * a2 * il2) + y * rr) * il2 - r1;
-  };
-}
-var torus = (c, R, r) => (p) => {
-  const q = sub(p, c);
-  return Math.hypot(Math.hypot(q[0], q[1]) - R, q[2]) - r;
-};
-var extrude = (profile, depth, round2) => (p) => {
-  const d = profile(p[0], p[1]);
-  const w = Math.abs(p[2]) - depth;
-  return Math.min(Math.max(d, w), 0) + Math.hypot(Math.max(d, 0), Math.max(w, 0)) - round2;
-};
-var puffy = (profile, depth, round2) => extrude((x, y) => profile(x, y) + round2, depth, round2);
-var box2 = (cx, cy, hx, hy) => (x, y) => {
-  const qx = Math.abs(x - cx) - hx;
-  const qy = Math.abs(y - cy) - hy;
-  return Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0);
-};
-var circle2 = (cx, cy, r) => (x, y) => Math.hypot(x - cx, y - cy) - r;
-var smin = (k, ...parts) => (p) => parts.map((f) => f(p)).reduce((a, b2) => {
-  const h115 = Math.max(k - Math.abs(a - b2), 0) / k;
-  return Math.min(a, b2) - h115 * h115 * k / 4;
-});
-var clipBelow = (f, y) => (p) => Math.max(f(p), y - p[1]);
-function flatten(d) {
-  const tokens = d.match(/[a-zA-Z]|-?(?:\d*\.\d+|\d+\.?)(?:e[-+]?\d+)?/g);
-  const loops = [];
-  let loop2 = [];
-  let i = 0;
-  let cmd = "M";
-  let [x, y] = [0, 0];
-  let [sx, sy] = [0, 0];
-  let control = null;
-  const num2 = () => parseFloat(tokens[i++]);
-  const close = () => {
-    if (loop2.length > 2) loops.push(loop2);
-    loop2 = [];
-  };
-  const curve = (points, steps = 12) => {
-    for (let s = 1; s <= steps; s += 1) {
-      const t2 = s / steps;
-      const m = 1 - t2;
-      const p = points.length === 3 ? [m * m * points[0][0] + 2 * m * t2 * points[1][0] + t2 * t2 * points[2][0], m * m * points[0][1] + 2 * m * t2 * points[1][1] + t2 * t2 * points[2][1]] : [0, 1].map((k) => m * m * m * points[0][k] + 3 * m * m * t2 * points[1][k] + 3 * m * t2 * t2 * points[2][k] + t2 * t2 * t2 * points[3][k]);
-      loop2.push(p);
-    }
-  };
-  const arc = (rx2, ry2, phi, large, sweep, x2, y2) => {
-    const c = Math.cos(rad(phi));
-    const s = Math.sin(rad(phi));
-    const dx = (x - x2) / 2;
-    const dy = (y - y2) / 2;
-    const x1p = c * dx + s * dy;
-    const y1p = -s * dx + c * dy;
-    const lambda = x1p * x1p / (rx2 * rx2) + y1p * y1p / (ry2 * ry2);
-    if (lambda > 1) {
-      rx2 *= Math.sqrt(lambda);
-      ry2 *= Math.sqrt(lambda);
-    }
-    const sign = large === sweep ? -1 : 1;
-    const k = sign * Math.sqrt(Math.max(0, (rx2 * rx2 * ry2 * ry2 - rx2 * rx2 * y1p * y1p - ry2 * ry2 * x1p * x1p) / (rx2 * rx2 * y1p * y1p + ry2 * ry2 * x1p * x1p)));
-    const cxp = k * rx2 * y1p / ry2;
-    const cyp = -k * ry2 * x1p / rx2;
-    const cx = c * cxp - s * cyp + (x + x2) / 2;
-    const cy = s * cxp + c * cyp + (y + y2) / 2;
-    const angle = (ux, uy, vx, vy) => Math.atan2(ux * vy - uy * vx, ux * vx + uy * vy);
-    const t1 = angle(1, 0, (x1p - cxp) / rx2, (y1p - cyp) / ry2);
-    let dt = angle((x1p - cxp) / rx2, (y1p - cyp) / ry2, (-x1p - cxp) / rx2, (-y1p - cyp) / ry2);
-    if (!sweep && dt > 0) dt -= 2 * Math.PI;
-    if (sweep && dt < 0) dt += 2 * Math.PI;
-    const steps = Math.max(4, Math.ceil(Math.abs(dt) / 0.12));
-    for (let n = 1; n <= steps; n += 1) {
-      const t2 = t1 + dt * n / steps;
-      loop2.push([cx + rx2 * Math.cos(t2) * c - ry2 * Math.sin(t2) * s, cy + rx2 * Math.cos(t2) * s + ry2 * Math.sin(t2) * c]);
-    }
-  };
-  while (i < tokens.length) {
-    if (/[a-zA-Z]/.test(tokens[i])) cmd = tokens[i++];
-    const rel = cmd === cmd.toLowerCase();
-    const ox = rel ? x : 0;
-    const oy = rel ? y : 0;
-    switch (cmd.toUpperCase()) {
-      case "M":
-        close();
-        x = ox + num2();
-        y = oy + num2();
-        [sx, sy] = [x, y];
-        loop2.push([x, y]);
-        cmd = rel ? "l" : "L";
-        control = null;
-        break;
-      case "L":
-        x = ox + num2();
-        y = oy + num2();
-        loop2.push([x, y]);
-        control = null;
-        break;
-      case "H":
-        x = ox + num2();
-        loop2.push([x, y]);
-        control = null;
-        break;
-      case "V":
-        y = oy + num2();
-        loop2.push([x, y]);
-        control = null;
-        break;
-      case "C": {
-        const p1 = [ox + num2(), oy + num2()];
-        const p2 = [ox + num2(), oy + num2()];
-        const p = [ox + num2(), oy + num2()];
-        curve([[x, y], p1, p2, p]);
-        [x, y] = p;
-        control = p2;
-        break;
-      }
-      case "S": {
-        const p1 = control ? [2 * x - control[0], 2 * y - control[1]] : [x, y];
-        const p2 = [ox + num2(), oy + num2()];
-        const p = [ox + num2(), oy + num2()];
-        curve([[x, y], p1, p2, p]);
-        [x, y] = p;
-        control = p2;
-        break;
-      }
-      case "Q": {
-        const p1 = [ox + num2(), oy + num2()];
-        const p = [ox + num2(), oy + num2()];
-        curve([[x, y], p1, p]);
-        [x, y] = p;
-        control = null;
-        break;
-      }
-      case "A": {
-        const [rx2, ry2, phi, large, sweep] = [num2(), num2(), num2(), num2(), num2()];
-        const x2 = ox + num2();
-        const y2 = oy + num2();
-        arc(Math.abs(rx2), Math.abs(ry2), phi, !!large, !!sweep, x2, y2);
-        [x, y] = [x2, y2];
-        control = null;
-        break;
-      }
-      case "Z":
-        close();
-        [x, y] = [sx, sy];
-        control = null;
-        break;
-      default:
-        throw new Error(`Unsupported path command ${cmd}`);
-    }
-  }
-  close();
-  return loops;
-}
-function polygonDistance(loops, x, y) {
-  let best = Infinity;
-  let inside = false;
-  for (const loop2 of loops) {
-    for (let a = 0, b2 = loop2.length - 1; a < loop2.length; b2 = a, a += 1) {
-      const [x1, y1] = loop2[b2];
-      const [x2, y2] = loop2[a];
-      const dx = x2 - x1;
-      const dy = y2 - y1;
-      const h115 = Math.max(0, Math.min(1, ((x - x1) * dx + (y - y1) * dy) / (dx * dx + dy * dy || 1)));
-      best = Math.min(best, Math.hypot(x - x1 - dx * h115, y - y1 - dy * h115));
-      if (y1 > y !== y2 > y && x < x1 + (y - y1) * dx / dy) inside = !inside;
-    }
-  }
-  return inside ? -best : best;
-}
-function outline(paths, { map, unit, grow = 0, grid: G = 260 }) {
-  const R = 1.6;
-  let grid = null;
-  function* rows2() {
-    if (grid !== null) return;
-    const shapes = paths.map(flatten);
-    const baking = new Float64Array((G + 1) * (G + 1));
-    let since = clock2();
-    for (let i = 0; i <= G; i += 1) {
-      for (let j = 0; j <= G; j += 1) {
-        const [px, py] = map(-R + 2 * R * j / G, R - 2 * R * i / G);
-        baking[i * (G + 1) + j] = (Math.min(...shapes.map((loops) => polygonDistance(loops, px, py))) - grow) / unit;
-      }
-      if (clock2() - since > STEP_MS) {
-        yield;
-        since = clock2();
-      }
-    }
-    grid = baking;
-  }
-  const bake = () => {
-    const steps = rows2();
-    while (!steps.next().done) ;
-  };
-  const profile = (x, y) => {
-    if (grid === null) bake();
-    const fj = Math.max(0, Math.min(G - 1e-9, (x + R) / (2 * R) * G));
-    const fi = Math.max(0, Math.min(G - 1e-9, (R - y) / (2 * R) * G));
-    const [i, j] = [Math.floor(fi), Math.floor(fj)];
-    const [ti, tj] = [fi - i, fj - j];
-    const at2 = (a, b2) => grid[a * (G + 1) + b2];
-    const inner = (at2(i, j) * (1 - tj) + at2(i, j + 1) * tj) * (1 - ti) + (at2(i + 1, j) * (1 - tj) + at2(i + 1, j + 1) * tj) * ti;
-    return inner + Math.max(0, Math.abs(x) - R, Math.abs(y) - R);
-  };
-  profile.rows = rows2;
-  return profile;
-}
-var box512 = (cx, cy, per = 190) => ({ map: (x, y) => [cx + x * per, cy - y * per], unit: per });
-function gradient(sdf, p) {
-  const e = 1e-3;
-  return norm([0, 1, 2].map((axis) => {
-    const plus = [...p];
-    const minus = [...p];
-    plus[axis] += e;
-    minus[axis] -= e;
-    return sdf(plus) - sdf(minus);
-  }));
-}
-function surfaceAt(sdf, x, y) {
-  let z = 2.5;
-  for (let i = 0; i < 300; i += 1) {
-    const d = sdf([x, y, z]);
-    if (d < 1e-4) break;
-    z -= Math.max(d, 1e-4);
-  }
-  const p = [x, y, z];
-  return { p, n: gradient(sdf, p) };
-}
-
-// src/client/avatar/outlines.js
-var STAR_BODY = "M256.0 72.0 321.8 177.4 442.4 207.4 362.5 302.6 371.2 426.6 256.0 380.0 140.8 426.6 149.5 302.6 69.6 207.4 190.2 177.4Z";
-var SQUIRCLE_BODY = "M440.0 256.0 440.0 262.4 440.0 268.9 439.9 275.3 439.8 281.8 439.6 288.4 439.3 295.0 438.9 301.6 438.3 308.3 437.6 315.0 436.6 321.7 435.5 328.5 434.0 335.3 432.3 342.0 430.2 348.6 427.8 355.2 425.1 361.7 422.0 367.9 418.4 374.0 414.5 379.8 410.2 385.4 405.5 390.6 400.5 395.5 395.1 400.1 389.5 404.2 383.6 408.0 377.4 411.4 371.1 414.4 364.7 417.1 358.1 419.5 351.5 421.5 344.9 423.2 338.3 424.7 331.6 425.9 325.0 426.9 318.5 427.7 312.0 428.3 305.6 428.9 299.2 429.2 292.9 429.5 286.6 429.7 280.4 429.9 274.3 429.9 268.2 430.0 262.1 430.0 256.0 430.0 249.9 430.0 243.8 430.0 237.7 429.9 231.6 429.9 225.4 429.7 219.1 429.5 212.8 429.2 206.4 428.9 200.0 428.3 193.5 427.7 187.0 426.9 180.4 425.9 173.7 424.7 167.1 423.2 160.5 421.5 153.9 419.5 147.3 417.1 140.9 414.4 134.6 411.4 128.4 408.0 122.5 404.2 116.9 400.1 111.5 395.5 106.5 390.6 101.8 385.4 97.5 379.8 93.6 374.0 90.0 367.9 86.9 361.7 84.2 355.2 81.8 348.6 79.7 342.0 78.0 335.3 76.5 328.5 75.4 321.7 74.4 315.0 73.7 308.3 73.1 301.6 72.7 295.0 72.4 288.4 72.2 281.8 72.1 275.3 72.0 268.9 72.0 262.4 72.0 256.0 72.0 249.6 72.0 243.1 72.1 236.7 72.2 230.2 72.4 223.6 72.7 217.0 73.1 210.4 73.7 203.7 74.4 197.0 75.4 190.3 76.5 183.5 78.0 176.7 79.7 170.0 81.8 163.4 84.2 156.8 86.9 150.3 90.0 144.1 93.6 138.0 97.5 132.2 101.8 126.6 106.5 121.4 111.5 116.5 116.9 111.9 122.5 107.8 128.4 104.0 134.6 100.6 140.9 97.6 147.3 94.9 153.9 92.5 160.5 90.5 167.1 88.8 173.7 87.3 180.4 86.1 187.0 85.1 193.5 84.3 200.0 83.7 206.4 83.1 212.8 82.8 219.1 82.5 225.4 82.3 231.6 82.1 237.7 82.1 243.8 82.0 249.9 82.0 256.0 82.0 262.1 82.0 268.2 82.0 274.3 82.1 280.4 82.1 286.6 82.3 292.9 82.5 299.2 82.8 305.6 83.1 312.0 83.7 318.5 84.3 325.0 85.1 331.6 86.1 338.3 87.3 344.9 88.8 351.5 90.5 358.1 92.5 364.7 94.9 371.1 97.6 377.4 100.6 383.6 104.0 389.5 107.8 395.1 111.9 400.5 116.5 405.5 121.4 410.2 126.6 414.5 132.2 418.4 138.0 422.0 144.1 425.1 150.3 427.8 156.8 430.2 163.4 432.3 170.0 434.0 176.7 435.5 183.5 436.6 190.3 437.6 197.0 438.3 203.7 438.9 210.4 439.3 217.0 439.6 223.6 439.8 230.2 439.9 236.7 440.0 243.1 440.0 249.6Z";
-
-// src/client/avatar/models.js
-var VIEW = Object.freeze({ yaw: 34, pitch: 16, roll: 10 });
-var ORDER = [
-  "whale",
-  "star",
-  "moon",
-  "cloud",
-  "spark",
-  "bear",
-  "puppy",
-  "kitty",
-  "bunny",
-  "octopus",
-  "sprout",
-  "bloom",
-  "acorn",
-  "squircle",
-  "gumdrop",
-  "peanut",
-  "saucer",
-  "beacon",
-  "pebbles",
-  "plus"
-];
-function createModels({ grid = 260 } = {}) {
-  const starOutline = outline([STAR_BODY], { ...box512(256, 262), grow: 22, grid });
-  const squircleOutline = outline([SQUIRCLE_BODY], { ...box512(256, 256), grid });
-  const MASCOTS = {
-    whale: {
-      label: "Whale",
-      keepShading: true,
-      // The flukes are thin; a live mark meshes it finer.
-      cell: 0.036,
-      sdf: smin(
-        0.14,
-        ellipsoid([0.12, -0.06, 0], [0.8, 0.68, 0.66]),
-        roundCone([-0.42, -0.34, 0], [-1, 0.16, 0], 0.18, 0.065),
-        ellipsoid([-0.96, 0.5, 0], [0.13, 0.36, 0.09], 14),
-        ellipsoid([-1.28, 0.22, 0], [0.13, 0.34, 0.09], 74)
-      ),
-      eyes: [[-0.06, 0.12], [0.34, 0.12]],
-      paints: [{ region: (p) => Math.max(sphere([0.42, -0.98, 0.52], 0.72)(p), -0.04 - p[2]), fill: "#fff", opacity: 1 }]
-    },
-    star: {
-      label: "Star",
-      sdf: puffy(starOutline, 0.1, 0.2),
-      prepare: [starOutline],
-      eyes: [[-0.17, -0.02], [0.17, -0.02]],
-      eye: 0.85
-    },
-    moon: {
-      label: "Moon",
-      sdf: extrude((x, y) => {
-        const outer = circle2(0.06, 0, 0.88)(x, y);
-        const inner = circle2(-0.52, 0.24, 0.69)(x, y);
-        const k = 0.14;
-        const h115 = Math.max(k - Math.abs(outer + inner), 0) / k;
-        return Math.max(outer, -inner) + h115 * h115 * k / 4;
-      }, 0.14, 0.22),
-      eyes: [[0.14, -0.1], [0.48, -0.1]],
-      eye: 0.82
-    },
-    cloud: {
-      label: "Cloud",
-      sdf: smin(
-        0.18,
-        ellipsoid([0, -0.06, 0.04], [0.76, 0.54, 0.52]),
-        ellipsoid([0, 0.34, -0.02], [0.48, 0.46, 0.44]),
-        ellipsoid([-0.58, -0.1, -0.02], [0.43, 0.42, 0.4]),
-        ellipsoid([0.58, -0.1, -0.02], [0.43, 0.42, 0.4])
-      ),
-      eyes: [[-0.26, -0.04], [0.18, -0.04]],
-      eye: 0.9
-    },
-    spark: {
-      label: "Spark",
-      sdf: smin(
-        0.14,
-        ellipsoid([0, -0.24, 0], [0.74, 0.66, 0.66]),
-        roundCone([0.04, -0.08, 0], [-0.14, 0.88, 0], 0.54, 0.11),
-        roundCone([0.36, -0.16, 0.02], [0.54, 0.36, 0], 0.28, 0.09)
-      ),
-      eyes: [[-0.2, -0.2], [0.2, -0.2]],
-      eye: 0.88
-    },
-    bear: {
-      label: "Bear",
-      sdf: smin(
-        0.12,
-        ellipsoid([0, -0.14, 0], [0.86, 0.76, 0.72]),
-        sphere([-0.58, 0.56, -0.04], 0.3),
-        sphere([0.58, 0.56, -0.04], 0.3)
-      ),
-      eyes: [[-0.24, -0.08], [0.24, -0.08]],
-      eye: 0.95
-    },
-    puppy: {
-      label: "Puppy",
-      sdf: smin(
-        0.06,
-        ellipsoid([0, 0.02, 0], [0.74, 0.68, 0.66]),
-        capsule2([-0.68, 0.3, -0.04], [-0.94, -0.34, -0.06], 0.21),
-        capsule2([0.68, 0.3, -0.04], [0.94, -0.34, -0.06], 0.21)
-      ),
-      eyes: [[-0.22, 0.06], [0.22, 0.06]],
-      eye: 0.92
-    },
-    sprout: {
-      label: "Sprout",
-      sdf: smin(
-        0.06,
-        ellipsoid([0, -0.22, 0], [0.76, 0.68, 0.68]),
-        capsule2([0, 0.36, 0], [0, 0.74, 0], 0.08),
-        ellipsoid([0.38, 0.76, 0], [0.36, 0.16, 0.12], 22),
-        ellipsoid([-0.34, 0.72, 0], [0.3, 0.14, 0.1], -26)
-      ),
-      eyes: [[-0.22, -0.18], [0.22, -0.18]],
-      eye: 0.92
-    },
-    bloom: {
-      label: "Blossom",
-      sdf: smin(
-        0.05,
-        ellipsoid([0, 0, 0], [0.46, 0.46, 0.38]),
-        ...[0, 1, 2, 3, 4].map((i) => {
-          const a = rad(90 + i * 72);
-          return ellipsoid([Math.cos(a) * 0.56, Math.sin(a) * 0.56, 0], [0.38, 0.38, 0.32]);
-        })
-      ),
-      eyes: [[-0.19, 0], [0.19, 0]],
-      eye: 0.82
-    },
-    squircle: {
-      label: "Squircle",
-      sdf: puffy(squircleOutline, 0.12, 0.26),
-      prepare: [squircleOutline],
-      eyes: [[-0.2, 0.06], [0.2, 0.06]]
-    }
-  };
-  const GEOMETRIC = {
-    gumdrop: {
-      sdf: roundCone([0, -0.55, 0], [0, 0.55, 0], 0.82, 0.42),
-      eyes: [[-0.2, 0.18], [0.2, 0.18]]
-    },
-    peanut: {
-      sdf: smin(0.35, sphere([0, 0.42, 0], 0.6), sphere([0, -0.5, 0], 0.72)),
-      eyes: [[-0.2, 0.5], [0.2, 0.5]],
-      eye: 0.9
-    },
-    saucer: {
-      sdf: smin(0.12, ellipsoid([0, -0.25, 0], [1.05, 0.3, 1.05]), sphere([0, 0, 0], 0.56)),
-      eyes: [[-0.18, 0.18], [0.18, 0.18]],
-      eye: 0.8
-    },
-    bunny: {
-      sdf: smin(0.14, sphere([0, -0.3, 0], 0.68), ellipsoid([-0.26, 0.62, -0.05], [0.16, 0.48, 0.12], 10), ellipsoid([0.26, 0.62, -0.05], [0.16, 0.48, 0.12], -10)),
-      eyes: [[-0.2, -0.22], [0.2, -0.22]],
-      eye: 0.85
-    },
-    kitty: {
-      sdf: smin(0.12, ellipsoid([0, -0.12, 0], [0.86, 0.74, 0.72]), roundCone([-0.42, 0.4, 0], [-0.58, 0.92, 0], 0.26, 0.05), roundCone([0.42, 0.4, 0], [0.58, 0.92, 0], 0.26, 0.05)),
-      eyes: [[-0.24, -0.05], [0.24, -0.05]]
-    },
-    beacon: {
-      sdf: smin(0.05, roundBox([0, -0.22, 0], [0.82, 0.62, 0.56], 0.26), capsule2([0, 0.3, 0], [0, 0.82, 0], 0.07), sphere([0, 0.9, 0], 0.16)),
-      eyes: [[-0.26, -0.2], [0.26, -0.2]]
-    },
-    plus: {
-      sdf: extrude((x, y) => Math.min(box2(0, 0, 0.82, 0.24)(x, y), box2(0, 0, 0.24, 0.82)(x, y)), 0.22, 0.14),
-      eyes: [[-0.14, 0.02], [0.14, 0.02]],
-      eye: 0.72
-    },
-    magnet: {
-      sdf: extrude((x, y) => Math.max(y < 0 ? Math.abs(Math.hypot(x, y) - 0.56) - 0.24 : Math.abs(Math.abs(x) - 0.56) - 0.24, y - 0.72), 0.22, 0.1),
-      eyes: [[-0.17, -0.56], [0.17, -0.56]],
-      eye: 0.72
-    },
-    acorn: {
-      sdf: smin(0.04, ellipsoid([0, -0.22, 0], [0.72, 0.78, 0.72]), clipBelow(ellipsoid([0, 0.3, 0], [0.88, 0.5, 0.88]), 0.16), capsule2([0, 0.72, 0], [0.08, 0.98, 0], 0.08)),
-      eyes: [[-0.22, -0.12], [0.22, -0.12]]
-    },
-    pebbles: {
-      sdf: smin(0.22, roundBox([0, -0.48, 0], [0.9, 0.38, 0.62], 0.34), roundBox([0.05, 0.36, 0], [0.62, 0.4, 0.5], 0.3)),
-      eyes: [[-0.16, 0.38], [0.24, 0.38]],
-      eye: 0.82
-    },
-    ring: {
-      sdf: torus([0, 0, 0], 0.64, 0.3),
-      eyes: [[-0.2, -0.64], [0.2, -0.64]],
-      eye: 0.62
-    },
-    gem: {
-      sdf: extrude((x, y) => polygonDistance([[[-0.52, 0.56], [0.52, 0.56], [0.94, 0.12], [0, -0.86], [-0.94, 0.12]]], x, y), 0.24, 0.1),
-      eyes: [[-0.2, 0.2], [0.2, 0.2]],
-      eye: 0.8
-    },
-    octopus: {
-      label: "Octopus",
-      sdf: smin(
-        0.15,
-        ellipsoid([0, 0.18, 0], [0.74, 0.64, 0.66]),
-        capsule2([-0.46, -0.32, 0.08], [-0.76, -0.6, 0.18], 0.19),
-        capsule2([-0.16, -0.38, 0.14], [-0.24, -0.72, 0.22], 0.19),
-        capsule2([0.18, -0.38, 0.12], [0.26, -0.72, 0.18], 0.19),
-        capsule2([0.48, -0.32, 0.04], [0.76, -0.58, 0.08], 0.19)
-      ),
-      eyes: [[-0.22, 0.18], [0.22, 0.18]],
-      eye: 0.9
-    }
-  };
-  return { ...Object.fromEntries(ORDER.map((id) => [id, MASCOTS[id] ?? GEOMETRIC[id]])), ...GEOMETRIC };
-}
-
-// src/client/avatar/mesh.js
-var EDGES = [
-  [0, 1],
-  [2, 3],
-  [4, 5],
-  [6, 7],
-  // along x
-  [0, 2],
-  [1, 3],
-  [4, 6],
-  [5, 7],
-  // along y
-  [0, 4],
-  [1, 5],
-  [2, 6],
-  [3, 7]
-  // along z
-];
-function meshDistance(sdf, options) {
-  const steps = meshSteps(sdf, options);
-  for (; ; ) {
-    const { done, value } = steps.next();
-    if (done) return value;
-  }
-}
-function* meshSteps(sdf, { bounds = [[-1.7, -1.7, -1.7], [1.7, 1.7, 1.7]], cell = 0.05 } = {}) {
-  const [lo, hi] = bounds;
-  const nx = Math.ceil((hi[0] - lo[0]) / cell) + 1;
-  const ny = Math.ceil((hi[1] - lo[1]) / cell) + 1;
-  const nz = Math.ceil((hi[2] - lo[2]) / cell) + 1;
-  const at2 = (i, j, k) => (k * ny + j) * nx + i;
-  const values = new Float32Array(nx * ny * nz);
-  const p = [0, 0, 0];
-  const B = 4;
-  let since = clock2();
-  for (let k0 = 0; k0 < nz; k0 += B) {
-    for (let j0 = 0; j0 < ny; j0 += B) {
-      for (let i0 = 0; i0 < nx; i0 += B) {
-        if (clock2() - since > STEP_MS) {
-          yield;
-          since = clock2();
-        }
-        const ci = Math.min(i0 + B / 2, nx - 1);
-        const cj = Math.min(j0 + B / 2, ny - 1);
-        const ck = Math.min(k0 + B / 2, nz - 1);
-        p[0] = lo[0] + ci * cell;
-        p[1] = lo[1] + cj * cell;
-        p[2] = lo[2] + ck * cell;
-        const d = sdf(p);
-        const reach = cell * B * 0.9;
-        for (let k = k0; k < Math.min(k0 + B, nz); k += 1) {
-          for (let j = j0; j < Math.min(j0 + B, ny); j += 1) {
-            for (let i = i0; i < Math.min(i0 + B, nx); i += 1) {
-              if (Math.abs(d) > reach) {
-                values[at2(i, j, k)] = d;
-                continue;
-              }
-              p[0] = lo[0] + i * cell;
-              p[1] = lo[1] + j * cell;
-              p[2] = lo[2] + k * cell;
-              values[at2(i, j, k)] = sdf(p);
-            }
-          }
-        }
-      }
-    }
-  }
-  const cubeVertex = new Int32Array((nx - 1) * (ny - 1) * (nz - 1)).fill(-1);
-  const cubeAt = (i, j, k) => (k * (ny - 1) + j) * (nx - 1) + i;
-  const positions = [];
-  const corner = new Float32Array(8);
-  for (let k = 0; k < nz - 1; k += 1) {
-    for (let j = 0; j < ny - 1; j += 1) {
-      if (clock2() - since > STEP_MS) {
-        yield;
-        since = clock2();
-      }
-      for (let i = 0; i < nx - 1; i += 1) {
-        let inside = 0;
-        for (let c = 0; c < 8; c += 1) {
-          corner[c] = values[at2(i + (c & 1), j + (c >> 1 & 1), k + (c >> 2 & 1))];
-          if (corner[c] < 0) inside += 1;
-        }
-        if (inside === 0 || inside === 8) continue;
-        let sx = 0, sy = 0, sz = 0, count2 = 0;
-        for (const [a, b2] of EDGES) {
-          const va = corner[a];
-          const vb = corner[b2];
-          if (va < 0 === vb < 0) continue;
-          const t2 = va / (va - vb);
-          sx += (a & 1) + ((b2 & 1) - (a & 1)) * t2;
-          sy += (a >> 1 & 1) + ((b2 >> 1 & 1) - (a >> 1 & 1)) * t2;
-          sz += (a >> 2 & 1) + ((b2 >> 2 & 1) - (a >> 2 & 1)) * t2;
-          count2 += 1;
-        }
-        cubeVertex[cubeAt(i, j, k)] = positions.length / 3;
-        positions.push(lo[0] + (i + sx / count2) * cell, lo[1] + (j + sy / count2) * cell, lo[2] + (k + sz / count2) * cell);
-      }
-    }
-  }
-  const triangles = [];
-  const quad = (a, b2, c, d, flip) => {
-    if (a < 0 || b2 < 0 || c < 0 || d < 0) return;
-    const [q0, q1, q2, q3] = flip ? [a, d, c, b2] : [a, b2, c, d];
-    const d02 = dist2(positions, q0, q2);
-    const d13 = dist2(positions, q1, q3);
-    if (d02 <= d13) triangles.push(q0, q1, q2, q0, q2, q3);
-    else triangles.push(q0, q1, q3, q1, q2, q3);
-  };
-  for (let k = 1; k < nz - 1; k += 1) {
-    for (let j = 1; j < ny - 1; j += 1) {
-      if (clock2() - since > STEP_MS) {
-        yield;
-        since = clock2();
-      }
-      for (let i = 0; i < nx - 1; i += 1) {
-        const a = values[at2(i, j, k)] < 0;
-        if (a === values[at2(i + 1, j, k)] < 0) continue;
-        quad(cubeVertex[cubeAt(i, j - 1, k - 1)], cubeVertex[cubeAt(i, j, k - 1)], cubeVertex[cubeAt(i, j, k)], cubeVertex[cubeAt(i, j - 1, k)], !a);
-      }
-    }
-  }
-  for (let k = 1; k < nz - 1; k += 1) {
-    for (let j = 0; j < ny - 1; j += 1) {
-      if (clock2() - since > STEP_MS) {
-        yield;
-        since = clock2();
-      }
-      for (let i = 1; i < nx - 1; i += 1) {
-        const a = values[at2(i, j, k)] < 0;
-        if (a === values[at2(i, j + 1, k)] < 0) continue;
-        quad(cubeVertex[cubeAt(i - 1, j, k - 1)], cubeVertex[cubeAt(i - 1, j, k)], cubeVertex[cubeAt(i, j, k)], cubeVertex[cubeAt(i, j, k - 1)], !a);
-      }
-    }
-  }
-  for (let k = 0; k < nz - 1; k += 1) {
-    for (let j = 1; j < ny - 1; j += 1) {
-      if (clock2() - since > STEP_MS) {
-        yield;
-        since = clock2();
-      }
-      for (let i = 1; i < nx - 1; i += 1) {
-        const a = values[at2(i, j, k)] < 0;
-        if (a === values[at2(i, j, k + 1)] < 0) continue;
-        quad(cubeVertex[cubeAt(i - 1, j - 1, k)], cubeVertex[cubeAt(i, j - 1, k)], cubeVertex[cubeAt(i, j, k)], cubeVertex[cubeAt(i - 1, j, k)], !a);
-      }
-    }
-  }
-  yield;
-  since = clock2();
-  const count = positions.length / 3;
-  const pos = new Float32Array(count * 3);
-  const nrm = new Float32Array(count * 3);
-  const q = [0, 0, 0];
-  const e = cell * 0.05;
-  const grad = (out) => {
-    const x = q[0], y = q[1], z = q[2];
-    q[0] = x + e;
-    const gx1 = sdf(q);
-    q[0] = x - e;
-    const gx0 = sdf(q);
-    q[0] = x;
-    q[1] = y + e;
-    const gy1 = sdf(q);
-    q[1] = y - e;
-    const gy0 = sdf(q);
-    q[1] = y;
-    q[2] = z + e;
-    const gz1 = sdf(q);
-    q[2] = z - e;
-    const gz0 = sdf(q);
-    q[2] = z;
-    out[0] = gx1 - gx0;
-    out[1] = gy1 - gy0;
-    out[2] = gz1 - gz0;
-    const l = Math.hypot(out[0], out[1], out[2]) || 1;
-    out[0] /= l;
-    out[1] /= l;
-    out[2] /= l;
-  };
-  const g = [0, 0, 0];
-  for (let v = 0; v < count; v += 1) {
-    if (clock2() - since > STEP_MS) {
-      yield;
-      since = clock2();
-    }
-    q[0] = positions[v * 3];
-    q[1] = positions[v * 3 + 1];
-    q[2] = positions[v * 3 + 2];
-    for (let step = 0; step < 2; step += 1) {
-      const d = sdf(q);
-      if (Math.abs(d) > cell) break;
-      grad(g);
-      q[0] -= g[0] * d;
-      q[1] -= g[1] * d;
-      q[2] -= g[2] * d;
-    }
-    grad(g);
-    pos[v * 3] = q[0];
-    pos[v * 3 + 1] = q[1];
-    pos[v * 3 + 2] = q[2];
-    nrm[v * 3] = g[0];
-    nrm[v * 3 + 1] = g[1];
-    nrm[v * 3 + 2] = g[2];
-  }
-  yield;
-  const tri = count < 65536 ? new Uint16Array(triangles) : new Uint32Array(triangles);
-  return { pos, nrm, tri };
-}
-var dist2 = (positions, a, b2) => {
-  const dx = positions[a * 3] - positions[b2 * 3];
-  const dy = positions[a * 3 + 1] - positions[b2 * 3 + 1];
-  const dz = positions[a * 3 + 2] - positions[b2 * 3 + 2];
-  return dx * dx + dy * dy + dz * dz;
-};
-
-// src/client/avatar/silhouette.js
-var EDGES2 = /* @__PURE__ */ new WeakMap();
-function edgesOf(mesh) {
-  const steps = edgeSteps(mesh);
-  for (; ; ) {
-    const { done, value } = steps.next();
-    if (done) return value;
-  }
-}
-function* edgeSteps(mesh) {
-  let edges = EDGES2.get(mesh);
-  if (edges) return edges;
-  const { tri } = mesh;
-  const vertexCount = mesh.pos.length / 3;
-  const ids = /* @__PURE__ */ new Map();
-  const a = [];
-  const b2 = [];
-  const of = new Int32Array(tri.length);
-  let since = clock2();
-  for (let t2 = 0; t2 < tri.length; t2 += 3) {
-    if (t2 % 384 === 0 && clock2() - since > STEP_MS) {
-      yield;
-      since = clock2();
-    }
-    for (let k = 0; k < 3; k += 1) {
-      const p = tri[t2 + k];
-      const q = tri[t2 + (k + 1) % 3];
-      const key = p < q ? p * vertexCount + q : q * vertexCount + p;
-      let id = ids.get(key);
-      if (id === void 0) {
-        id = a.length;
-        ids.set(key, id);
-        a.push(p);
-        b2.push(q);
-      }
-      of[t2 + k] = id;
-    }
-  }
-  edges = { a: Int32Array.from(a), b: Int32Array.from(b2), of, count: a.length };
-  EDGES2.set(mesh, edges);
-  return edges;
-}
-function silhouette(mesh, view, scratch = {}) {
-  const { pos, nrm, tri } = mesh;
-  const vertexCount = pos.length / 3;
-  const edges = edgesOf(mesh);
-  if (scratch.edgeMesh !== mesh) {
-    scratch.edgeMesh = mesh;
-    scratch.facing = new Float32Array(vertexCount);
-    scratch.next = new Int32Array(edges.count).fill(-1);
-    scratch.used = new Int32Array(edges.count);
-  }
-  const { facing, next, used } = scratch;
-  const [dx, dy, dz] = view;
-  for (let v = 0; v < vertexCount; v += 1) {
-    const g = nrm[v * 3] * dx + nrm[v * 3 + 1] * dy + nrm[v * 3 + 2] * dz;
-    facing[v] = g === 0 ? -1e-7 : g;
-  }
-  let usedCount = 0;
-  const { of } = edges;
-  for (let t2 = 0; t2 < tri.length; t2 += 3) {
-    const fa = facing[tri[t2]] > 0, fb = facing[tri[t2 + 1]] > 0, fc = facing[tri[t2 + 2]] > 0;
-    if (fa === fb && fb === fc) continue;
-    let l, lm, nl;
-    if (fb !== fa && fb !== fc) {
-      l = tri[t2 + 1];
-      lm = of[t2 + 1];
-      nl = of[t2];
-    } else if (fc !== fa && fc !== fb) {
-      l = tri[t2 + 2];
-      lm = of[t2 + 2];
-      nl = of[t2 + 1];
-    } else {
-      l = tri[t2];
-      lm = of[t2];
-      nl = of[t2 + 2];
-    }
-    const from = facing[l] > 0 ? lm : nl;
-    next[from] = facing[l] > 0 ? nl : lm;
-    used[usedCount] = from;
-    usedCount += 1;
-  }
-  const loops = [];
-  for (let u = 0; u < usedCount; u += 1) {
-    let key = used[u];
-    if (next[key] === -1) continue;
-    const loop2 = [];
-    while (next[key] !== -1) {
-      const a = edges.a[key], b2 = edges.b[key];
-      const t2 = facing[a] / (facing[a] - facing[b2]);
-      loop2.push(
-        pos[a * 3] + (pos[b2 * 3] - pos[a * 3]) * t2,
-        pos[a * 3 + 1] + (pos[b2 * 3 + 1] - pos[a * 3 + 1]) * t2,
-        pos[a * 3 + 2] + (pos[b2 * 3 + 2] - pos[a * 3 + 2]) * t2
-      );
-      const to = next[key];
-      next[key] = -1;
-      key = to;
-    }
-    if (loop2.length >= 9) loops.push(loop2);
-  }
-  return loops;
-}
-
-// src/client/avatar/rig.js
-var MODELS = null;
-var models = () => MODELS ??= createModels({ grid: 110 });
-function rotation(yaw, pitch, roll, out = new Float64Array(9)) {
-  const r = Math.PI / 180;
-  const cy = Math.cos(yaw * r), sy = Math.sin(yaw * r);
-  const cp = Math.cos(pitch * r), sp = Math.sin(pitch * r);
-  const cr = Math.cos(roll * r), sr = Math.sin(roll * r);
-  const m00 = cy, m01 = 0, m02 = sy;
-  const m10 = sp * sy, m11 = cp, m12 = -sp * cy;
-  const m20 = -cp * sy, m21 = sp, m22 = cp * cy;
-  out[0] = cr * m00 - sr * m10;
-  out[1] = cr * m01 - sr * m11;
-  out[2] = cr * m02 - sr * m12;
-  out[3] = sr * m00 + cr * m10;
-  out[4] = sr * m01 + cr * m11;
-  out[5] = sr * m02 + cr * m12;
-  out[6] = m20;
-  out[7] = m21;
-  out[8] = m22;
-  return out;
-}
-function buildRig(model, options) {
-  const steps = rigSteps(model, options);
-  for (; ; ) {
-    const { done, value } = steps.next();
-    if (done) return value;
-  }
-}
-function* rigSteps(model, { view = VIEW, cell = model.cell ?? 0.05 } = {}) {
-  for (const profile of model.prepare ?? []) yield* profile.rows();
-  const mesh = yield* meshSteps(model.sdf, { cell });
-  yield;
-  yield* edgeSteps(mesh);
-  yield;
-  const R = rotation(view.yaw, view.pitch, view.roll);
-  const loops = silhouette(mesh, [R[6], R[7], R[8]]);
-  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
-  for (const loop2 of loops) {
-    for (let i = 0; i < loop2.length; i += 3) {
-      const wx = R[0] * loop2[i] + R[1] * loop2[i + 1] + R[2] * loop2[i + 2];
-      const wy = R[3] * loop2[i] + R[4] * loop2[i + 1] + R[5] * loop2[i + 2];
-      x0 = Math.min(x0, wx);
-      x1 = Math.max(x1, wx);
-      y0 = Math.min(y0, wy);
-      y1 = Math.max(y1, wy);
-    }
-  }
-  const scale = 92 / Math.max(x1 - x0, y1 - y0);
-  const cx = (x0 + x1) / 2;
-  const cy = (y0 + y1) / 2;
-  yield;
-  const eyes = model.eyes.map(([x, y]) => {
-    const { p, n } = surfaceAt(model.sdf, x, y);
-    const u = norm(cross([0, 1, 0], n));
-    const v = cross(n, u);
-    return { p, u, v, size: model.eye ?? 1, w: 10, h: 23 };
-  });
-  const box = (wx, wy) => [50 + (wx - cx) * scale, 50 - (wy - cy) * scale];
-  const outline2 = loops.map((loop2) => {
-    const out = new Float32Array(loop2.length / 3 * 2);
-    for (let i = 0, j = 0; i < loop2.length; i += 3, j += 2) {
-      const [bx, by] = box(R[0] * loop2[i] + R[1] * loop2[i + 1] + R[2] * loop2[i + 2], R[3] * loop2[i] + R[4] * loop2[i + 1] + R[5] * loop2[i + 2]);
-      out[j] = bx;
-      out[j + 1] = by;
-    }
-    return out;
-  });
-  const paints = [];
-  for (const paint of model.paints ?? []) paints.push({ fill: paint.fill, opacity: paint.opacity ?? 1, faces: yield* clipSteps(mesh, paint.region) });
-  yield;
-  const decals = [];
-  for (const { faces } of paints) {
-    for (const { points, normal } of faces) {
-      if (normal[0] * R[6] + normal[1] * R[7] + normal[2] * R[8] <= 0) continue;
-      const out = new Float32Array(points.length / 3 * 2);
-      for (let i = 0, j = 0; i < points.length; i += 3, j += 2) {
-        const [bx, by] = box(R[0] * points[i] + R[1] * points[i + 1] + R[2] * points[i + 2], R[3] * points[i] + R[4] * points[i + 1] + R[5] * points[i + 2]);
-        out[j] = bx;
-        out[j + 1] = by;
-      }
-      decals.push(out);
-    }
-  }
-  yield;
-  const free = yield* freeSteps(outline2, decals);
-  yield;
-  const look = yield* lookSteps(free, eyes.map((eye2) => {
-    const n = cross(eye2.u, eye2.v);
-    const facing = n[0] * R[6] + n[1] * R[7] + n[2] * R[8];
-    const across = (d) => Math.hypot(R[0] * d[0] + R[1] * d[1] + R[2] * d[2], R[3] * d[0] + R[4] * d[1] + R[5] * d[2]);
-    const [x, y] = box(R[0] * eye2.p[0] + R[1] * eye2.p[1] + R[2] * eye2.p[2], R[3] * eye2.p[0] + R[4] * eye2.p[1] + R[5] * eye2.p[2]);
-    const tilt = Math.atan2(R[0] * eye2.v[0] + R[1] * eye2.v[1] + R[2] * eye2.v[2], R[3] * eye2.v[0] + R[4] * eye2.v[1] + R[5] * eye2.v[2]);
-    return { x, y, tilt, w: eye2.w * eye2.size * across(eye2.u) * Math.min(1, facing / 0.15), h: eye2.h * eye2.size * across(eye2.v) };
-  }));
-  return { sdf: model.sdf, mesh, view, cx, cy, scale, bottom: 50 + (cy - y0) * scale, eyes, look, paints };
-}
-var FREE_CELL = 0.5;
-var FREE_SIZE = Math.ceil(100 / FREE_CELL);
-function* freeSteps(outline2, decals) {
-  const cells = new Uint8Array(FREE_SIZE * FREE_SIZE);
-  let since = clock2();
-  function* fill2(loops, value, nonzero, top = 0, bottom = 100) {
-    const first = Math.max(0, Math.floor(top / FREE_CELL - 0.5));
-    const last = Math.min(FREE_SIZE - 1, Math.ceil(bottom / FREE_CELL - 0.5));
-    for (let row = first; row <= last; row += 1) {
-      if (clock2() - since > STEP_MS) {
-        yield;
-        since = clock2();
-      }
-      const y = (row + 0.5) * FREE_CELL;
-      const hits = [];
-      for (const pts of loops) {
-        const n = pts.length / 2;
-        for (let i = 0, j = n - 1; i < n; j = i, i += 1) {
-          const ay = pts[j * 2 + 1], by = pts[i * 2 + 1];
-          if (ay <= y === by <= y) continue;
-          const ax = pts[j * 2], bx = pts[i * 2];
-          hits.push(ax + (y - ay) / (by - ay) * (bx - ax), by > ay ? 1 : -1);
-        }
-      }
-      if (hits.length === 0) continue;
-      const order = [...Array(hits.length / 2).keys()].sort((p, q) => hits[p * 2] - hits[q * 2]);
-      let winding = 0;
-      for (let k = 0; k < order.length; k += 1) {
-        const before = winding;
-        winding += nonzero ? hits[order[k] * 2 + 1] : 1;
-        const inside = nonzero ? before !== 0 : before % 2 === 1;
-        if (!inside || k === 0) continue;
-        const from = Math.max(0, Math.ceil(hits[order[k - 1] * 2] / FREE_CELL - 0.5));
-        const to = Math.min(FREE_SIZE - 1, Math.floor(hits[order[k] * 2] / FREE_CELL - 0.5));
-        for (let col = from; col <= to; col += 1) cells[row * FREE_SIZE + col] = value;
-      }
-    }
-  }
-  yield* fill2(outline2, 1, true);
-  for (const decal of decals) {
-    let top = Infinity, bottom = -Infinity;
-    for (let i = 1; i < decal.length; i += 2) {
-      top = Math.min(top, decal[i]);
-      bottom = Math.max(bottom, decal[i]);
-    }
-    if (bottom - top < FREE_CELL / 4) continue;
-    yield* fill2([decal], 0, false, top, bottom);
-  }
-  return (x, y) => {
-    const col = Math.floor(x / FREE_CELL);
-    const row = Math.floor(y / FREE_CELL);
-    return col >= 0 && row >= 0 && col < FREE_SIZE && row < FREE_SIZE && cells[row * FREE_SIZE + col] === 1;
-  };
-}
-var LOOK_WAYS = 16;
-var LOOK_BIG = 1.35;
-var LOOK_RAMP = 0.08;
-var LOOK_MAX = 9;
-var EYE_EDGE = 1.5;
-function* lookSteps(free, eyes) {
-  const room2 = {};
-  let since = clock2();
-  const reach = (x, y, dx, dy, most) => {
-    let t2 = 0;
-    while (t2 < most && free(x + dx * (t2 + FREE_CELL / 2), y + dy * (t2 + FREE_CELL / 2))) t2 += FREE_CELL / 2;
-    return t2;
-  };
-  for (const [name, grown] of [["ways", 1], ["big", LOOK_BIG]]) {
-    const ways = room2[name] = new Float64Array(LOOK_WAYS).fill(LOOK_MAX);
-    const rims = [];
-    for (const eye2 of eyes) {
-      if (!free(eye2.x, eye2.y)) continue;
-      const c = Math.cos(eye2.tilt), s = Math.sin(eye2.tilt);
-      const rim = eyePolygons(FACES.neutral[0], eye2.w * grown, eye2.h * grown, 1)[0];
-      for (let i = 0; i < rim.length; i += 2) {
-        const ox = rim[i] * c - rim[i + 1] * s;
-        const oy = rim[i] * s + rim[i + 1] * c;
-        const length = Math.hypot(ox, oy);
-        const edge = Math.min(length, reach(eye2.x, eye2.y, ox / length, oy / length, length));
-        rims.push(eye2.x + ox / length * edge, eye2.y + oy / length * edge);
-      }
-    }
-    if (rims.length === 0) ways.fill(0);
-    for (let k = 0; k < LOOK_WAYS && rims.length > 0; k += 1) {
-      if (clock2() - since > STEP_MS) {
-        yield;
-        since = clock2();
-      }
-      const angle = 2 * Math.PI * k / LOOK_WAYS;
-      const dx = Math.cos(angle);
-      const dy = Math.sin(angle);
-      for (let i = 0; i < rims.length; i += 2) ways[k] = Math.min(ways[k], Math.max(0, reach(rims[i], rims[i + 1], dx, dy, LOOK_MAX + EYE_EDGE) - EYE_EDGE));
-    }
-    const each = Float64Array.from(ways);
-    for (let k = 0; k < LOOK_WAYS; k += 1) ways[k] = Math.min(each[(k + LOOK_WAYS - 1) % LOOK_WAYS], each[k], each[(k + 1) % LOOK_WAYS]);
-  }
-  return room2;
-}
-function* clipSteps(mesh, region) {
-  const { pos, tri } = mesh;
-  const values = new Float32Array(pos.length / 3);
-  let since = clock2();
-  for (let v = 0; v < values.length; v += 1) {
-    if (v % 64 === 0 && clock2() - since > STEP_MS) {
-      yield;
-      since = clock2();
-    }
-    values[v] = region([pos[v * 3], pos[v * 3 + 1], pos[v * 3 + 2]]);
-  }
-  const faces = [];
-  const point = (v) => [pos[v * 3], pos[v * 3 + 1], pos[v * 3 + 2]];
-  for (let t2 = 0; t2 < tri.length; t2 += 3) {
-    if (t2 % 192 === 0 && clock2() - since > STEP_MS) {
-      yield;
-      since = clock2();
-    }
-    const ids = [tri[t2], tri[t2 + 1], tri[t2 + 2]];
-    const inside = ids.map((v) => values[v] < 0);
-    if (!inside.some(Boolean)) continue;
-    const corners2 = ids.map(point);
-    const normal = norm(cross(sub3(corners2[1], corners2[0]), sub3(corners2[2], corners2[0])));
-    const polygon2 = [];
-    for (let k = 0; k < 3; k += 1) {
-      const a = ids[k], b2 = ids[(k + 1) % 3];
-      const pa = corners2[k], pb = corners2[(k + 1) % 3];
-      if (values[a] < 0) polygon2.push(pa);
-      if (values[a] < 0 !== values[b2] < 0) {
-        const s = values[a] / (values[a] - values[b2]);
-        polygon2.push([pa[0] + (pb[0] - pa[0]) * s, pa[1] + (pb[1] - pa[1]) * s, pa[2] + (pb[2] - pa[2]) * s]);
-      }
-    }
-    faces.push({ points: Float32Array.from(polygon2.flat()), normal });
-  }
-  return faces;
-}
-var sub3 = (a, b2) => [a[0] - b2[0], a[1] - b2[1], a[2] - b2[2]];
-var rigs = /* @__PURE__ */ new Map();
-var turns = (id, def) => Object.hasOwn(models(), id) && (!def || def.body === void 0 && def.path === CHARACTERS[id]?.body);
-function rigFor(id, def) {
-  if (!turns(id, def)) return null;
-  if (!rigs.has(id)) rigs.set(id, buildRig(models()[id]));
-  return rigs.get(id);
-}
-function rigJob(id, def) {
-  if (!turns(id, def) || rigs.has(id)) return () => true;
-  const steps = rigSteps(models()[id]);
-  return () => {
-    if (rigs.has(id)) return true;
-    const step = steps.next();
-    if (step.done) rigs.set(id, step.value);
-    return step.done;
-  };
-}
-var rigReady = (id, def) => !turns(id, def) || rigs.has(id);
-
-// src/client/avatar/render.js
-function shapesOf(rig, frame3, scratch = {}) {
-  const { view, cx, cy, scale, bottom, mesh, sdf, look } = rig;
-  const R = rotation(view.yaw + frame3.yaw, view.pitch + frame3.pitch, view.roll + frame3.roll, scratch.R);
-  scratch.R = R;
-  const dir = [R[6], R[7], R[8]];
-  const sy = 1 - clamp3(frame3.sq, -0.4, 0.4);
-  const sx = 1 / sy;
-  const s = 1 + frame3.scale;
-  const ox = 50 + frame3.x;
-  const oy = 50 + frame3.y;
-  const place = (wx, wy, out, at2) => {
-    const bx = 50 + (wx - cx) * scale;
-    const by = 50 - (wy - cy) * scale;
-    out[at2] = ox + s * sx * (bx - 50);
-    out[at2 + 1] = oy + s * (bottom + sy * (by - bottom) - 50);
-  };
-  const body = silhouette(mesh, dir, scratch).map((loop2) => {
-    const out = new Float32Array(loop2.length / 3 * 2);
-    for (let i = 0, j = 0; i < loop2.length; i += 3, j += 2) {
-      place(R[0] * loop2[i] + R[1] * loop2[i + 1] + R[2] * loop2[i + 2], R[3] * loop2[i] + R[4] * loop2[i + 1] + R[5] * loop2[i + 2], out, j);
-    }
-    return out;
-  });
-  if (scratch.paintRig !== rig) {
-    scratch.paintRig = rig;
-    scratch.paints = rig.paints.map(({ fill: fill2, opacity, faces }) => ({
-      fill: fill2,
-      opacity,
-      count: 0,
-      points: new Float32Array(faces.reduce((sum, face) => sum + face.points.length / 3 * 2, 0)),
-      ends: new Int32Array(faces.length)
-    }));
-  }
-  const paints = scratch.paints;
-  rig.paints.forEach(({ faces }, index) => {
-    const paint = paints[index];
-    let j = 0;
-    paint.count = 0;
-    for (const { points, normal } of faces) {
-      if (normal[0] * dir[0] + normal[1] * dir[1] + normal[2] * dir[2] <= 0) continue;
-      for (let i = 0; i < points.length; i += 3, j += 2) {
-        place(R[0] * points[i] + R[1] * points[i + 1] + R[2] * points[i + 2], R[3] * points[i] + R[4] * points[i + 1] + R[5] * points[i + 2], paint.points, j);
-      }
-      paint.ends[paint.count] = j;
-      paint.count += 1;
-    }
-  });
-  const eyes = [];
-  const pupil = 1 + frame3.pupil;
-  let gx = 0;
-  let gy = 0;
-  const reach = Math.min(1, Math.hypot(frame3.gx, frame3.gy));
-  if (reach > 0) {
-    const angle = Math.atan2(frame3.gy, frame3.gx);
-    const at2 = (angle / (2 * Math.PI) * LOOK_WAYS % LOOK_WAYS + LOOK_WAYS) % LOOK_WAYS;
-    const k = Math.floor(at2);
-    const grown = Math.min(1, Math.max(0, pupil * Math.max(...frame3.face.map((eye2) => Math.max(eye2.w ?? 1, eye2.h ?? 1))) - 1) / LOOK_RAMP);
-    const way = (i) => look.ways[i] + (look.big[i] - look.ways[i]) * grown;
-    const room2 = way(k) + (way((k + 1) % LOOK_WAYS) - way(k)) * (at2 - k);
-    gx = Math.cos(angle) * reach * room2;
-    gy = Math.sin(angle) * reach * room2;
-  }
-  const lean = frame3.roll * Math.PI / 180;
-  const glance = [s * sx * (gx * Math.cos(lean) + gy * Math.sin(lean)), s * sy * (gy * Math.cos(lean) - gx * Math.sin(lean))];
-  rig.eyes.forEach((eye2, index) => {
-    const { p } = eye2;
-    const { n, u, v } = surfaceFrame(sdf, p);
-    const facing = n[0] * dir[0] + n[1] * dir[1] + n[2] * dir[2];
-    if (facing <= 0.02) return;
-    const ux = R[0] * u[0] + R[1] * u[1] + R[2] * u[2];
-    const uy = R[3] * u[0] + R[4] * u[1] + R[5] * u[2];
-    const vx = R[0] * v[0] + R[1] * v[1] + R[2] * v[2];
-    const vy = R[3] * v[0] + R[4] * v[1] + R[5] * v[2];
-    const W = eye2.w * eye2.size * Math.hypot(ux, uy) * Math.min(1, facing / 0.15) * pupil;
-    const H = eye2.h * eye2.size * Math.hypot(vx, vy) * pupil;
-    const tilt = Math.atan2(vx, vy);
-    const c = Math.cos(tilt), sn = Math.sin(tilt);
-    const center = [0, 0];
-    place(R[0] * p[0] + R[1] * p[1] + R[2] * p[2], R[3] * p[0] + R[4] * p[1] + R[5] * p[2], center, 0);
-    center[0] += glance[0];
-    center[1] += glance[1];
-    const shape = frame3.face[index] ?? frame3.face[0];
-    for (const poly of eyePolygons(shape, W, H, index === 0 ? -1 : 1, frame3.closed[index] ?? 0)) {
-      const out = new Float32Array(poly.length);
-      for (let i = 0; i < poly.length; i += 2) {
-        const lx = poly[i] * c - poly[i + 1] * sn;
-        const ly = poly[i] * sn + poly[i + 1] * c;
-        out[i] = center[0] + lx * s * sx;
-        out[i + 1] = center[1] + ly * s * sy;
-      }
-      eyes.push(out);
-    }
-  });
-  return { body, paints, eyes, accent: frame3.accent, offset: [frame3.x, frame3.y] };
-}
-function surfaceFrame(sdf, p) {
-  const n = normalAt(sdf, p);
-  let u = [n[2], 0, -n[0]];
-  const l = Math.hypot(u[0], u[2]);
-  u = l < 1e-6 ? [1, 0, 0] : [u[0] / l, 0, u[2] / l];
-  const v = [n[1] * u[2] - n[2] * u[1], n[2] * u[0] - n[0] * u[2], n[0] * u[1] - n[1] * u[0]];
-  return { n, u, v };
-}
-function normalAt(sdf, p) {
-  const e = 1e-3;
-  const q = [p[0], p[1], p[2]];
-  const g = [0, 0, 0];
-  for (let axis = 0; axis < 3; axis += 1) {
-    q[axis] = p[axis] + e;
-    const a = sdf(q);
-    q[axis] = p[axis] - e;
-    const b2 = sdf(q);
-    q[axis] = p[axis];
-    g[axis] = a - b2;
-  }
-  const l = Math.hypot(g[0], g[1], g[2]) || 1;
-  return [g[0] / l, g[1] / l, g[2] / l];
-}
-var clamp3 = (value, lo, hi) => Math.max(lo, Math.min(hi, value));
-function smoothLoop(ctx, pts) {
-  const n = pts.length / 2;
-  if (n < 3) return;
-  const mx = (pts[(n - 1) * 2] + pts[0]) / 2;
-  const my = (pts[(n - 1) * 2 + 1] + pts[1]) / 2;
-  ctx.moveTo(mx, my);
-  for (let i = 0; i < n; i += 1) {
-    const j = (i + 1) % n;
-    ctx.quadraticCurveTo(pts[i * 2], pts[i * 2 + 1], (pts[i * 2] + pts[j * 2]) / 2, (pts[i * 2 + 1] + pts[j * 2 + 1]) / 2);
-  }
-  ctx.closePath();
-}
-function polygon(ctx, pts, from = 0, to = pts.length) {
-  ctx.moveTo(pts[from], pts[from + 1]);
-  for (let i = from + 2; i < to; i += 2) ctx.lineTo(pts[i], pts[i + 1]);
-  ctx.closePath();
-}
-function* decalPolys(paint) {
-  for (let k = 0, from = 0; k < paint.count; k += 1) {
-    yield [from, paint.ends[k]];
-    from = paint.ends[k];
-  }
-}
-function drawShapes(ctx, shapes, ink, confetti = []) {
-  ctx.fillStyle = ink;
-  ctx.beginPath();
-  for (const loop2 of shapes.body) smoothLoop(ctx, loop2);
-  ctx.fill("nonzero");
-  ctx.globalCompositeOperation = "source-atop";
-  for (const paint of shapes.paints) {
-    if (paint.count === 0) continue;
-    ctx.globalAlpha = paint.opacity;
-    ctx.fillStyle = paint.fill;
-    ctx.beginPath();
-    for (let k = 0, from = 0; k < paint.count; from = paint.ends[k], k += 1) polygon(ctx, paint.points, from, paint.ends[k]);
-    ctx.fill("nonzero");
-    ctx.globalAlpha = 1;
-  }
-  ctx.globalCompositeOperation = "source-over";
-  if (shapes.accent?.kind === "confetti") {
-    ctx.globalCompositeOperation = "destination-over";
-    drawConfetti(ctx, shapes.accent, [ink, ...confetti]);
-    ctx.globalCompositeOperation = "source-over";
-  }
-  if (shapes.eyes.length > 0) {
-    ctx.globalCompositeOperation = "destination-out";
-    ctx.fillStyle = ink;
-    ctx.beginPath();
-    for (const eye2 of shapes.eyes) polygon(ctx, eye2);
-    ctx.fill("nonzero");
-    ctx.globalCompositeOperation = "source-over";
-  }
-  if (shapes.accent && shapes.accent.kind !== "confetti") drawAccent(ctx, shapes.accent, ink, shapes.offset);
-}
-var CONFETTI = 18;
-function drawConfetti(ctx, accent, colors) {
-  for (const { at: at2, seed } of accent.bursts) drawBurst(ctx, accent.t - at2, seed, colors);
-}
-function drawBurst(ctx, t2, seed, colors) {
-  const rng = random(seed);
-  const drag = 2.4;
-  const flight = (1 - Math.exp(-drag * t2)) / drag;
-  const fall = 0.5 * 75 * t2 * t2;
-  const alpha = Math.min(1, t2 / 0.06) * Math.max(0, Math.min(1, (1.7 - t2) / 0.5));
-  if (alpha <= 0) return;
-  ctx.save();
-  ctx.globalAlpha = alpha;
-  ctx.lineCap = "round";
-  for (let index = 0; index < CONFETTI; index += 1) {
-    const angle = -Math.PI / 2 + (rng() * 2 - 1) * 1.2;
-    const speed = 100 + rng() * 60;
-    const spin = (rng() * 2 - 1) * 9;
-    const tilt = rng() * Math.PI;
-    const x = 50 + Math.cos(angle) * speed * flight;
-    const y = 40 + Math.sin(angle) * speed * flight + fall;
-    const color = colors[index % colors.length];
-    ctx.save();
-    ctx.translate(x, y);
-    ctx.rotate(tilt + spin * t2);
-    if (index % 3 === 0) {
-      const curl = Math.sin(t2 * 11 + tilt * 3) * 2.6;
-      ctx.strokeStyle = color;
-      ctx.lineWidth = 1.7;
-      ctx.beginPath();
-      ctx.moveTo(-5, 0);
-      ctx.bezierCurveTo(-2, -curl, 2, curl, 5, 0);
-      ctx.stroke();
-    } else {
-      const w = 4.4 * Math.max(0.15, Math.abs(Math.cos(t2 * 13 + tilt)));
-      ctx.fillStyle = color;
-      ctx.fillRect(-w / 2, -1.3, w, 2.6);
-    }
-    ctx.restore();
-  }
-  ctx.restore();
-}
-var wave = (t2) => 0.5 - 0.5 * Math.cos(t2 * Math.PI * 2);
-function drawAccent(ctx, accent, ink, [ox, oy]) {
-  const { kind, t: t2 } = accent;
-  ctx.save();
-  ctx.translate(ox * 0.5, oy * 0.5);
-  ctx.fillStyle = ink;
-  ctx.strokeStyle = ink;
-  if (kind === "dots") {
-    const dots = [[90, 19, 2.7], [98, 13, 3.5], [107, 6, 4.4]];
-    dots.forEach(([x, y, r], index) => {
-      const phase = ((t2 - index * 0.24) % 1.5 + 1.5) % 1.5;
-      const k = phase < 0.9 ? wave(phase / 0.9) : 0;
-      ctx.globalAlpha = Math.min(1, t2 * 2) * (0.28 + 0.6 * k);
-      ctx.beginPath();
-      ctx.arc(x, y - k * 1.5, r * (0.9 + 0.15 * k), 0, Math.PI * 2);
-      ctx.fill();
-    });
-  } else if (kind === "z") {
-    ctx.lineWidth = 2.6;
-    ctx.lineCap = "round";
-    ctx.lineJoin = "round";
-    for (let index = 0; index < 2; index += 1) {
-      const phase = ((t2 / 2.6 - index * 0.5) % 1 + 1) % 1;
-      const size = 6.5 + phase * 4.5;
-      const x = 86 + phase * 10;
-      const y = 19 - phase * 18;
-      ctx.globalAlpha = Math.min(1, t2) * Math.sin(phase * Math.PI) * 0.8;
-      ctx.beginPath();
-      ctx.moveTo(x, y);
-      ctx.lineTo(x + size, y);
-      ctx.lineTo(x, y + size);
-      ctx.lineTo(x + size, y + size);
-      ctx.stroke();
-    }
-  } else if (kind === "sparkle") {
-    const k = Math.min(1, t2 / 1.1);
-    for (let index = 0; index < 5; index += 1) {
-      const angle = -Math.PI / 2 + (index - 2) * 0.62;
-      const reach = 39 + 19 * easeOut(k);
-      const x = 50 + Math.cos(angle) * reach;
-      const y = 48 + Math.sin(angle) * reach * 0.85;
-      const r = (index % 2 ? 4.2 : 5.6) * Math.sin(Math.min(1, k * 1.3) * Math.PI);
-      if (r <= 0) continue;
-      ctx.globalAlpha = 0.9;
-      ctx.beginPath();
-      ctx.moveTo(x, y - r);
-      ctx.quadraticCurveTo(x, y, x + r, y);
-      ctx.quadraticCurveTo(x, y, x, y + r);
-      ctx.quadraticCurveTo(x, y, x - r, y);
-      ctx.quadraticCurveTo(x, y, x, y - r);
-      ctx.fill();
-    }
-  }
-  ctx.restore();
-}
-var easeOut = (t2) => 1 - (1 - t2) ** 3;
-var fmt = (v) => (Math.round(v * 100) / 100).toString();
-function pathsOf(shapes) {
-  const loop2 = (pts) => {
-    const n = pts.length / 2;
-    if (n < 3) return "";
-    let d = `M${fmt((pts[(n - 1) * 2] + pts[0]) / 2)} ${fmt((pts[(n - 1) * 2 + 1] + pts[1]) / 2)}`;
-    for (let i = 0; i < n; i += 1) {
-      const j = (i + 1) % n;
-      d += `Q${fmt(pts[i * 2])} ${fmt(pts[i * 2 + 1])} ${fmt((pts[i * 2] + pts[j * 2]) / 2)} ${fmt((pts[i * 2 + 1] + pts[j * 2 + 1]) / 2)}`;
-    }
-    return `${d}Z`;
-  };
-  const poly = (pts, from = 0, to = pts.length) => {
-    let d = `M${fmt(pts[from])} ${fmt(pts[from + 1])}`;
-    for (let i = from + 2; i < to; i += 2) d += `L${fmt(pts[i])} ${fmt(pts[i + 1])}`;
-    return `${d}Z`;
-  };
-  return {
-    body: shapes.body.map(loop2).join(""),
-    paints: shapes.paints.map((paint) => ({ fill: paint.fill, opacity: paint.opacity, d: [...decalPolys(paint)].map(([from, to]) => poly(paint.points, from, to)).join("") })),
-    eyes: shapes.eyes.map((pts) => poly(pts)).join("")
-  };
-}
-
-// src/client/motion-rest.js
-var REST_MS = 3e4;
-var INPUTS = ["pointermove", "pointerdown", "keydown", "wheel", "touchstart"];
-var CHANGES = ["animationstart", "animationcancel", "animationend"];
-var isLoop = (animation) => animation?.effect?.getTiming?.().iterations === Infinity;
-var boxOf = (target) => {
-  let element = target ?? null;
-  while (element?.ownerSVGElement) element = element.ownerSVGElement;
-  return element;
-};
-function installMotionRest({ doc = document, win = window, restMs = REST_MS, now: now2 = () => Date.now() } = {}) {
-  if (typeof doc?.getAnimations !== "function") return () => {
-  };
-  const loops = /* @__PURE__ */ new Map();
-  const held = /* @__PURE__ */ new Set();
-  const watched = /* @__PURE__ */ new Map();
-  const inView = /* @__PURE__ */ new WeakMap();
-  let last = now2();
-  let resting2 = doc.hidden === true;
-  let cover = null;
-  let coverIsModal = false;
-  let timer2 = 0;
-  let queued = false;
-  let stopped = false;
-  const readCover = () => {
-    if (typeof doc.querySelectorAll !== "function") return { node: null, modal: false };
-    const modals = doc.querySelectorAll('[aria-modal="true"]');
-    if (modals.length > 0) return { node: modals[modals.length - 1], modal: true };
-    const scrims = doc.querySelectorAll(".bt-scrim");
-    if (scrims.length === 0) return { node: null, modal: false };
-    const scrim = scrims[scrims.length - 1];
-    const parent = scrim.parentElement;
-    return { node: parent && parent !== doc.body && parent !== doc.documentElement ? parent : scrim, modal: false };
-  };
-  const isCoverNode = (node) => {
-    if (!node || node.nodeType !== 1) return false;
-    if (node.getAttribute?.("aria-modal") === "true" || node.classList?.contains?.("bt-scrim")) return true;
-    return node.firstElementChild !== null && typeof node.querySelector === "function" && node.querySelector('[aria-modal="true"],.bt-scrim') !== null;
-  };
-  const hasCoverMutation = (records) => {
-    if (cover !== null && (cover.isConnected === false || coverIsModal && cover.getAttribute?.("aria-modal") !== "true")) return true;
-    if (!Array.isArray(records)) return true;
-    for (const record of records) {
-      if (record.type === "attributes") {
-        if (record.attributeName === "aria-modal") return true;
-        continue;
-      }
-      if (record.type === "childList") {
-        for (const node of record.addedNodes ?? []) if (isCoverNode(node)) return true;
-        for (const node of record.removedNodes ?? []) if (isCoverNode(node)) return true;
-      }
-    }
-    return false;
-  };
-  const runs = (animation) => {
-    if (resting2) return false;
-    const element = loops.get(animation);
-    if (cover !== null && cover.isConnected !== false && (element === null || typeof cover.contains === "function" && !cover.contains(element))) return false;
-    return inView.get(element) !== false;
-  };
-  const apply2 = () => {
-    for (const animation of loops.keys()) {
-      if (runs(animation)) {
-        if (held.delete(animation) && animation.playState === "paused") animation.play();
-      } else if (animation.playState === "running") {
-        animation.pause();
-        held.add(animation);
-      }
-    }
-  };
-  const observer3 = typeof win.IntersectionObserver === "function" ? new win.IntersectionObserver((entries2) => {
-    for (const entry of entries2) inView.set(entry.target, entry.isIntersecting);
-    apply2();
-  }) : null;
-  const watch2 = (element) => {
-    const count = watched.get(element) ?? 0;
-    watched.set(element, count + 1);
-    if (count === 0) observer3?.observe(element);
-  };
-  const unwatch2 = (element) => {
-    const count = (watched.get(element) ?? 1) - 1;
-    if (count > 0) {
-      watched.set(element, count);
-      return;
-    }
-    watched.delete(element);
-    inView.delete(element);
-    observer3?.unobserve(element);
-  };
-  const sync = () => {
-    queued = false;
-    if (stopped) return;
-    const found = readCover();
-    cover = found.node;
-    coverIsModal = found.modal;
-    const current2 = new Set(doc.getAnimations().filter(isLoop));
-    for (const [animation, element] of loops) {
-      if (current2.has(animation)) continue;
-      loops.delete(animation);
-      if (held.delete(animation) && animation.playState === "paused") animation.play();
-      if (element) unwatch2(element);
-    }
-    for (const animation of current2) {
-      if (loops.has(animation)) continue;
-      const element = boxOf(animation.effect?.target);
-      loops.set(animation, element);
-      if (element) watch2(element);
-    }
-    apply2();
-  };
-  const later = () => {
-    if (queued) return;
-    queued = true;
-    void Promise.resolve().then(sync);
-  };
-  const onAnimationChange = (event) => {
-    const target = event?.target;
-    if (target !== void 0 && target !== null) {
-      const box = boxOf(target);
-      if (event.type === "animationstart") {
-        if (!event.pseudoElement && typeof target.getAnimations === "function") {
-          const own = target.getAnimations();
-          if (!own.some(isLoop) && !watched.has(box)) return;
-        }
-      } else if (event.type === "animationend" || event.type === "animationcancel") {
-        if (!watched.has(box)) return;
-      }
-    }
-    later();
-  };
-  const bodyObserver = typeof win.MutationObserver === "function" && doc.body ? new win.MutationObserver((records) => {
-    if (!hasCoverMutation(records)) return;
-    const next = readCover();
-    if (next.node === cover && next.modal === coverIsModal) return;
-    cover = next.node;
-    coverIsModal = next.modal;
-    apply2();
-  }) : null;
-  bodyObserver?.observe(doc.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["aria-modal"] });
-  const check = () => {
-    timer2 = 0;
-    const left = last + restMs - now2();
-    if (left > 0) {
-      timer2 = win.setTimeout(check, left);
-      return;
-    }
-    resting2 = true;
-    sync();
-  };
-  const touch = () => {
-    last = now2();
-    if (!timer2) timer2 = win.setTimeout(check, restMs);
-    if (resting2 && doc.hidden !== true) {
-      resting2 = false;
-      sync();
-    }
-  };
-  const shown = () => {
-    if (doc.hidden === true) {
-      resting2 = true;
-      sync();
-    } else touch();
-  };
-  for (const type of INPUTS) win.addEventListener(type, touch, { capture: true, passive: true });
-  win.addEventListener("focus", touch);
-  doc.addEventListener("visibilitychange", shown);
-  for (const type of CHANGES) doc.addEventListener(type, onAnimationChange, true);
-  timer2 = win.setTimeout(check, restMs);
-  sync();
-  return () => {
-    stopped = true;
-    for (const type of INPUTS) win.removeEventListener(type, touch, { capture: true });
-    win.removeEventListener("focus", touch);
-    doc.removeEventListener("visibilitychange", shown);
-    for (const type of CHANGES) doc.removeEventListener(type, onAnimationChange, true);
-    if (timer2) win.clearTimeout(timer2);
-    observer3?.disconnect();
-    bodyObserver?.disconnect();
-    for (const animation of held) if (animation.playState === "paused") animation.play();
-    held.clear();
-    loops.clear();
-    watched.clear();
-  };
-}
-
-// src/client/avatar/stage.js
-var DOZE_MS = 15e4;
-var MARGIN = 0.3;
-var CONFETTI_INKS = ["rose", "sky", "yellow", "green", "violet"];
-var FLAT_ORIGIN = "50% 92%";
-function flatPose(frame3) {
-  const sy = 1 - Math.max(-0.4, Math.min(0.4, frame3.sq));
-  const s = 1 + frame3.scale;
-  const turn = Math.max(0.15, Math.abs(Math.cos(frame3.yaw * Math.PI / 180)));
-  return { x: frame3.x, y: frame3.y, roll: frame3.roll * 0.6, sx: s * turn / sy, sy: s * sy };
-}
-
-// src/client/avatar/live.js
-var marks = /* @__PURE__ */ new Set();
-var frame = 0;
-var timer = 0;
-var looping = false;
-var lastInput = typeof performance === "undefined" ? 0 : performance.now();
-var resting = false;
-var dozing = false;
-var watching = false;
-var restTimer = 0;
-var observer = null;
-var settingsObserver = null;
-var reduceQuery = null;
-var shownSettings = "";
-var shownDark = null;
-var themeEpoch = 0;
-var pointer = null;
-var aimed = true;
-var followers = 0;
-function motionSettings() {
-  const tier = typeof document === "undefined" ? void 0 : document.body?.dataset?.btMotion;
-  return {
-    tier: tier === "quiet" || tier === "lively" ? tier : "normal",
-    effects: reducedMotion() ? "off" : reducedEffects() ? "reduced" : "full"
-  };
-}
-function now() {
-  return performance.now();
-}
-function hasVisibleFollower() {
-  if (followers <= 0) return false;
-  for (const mark2 of marks) if (mark2.follow && mark2.visible) return true;
-  return false;
-}
-function hasVisibleMark() {
-  for (const mark2 of marks) if (mark2.visible) return true;
-  return false;
-}
-function pauseLoop() {
-  if (frame) {
-    cancelAnimationFrame(frame);
-    frame = 0;
-  }
-  if (timer) {
-    clearTimeout(timer);
-    timer = 0;
-  }
-}
-function kick() {
-  if (frame || looping || marks.size === 0 || document.hidden === true || !hasVisibleMark()) return;
-  if (timer) {
-    clearTimeout(timer);
-    timer = 0;
-  }
-  frame = requestAnimationFrame(loop);
-}
-function loop(time) {
-  frame = 0;
-  looping = true;
-  let soonest = Infinity;
-  const hidden = document.hidden === true;
-  try {
-    if (!aimed && !hidden) aim();
-    for (const mark2 of marks) {
-      if (hidden || !mark2.visible) continue;
-      soonest = Math.min(soonest, mark2.step(time));
-    }
-  } finally {
-    looping = false;
-  }
-  if (hidden || marks.size === 0 || !hasVisibleMark()) {
-    pauseLoop();
-    return;
-  }
-  if (soonest <= 0.03) frame = requestAnimationFrame(loop);
-  else if (Number.isFinite(soonest)) timer = setTimeout(() => {
-    timer = 0;
-    kick();
-  }, Math.min(soonest * 1e3, 6e4));
-}
-function onPointer(event) {
-  onInput();
-  if (pointer && pointer.x === event.clientX && pointer.y === event.clientY) return;
-  pointer = { x: event.clientX, y: event.clientY };
-  aimed = false;
-  if (hasVisibleFollower()) kick();
-}
-function onPointerLeave() {
-  pointer = null;
-  aimed = false;
-  if (hasVisibleFollower()) kick();
-}
-function onResize() {
-  const dpr = Math.min(3, window.devicePixelRatio || 1);
-  let changed = false;
-  for (const mark2 of marks) {
-    if (!mark2.canvas) continue;
-    const px = Math.round(mark2.size * (1 + MARGIN * 2) * dpr);
-    if (mark2.canvas.width !== px) {
-      mark2.resize();
-      changed = true;
-    }
-  }
-  if (pointer && hasVisibleFollower()) {
-    aimed = false;
-    changed = true;
-  }
-  if (changed) kick();
-}
-function aim() {
-  aimed = true;
-  const boxes = [];
-  for (const mark2 of marks) {
-    if (!mark2.follow || !mark2.visible || !mark2.host.isConnected) continue;
-    if (pointer && !mark2.engine.follows) continue;
-    boxes.push([mark2, pointer ? mark2.host.getBoundingClientRect() : null]);
-  }
-  for (const [mark2, box] of boxes) {
-    const r = box ? Math.max(box.width / 2, 1) : 1;
-    mark2.engine.gaze(box && { x: (pointer.x - box.left - r) / r, y: (pointer.y - box.top - box.height / 2) / r });
-    mark2.dirty = true;
-  }
-}
-function onInput() {
-  lastInput = now();
-  if (resting || dozing) {
-    resting = false;
-    dozing = false;
-    for (const mark2 of marks) {
-      mark2.engine.rest(false);
-      mark2.engine.doze(false);
-      mark2.dirty = true;
-    }
-    kick();
-  }
-}
-function checkRest() {
-  const idle = now() - lastInput;
-  if (!resting && idle >= REST_MS) {
-    resting = true;
-    let woke = false;
-    for (const mark2 of marks) {
-      const wasPetting = !!mark2.engine.petting;
-      mark2.engine.rest(true);
-      if (wasPetting) {
-        mark2.dirty = true;
-        woke = true;
-      }
-    }
-    if (woke) kick();
-  }
-  if (!dozing && idle >= DOZE_MS) {
-    dozing = true;
-    let woke = false;
-    for (const mark2 of marks) {
-      if (mark2.engine.live && mark2.engine.tier === "lively") {
-        const before = mark2.engine.state;
-        mark2.engine.doze(true);
-        if (mark2.engine.state !== before) {
-          mark2.dirty = true;
-          woke = true;
-        }
-      }
-    }
-    if (woke) kick();
-  }
-}
-function onVisibility() {
-  if (document.hidden === true) {
-    pauseLoop();
-    return;
-  }
-  for (const mark2 of marks) mark2.sync();
-  kick();
-}
-function onSettings() {
-  const settings = motionSettings();
-  const key = `${settings.tier}|${settings.effects}`;
-  const dark = document.body?.hasAttribute("data-ds-dark-theme") === true;
-  if (key === shownSettings && dark === shownDark) return;
-  if (dark !== shownDark) themeEpoch += 1;
-  shownSettings = key;
-  shownDark = dark;
-  aimed = false;
-  for (const mark2 of marks) {
-    mark2.engine.setOptions(settings);
-    mark2.dirty = true;
-  }
-  kick();
-}
-var INPUTS2 = ["pointerdown", "keydown", "wheel", "touchstart"];
-function watch() {
-  if (watching) return;
-  watching = true;
-  lastInput = now();
-  resting = false;
-  dozing = false;
-  const settings = motionSettings();
-  shownSettings = `${settings.tier}|${settings.effects}`;
-  shownDark = document.body?.hasAttribute("data-ds-dark-theme") === true;
-  window.addEventListener("pointermove", onPointer, { passive: true, capture: true });
-  window.addEventListener("resize", onResize, { passive: true });
-  for (const type of INPUTS2) window.addEventListener(type, onInput, { passive: true, capture: true });
-  document.documentElement.addEventListener("pointerleave", onPointerLeave);
-  document.addEventListener("visibilitychange", onVisibility);
-  restTimer = setInterval(checkRest, 5e3);
-  if (typeof IntersectionObserver === "function") {
-    observer = new IntersectionObserver((records) => {
-      let becameVisible = false;
-      for (const record of records) {
-        const mark2 = record.target.__btLive;
-        if (!mark2) continue;
-        mark2.visible = record.isIntersecting;
-        if (mark2.visible) {
-          mark2.sync();
-          aimed = false;
-          becameVisible = true;
-        }
-      }
-      if (becameVisible) kick();
-      else if (!hasVisibleMark()) pauseLoop();
-    });
-  }
-  if (typeof MutationObserver === "function" && document.body) {
-    settingsObserver = new MutationObserver(onSettings);
-    settingsObserver.observe(document.body, { attributes: true, attributeFilter: ["data-ds-dark-theme", "data-bt-motion", "data-bt-effects"] });
-    settingsObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["data-bt-effects"] });
-  }
-  reduceQuery = window.matchMedia?.("(prefers-reduced-motion: reduce)") ?? null;
-  reduceQuery?.addEventListener?.("change", onSettings);
-}
-function unwatch() {
-  if (!watching || marks.size > 0) return;
-  watching = false;
-  window.removeEventListener("pointermove", onPointer, { capture: true });
-  window.removeEventListener("resize", onResize);
-  for (const type of INPUTS2) window.removeEventListener(type, onInput, { capture: true });
-  document.documentElement.removeEventListener("pointerleave", onPointerLeave);
-  document.removeEventListener("visibilitychange", onVisibility);
-  pointer = null;
-  clearInterval(restTimer);
-  observer?.disconnect();
-  observer = null;
-  settingsObserver?.disconnect();
-  settingsObserver = null;
-  reduceQuery?.removeEventListener?.("change", onSettings);
-  reduceQuery = null;
-  pauseLoop();
-  stopBuilding();
-}
-var queue = [];
-var jobs = /* @__PURE__ */ new Map();
-var building = false;
-var idleAsk = null;
-var IDLE_WAIT_MS = 300;
-var FORCED_MS = 5;
-var idleSoon = (fn) => {
-  if (typeof window.requestIdleCallback === "function") {
-    const id = window.requestIdleCallback(fn, { timeout: IDLE_WAIT_MS });
-    idleAsk = { cancel: () => window.cancelIdleCallback?.(id) };
-  } else {
-    const id = setTimeout(() => {
-      const start = now();
-      fn({ timeRemaining: () => Math.max(0, 8 - (now() - start)) });
-    }, 16);
-    idleAsk = { cancel: () => clearTimeout(id) };
-  }
-};
-function stopBuilding() {
-  idleAsk?.cancel();
-  idleAsk = null;
-  building = false;
-  if (marks.size === 0) jobs.clear();
-}
-function buildSoon(mark2) {
-  if (!queue.includes(mark2)) queue.push(mark2);
-  if (building) return;
-  building = true;
-  const work = (deadline) => {
-    idleAsk = null;
-    const until = deadline.didTimeout === true ? now() + FORCED_MS : 0;
-    while (now() < until || deadline.timeRemaining() > 2) {
-      const mark3 = queue[0];
-      if (!mark3) {
-        stopBuilding();
-        return;
-      }
-      const { shape } = mark3.look;
-      let job = jobs.get(shape);
-      if (!job) jobs.set(shape, job = rigJob(shape, mark3.def));
-      if (!job()) continue;
-      jobs.delete(shape);
-      for (const waiting2 of queue.filter((other) => rigReady(other.look.shape, other.def))) {
-        queue.splice(queue.indexOf(waiting2), 1);
-        if (marks.has(waiting2)) waiting2.attachRig();
-      }
-    }
-    if (queue.length === 0) {
-      stopBuilding();
-      return;
-    }
-    idleSoon(work);
-  };
-  idleSoon(work);
-}
-function flatTransform(frame3) {
-  const { x, y, roll, sx, sy } = flatPose(frame3);
-  return `translate(${x.toFixed(2)}%,${y.toFixed(2)}%) rotate(${roll.toFixed(2)}deg) scale(${sx.toFixed(4)},${sy.toFixed(4)})`;
-}
-var LiveMark = class {
-  // host: the mark's element. `look` { shape, color }, `def` its shape (characters.js).
-  // `canvas: false` keeps the flat art and moves it as a whole (an uploaded photo).
-  // `follow`: the eyes and head follow the pointer.
-  constructor(host, { look, def, size, seed, live = false, state = "idle", canvas = true, follow = false } = {}) {
-    this.host = host;
-    this.look = look;
-    this.def = def;
-    this.size = size;
-    this.visible = true;
-    this.dirty = true;
-    this.tickedAt = 0;
-    this.rig = void 0;
-    this.inkEpoch = -1;
-    this.wantsCanvas = canvas;
-    watch();
-    this.engine = new Avatar({ seed, size, live, state: "idle", ...motionSettings() });
-    if (resting) this.engine.rest(true);
-    if (state !== "idle") this.engine.setState(state);
-    this.follow = false;
-    host.__btLive = this;
-    marks.add(this);
-    this.setFollow(follow);
-    observer?.observe(host);
-    if (!canvas) this.attachRig();
-    kick();
-  }
-  attachRig() {
-    if (this.rig !== void 0) return;
-    this.rig = this.wantsCanvas ? rigFor(this.look.shape, this.def) : null;
-    const canvas = this.rig ? document.createElement("canvas") : null;
-    const ctx = canvas?.getContext?.("2d") ?? null;
-    if (!ctx) this.rig = null;
-    if (!this.rig) {
-      this.flat = this.host.firstElementChild;
-      if (this.flat) this.flat.style.transformOrigin = FLAT_ORIGIN;
-      this.dirty = true;
-      kick();
-      return;
-    }
-    canvas.className = "bt-mark-live";
-    canvas.setAttribute("aria-hidden", "true");
-    this.canvas = canvas;
-    this.ctx = ctx;
-    this.resize();
-    this.host.appendChild(canvas);
-    this.host.dataset.live3d = "";
-    this.dirty = true;
-    kick();
-  }
-  // Back to the flat art, for a new shape; the model is built again when it moves.
-  detachRig() {
-    this.rig = void 0;
-    this.canvas?.remove();
-    this.canvas = null;
-    this.ctx = null;
-    this.scratch = null;
-    if (this.flat) {
-      this.flat.style.transform = "";
-      this.flat.style.transformOrigin = "";
-    }
-    this.flat = null;
-    delete this.host.dataset.live3d;
-    const at2 = queue.indexOf(this);
-    if (at2 >= 0) queue.splice(at2, 1);
-  }
-  resize() {
-    if (!this.canvas) return;
-    const dpr = Math.min(3, window.devicePixelRatio || 1);
-    const box = this.size * (1 + MARGIN * 2);
-    const px = Math.round(box * dpr);
-    if (this.canvas.width !== px) {
-      this.canvas.width = px;
-      this.canvas.height = px;
-    }
-    this.canvas.style.width = `${box}px`;
-    this.canvas.style.height = `${box}px`;
-    this.canvas.style.left = `${-this.size * MARGIN}px`;
-    this.canvas.style.top = `${-this.size * MARGIN}px`;
-    this.scale = px / ((1 + MARGIN * 2) * 100);
-    this.dirty = true;
-    kick();
-  }
-  setFollow(on) {
-    if (on === this.follow) return;
-    this.follow = on;
-    followers += on ? 1 : -1;
-    if (on) aimed = false;
-    else this.engine.gaze(null);
-    this.dirty = true;
-    kick();
-  }
-  update({ look, def, size, live, state, follow }) {
-    let changed = false;
-    if (look && (look.shape !== this.look.shape || def !== this.def)) {
-      this.detachRig();
-      this.look = look;
-      this.def = def;
-      this.inkEpoch = -1;
-      if (!this.wantsCanvas) this.attachRig();
-      changed = true;
-    } else if (look && look.color !== this.look.color) {
-      this.look = look;
-      this.inkEpoch = -1;
-      changed = true;
-    }
-    if (size !== void 0 && size !== this.size) {
-      this.size = size;
-      this.engine.setOptions({ size });
-      this.resize();
-      changed = true;
-    }
-    if (live !== void 0 && live !== this.engine.live) {
-      this.engine.setOptions({ live });
-      changed = true;
-    }
-    if (state !== void 0) {
-      const before = this.engine.state;
-      this.engine.setState(state);
-      if (this.engine.state !== before) changed = true;
-    }
-    if (follow !== void 0 && follow !== this.follow) {
-      this.setFollow(follow);
-      changed = true;
-    }
-    if (!changed) return;
-    this.dirty = true;
-    kick();
-  }
-  // Called by the clock: moves on and draws. Returns seconds until it needs a frame.
-  step(time) {
-    const elapsed = this.tickedAt ? Math.max(0, (time - this.tickedAt) / 1e3) : 1 / 60;
-    if (this.engine.settled && !this.dirty && this.tickedAt) {
-      const wait = this.engine.wakeIn();
-      if (wait > elapsed) return wait - elapsed;
-    }
-    if ((this.engine.lod === "chip" || this.engine.resting) && elapsed < 1 / 31 && !this.dirty) return 1 / 30 - elapsed;
-    if (this.rig === void 0 && !(this.engine.atRest && this.engine.wakeIn() > elapsed)) {
-      if (!rigReady(this.look.shape, this.def)) {
-        buildSoon(this);
-        this.tickedAt = 0;
-        return Infinity;
-      }
-      this.attachRig();
-    }
-    this.tickedAt = time;
-    const moving = this.engine.tick(elapsed);
-    if (moving || this.dirty) this.draw();
-    return moving ? 0 : this.engine.wakeIn();
-  }
-  // The clock skipped this mark (hidden, or out of view); start its time again.
-  sync() {
-    this.tickedAt = 0;
-    this.dirty = true;
-  }
-  ink() {
-    if (this.inkEpoch === themeEpoch && this.inkValue) return this.inkValue;
-    const color = this.look.color;
-    let value;
-    if (GRADIENTS[color]) {
-      value = this.ctx.createLinearGradient(18, 10, 78, 92);
-      for (const [offset, stop] of GRADIENTS[color]) value.addColorStop(offset, stop);
-    } else if (isHex(color)) value = color;
-    else value = getComputedStyle(this.host).getPropertyValue(`--bt-ink-${inkName(color)}`).trim() || INKS[inkName(color)][0];
-    this.inkValue = value;
-    this.inkEpoch = themeEpoch;
-    return value;
-  }
-  // The colors a spin's confetti mixes with the body's: the theme's inks.
-  confetti() {
-    if (this.confettiEpoch === themeEpoch && this.confettiValue) return this.confettiValue;
-    const style = getComputedStyle(this.host);
-    this.confettiValue = CONFETTI_INKS.map((name) => style.getPropertyValue(`--bt-ink-${name}`).trim() || INKS[name][0]);
-    this.confettiEpoch = themeEpoch;
-    return this.confettiValue;
-  }
-  draw() {
-    this.dirty = false;
-    if (this.flat) {
-      this.flat.style.transform = flatTransform(this.engine.frame);
-      return;
-    }
-    if (!this.rig || !this.ctx) return;
-    const ctx = this.ctx;
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
-    ctx.setTransform(this.scale, 0, 0, this.scale, MARGIN * 100 * this.scale, MARGIN * 100 * this.scale);
-    const shapes = shapesOf(this.rig, this.engine.frame, this.scratch ??= {});
-    drawShapes(ctx, shapes, this.ink(), shapes.accent?.kind === "confetti" ? this.confetti() : void 0);
-  }
-  // Actions, each answered with a frame.
-  act(fn) {
-    fn(this.engine);
-    this.dirty = true;
-    kick();
-  }
-  destroy() {
-    if (this.follow) {
-      this.follow = false;
-      followers -= 1;
-    }
-    this.detachRig();
-    marks.delete(this);
-    observer?.unobserve(this.host);
-    delete this.host.__btLive;
-    if (marks.size === 0) unwatch();
-    else if (!hasVisibleMark()) pauseLoop();
-  }
-};
-
-// src/client/mark-states.js
-var MARK_STATES = ["idle", "thinking", "searching", "working", "sending", "orbit", "waiting", "background", "alert", "failed", "done", "replied"];
-var RUNNING_STATES = /* @__PURE__ */ new Set(["thinking", "searching", "working", "sending", "orbit", "done"]);
-var BETWEEN = /* @__PURE__ */ new Set(["waiting", "background", "failed", "replied"]);
-var botState = (running, activity, alert, { failed = false, background = false, replied = false } = {}) => running ? MARK_STATES.includes(activity) && !BETWEEN.has(activity) ? activity : "working" : alert ? "alert" : failed ? "failed" : activity === "waiting" ? "waiting" : background ? "background" : replied ? "replied" : "idle";
-var toolState = (name) => /^(message_bot|delegate_work|ask_back|answer_work|cancel_work|note_bot|stop_bot|create_bot|update_bot|create_group|update_group|delete_group|post_to_group)$/.test(name) ? "sending" : /search|fetch|browse|read|grep|glob|list|recall/i.test(name) ? "searching" : "working";
-var avatarBadge = (state, { main = false, admin = false, badge = true } = {}) => !badge ? null : state === "alert" ? "alert" : RUNNING_STATES.has(state) ? "working" : admin ? "admin" : main ? "main" : null;
-var isBrowserHandoff = (hold) => hold?.callId !== void 0;
-var isComputerHandoff = (hold) => hold != null && (hold.by === "bot" || hold.fromBot === true || hold.callId !== void 0 || typeof hold.reason === "string" && hold.reason !== "" && hold.reason !== "takeover");
-
-// src/client/memo.js
-var React = __toESM(require("react"), 1);
-function memo(component, compare, displayName) {
-  if (displayName && component.name !== displayName) {
-    Object.defineProperty(component, "name", { value: displayName, configurable: true });
-  }
-  if (typeof React.memo === "function") {
-    const wrapped = React.memo(component, compare);
-    if (displayName) wrapped.displayName = displayName;
-    return wrapped;
-  }
-  return component;
-}
-function useRosterPick(useRoster, fields) {
-  const prev = React.useRef(null);
-  return useRoster((roster) => {
-    const last = prev.current;
-    if (last !== null && roster !== null && roster !== void 0 && fields.every((key) => last[key] === roster[key])) return last;
-    prev.current = roster;
-    return roster;
-  });
-}
-
-// src/client/mark.js
-var import_react11 = require("react");
-var latestTurnOf = (list, part) => {
-  const outline2 = turnOutlineOf(list, part);
-  return Array.isArray(outline2) && outline2.length > 0 ? outline2.at(-1).turn : void 0;
-};
-function lastTurnFailed(bot, latestTurn) {
-  if (bot === void 0) return false;
-  if (bot.blocked !== void 0) return true;
-  const failure = bot.failures?.[currentPart(bot)];
-  if (failure === void 0) return false;
-  return !(failure.turn >= 1 && latestTurn > failure.turn);
-}
-var useFalse = () => false;
-var hasPendingRequest = (list, matches3 = () => true) => Array.isArray(list) && list.some((entry) => entry?.status === "pending" && matches3(entry));
-function botPendingOf(roster, bot) {
-  if (bot === void 0) return { learning: false, cardApproval: false, question: false };
-  const id = bot.id;
-  const part = currentPart(bot);
-  const learning = (roster?.learning?.[id]?.length ?? 0) > 0;
-  const cardApproval = hasPendingRequest(roster?.secretRequests?.[id], (entry) => entry.roomId === void 0) || hasPendingRequest(roster?.connectorRequests?.[id]) || hasPendingRequest(roster?.mailRequests?.[id]);
-  const question = roster?.questions?.[part] !== void 0 || roster?.views?.[part] !== void 0;
-  return { learning, cardApproval, question };
-}
-function useBotApprovals(botId, useWork, useComputer) {
-  const useReadWork = useWork ?? useFalse;
-  const useReadComputer = useComputer ?? useFalse;
-  const fgTool = useReadWork((work) => botId !== void 0 && (work.approvals ?? []).some((entry) => entry.roomId === void 0 && entry.botId === botId && entry.taskId === void 0 && entry.answerable !== false));
-  const fgComputer = useReadComputer((comp) => botId !== void 0 && Object.values(comp?.asks ?? {}).some((ask) => ask.roomId === void 0 && ask.botId === botId));
-  const bgApproval = useReadWork((work) => botId !== void 0 && (work.approvals ?? []).some((entry) => entry.roomId === void 0 && entry.botId === botId && entry.taskId !== void 0 && entry.answerable !== false));
-  return { fgApproval: fgTool || fgComputer, bgApproval };
-}
-function useBotHandoff(botId, useBrowserHolds, useComputer) {
-  const useReadBrowserHolds = useBrowserHolds ?? useFalse;
-  const useReadComputer = useComputer ?? useFalse;
-  const browserHandoff = useReadBrowserHolds((map) => botId !== void 0 && isBrowserHandoff(map?.[botId]));
-  const computerHandoff = useReadComputer((comp) => botId !== void 0 && isComputerHandoff(comp?.holds?.[botId]));
-  return browserHandoff || computerHandoff;
-}
-function dmMarkState({ running = false, doing, failed = false, background = false, waitingApproval = false, replied = false, fgApproval = false, bgApproval = false, handoff = false, pending = {} }) {
-  const blockingAlert = Boolean(fgApproval || pending.cardApproval || pending.question || handoff);
-  const alert = blockingAlert || Boolean(bgApproval || pending.learning || waitingApproval);
-  const dmDoing = blockingAlert ? "alert" : doing === "alert" ? void 0 : doing;
-  return botState(running, dmDoing, alert, { failed, background, replied });
-}
-var PET_ZONE = ":is(.bt-row,.bt-tile)>:is(.bt-mark,.bt-cluster),.bt-pet-zone";
-function useLive(ref, { look, image, size, state, live, gaze, pokeable, seed }) {
-  const awake = (0, import_react11.useRef)(false);
-  if (live || gaze || pokeable || state !== "idle") awake.current = true;
-  const shape = image ? `image:${image}` : look.shape;
-  (0, import_react11.useEffect)(() => {
-    const node = ref.current;
-    if (!awake.current || !node) return void 0;
-    const def = image ? void 0 : shapeOf(look.shape);
-    const mark2 = new LiveMark(node, { look: { shape: image ? "image" : shapeId(look.shape), color: look.color }, def, size, seed, live, state, canvas: !image, follow: gaze });
-    const zone = live || pokeable ? node.parentElement?.closest(PET_ZONE) ?? (node.matches(PET_ZONE) ? node : pokeable ? node : null) : null;
-    const enter = (event) => {
-      const box = node.getBoundingClientRect();
-      mark2.act((engine) => engine.pet(true, event.clientX < box.left + box.width / 2 ? -1 : 1));
-    };
-    const leave = () => mark2.act((engine) => engine.pet(false));
-    zone?.addEventListener("pointerenter", enter);
-    zone?.addEventListener("pointerleave", leave);
-    return () => {
-      zone?.removeEventListener("pointerenter", enter);
-      zone?.removeEventListener("pointerleave", leave);
-      mark2.destroy();
-    };
-  }, [awake.current, shape]);
-  (0, import_react11.useEffect)(() => {
-    ref.current?.__btLive?.update({ look: image ? void 0 : { shape: shapeId(look.shape), color: look.color }, def: image ? void 0 : shapeOf(look.shape), size, live, state, follow: gaze });
-  }, [look.color, size, live, state, gaze]);
-}
-var sameLook = (a, b2) => a === b2 || a?.shape === b2?.shape && a?.color === b2?.color && a?.image === b2?.image;
-var sameBotLook = (a, b2) => a === b2 || a?.id === b2?.id && a?.color === b2?.color && a?.avatar?.shape === b2?.avatar?.shape && a?.avatar?.color === b2?.avatar?.color && a?.avatar?.image === b2?.avatar?.image;
-var BotMark = memo(function BotMark2({ bot, look: given, size = 36, state = "idle", live = false, gaze = false, pokeable = false, label }) {
-  const look = given ?? lookOf(bot);
-  const ref = (0, import_react11.useRef)(null);
-  const maskId = (0, import_react11.useRef)("");
-  if (maskId.current === "") maskId.current = `bt-mark-${nextMarkSerial()}`;
-  const [broken, setBroken] = (0, import_react11.useState)("");
-  const image = look.image && look.image !== broken ? look.image : void 0;
-  const markState = MARK_STATES.includes(state) ? state : "idle";
-  useLive(ref, { look, image, size, state: markState, live, gaze, pokeable, seed: fnv1a(String(bot?.id ?? look.shape)) });
-  const common = {
-    ref,
-    className: "bt-mark",
-    "data-shape": image ? "image" : shapeId(look.shape),
-    "data-state": markState,
-    "data-live": live ? "" : void 0,
-    "data-poke": pokeable ? "" : void 0,
-    style: { width: size, height: size },
-    role: label ? "img" : void 0,
-    "aria-label": label,
-    "aria-hidden": label ? void 0 : true,
-    onClick: pokeable ? () => ref.current?.__btLive?.act((engine) => engine.poke()) : void 0
-  };
-  if (image) return (0, import_react11.createElement)("span", common, (0, import_react11.createElement)("img", { className: "bt-mark-img", src: image, alt: "", draggable: false, onError: () => setBroken(image) }));
-  const box = shapeOf(look.shape).size;
-  return (0, import_react11.createElement)("span", common, (0, import_react11.createElement)("svg", { viewBox: `0 0 ${box} ${box}`, dangerouslySetInnerHTML: { __html: characterMarkup(look.shape, look.color).replaceAll(MASK_ID, maskId.current) } }));
-}, (a, b2) => sameBotLook(a.bot, b2.bot) && sameLook(a.look, b2.look) && a.size === b2.size && a.state === b2.state && a.live === b2.live && a.gaze === b2.gaze && a.pokeable === b2.pokeable && a.label === b2.label, "BotMark");
-function StarIcon({ size = 8 }) {
-  return (0, import_react11.createElement)(
-    "svg",
-    { width: size, height: size, viewBox: "0 0 10 10", "aria-hidden": true },
-    (0, import_react11.createElement)("path", { d: "M5 .6l1.3 2.8 3 .3-2.3 2 .7 3L5 7.2 2.3 8.7l.7-3L.7 3.7l3-.3z", fill: "#fff" })
-  );
-}
-function AdminStar() {
-  return (0, import_react11.createElement)("span", { className: "bt-admin-star", role: "img", "aria-label": t("Admin") }, (0, import_react11.createElement)(StarIcon, { size: 7 }));
-}
-function MainStar() {
-  return (0, import_react11.createElement)(
-    "svg",
-    { viewBox: "0 0 20 20", "aria-hidden": true },
-    (0, import_react11.createElement)("path", { d: "M10 2.4l2.29 5.04 5.51.63-4.09 3.74 1.11 5.42L10 14.5l-4.82 2.73 1.11-5.42L2.2 8.07l5.51-.63z" })
-  );
-}
-var AFTER_WORK = /* @__PURE__ */ new Set(["idle", "replied"]);
-var NOT_WORK = /* @__PURE__ */ new Set(["alert", "failed"]);
-function useSettled(state, id) {
-  const after = AFTER_WORK.has(state);
-  const before = (0, import_react11.useRef)({ state, id });
-  const [settled, setSettled] = (0, import_react11.useState)(false);
-  (0, import_react11.useEffect)(() => {
-    const was = before.current;
-    before.current = { state, id };
-    if (was.id !== id || !after) {
-      setSettled(false);
-      return void 0;
-    }
-    if (AFTER_WORK.has(was.state) || NOT_WORK.has(was.state)) return void 0;
-    setSettled(true);
-    const timer2 = setTimeout(() => setSettled(false), 1800);
-    return () => clearTimeout(timer2);
-  }, [after, id]);
-  (0, import_react11.useEffect)(() => {
-    if (!after) before.current = { state, id };
-  });
-  return settled;
-}
-var BotAvatar = memo(function BotAvatar2({ bot, size, state = "idle", main, admin, badge = true, live = true, gaze = false, pokeable = false }) {
-  const settled = useSettled(state, bot?.id);
-  if (bot === void 0) return (0, import_react11.createElement)(BotMark, { size });
-  const badgeKind = avatarBadge(state, { main, admin, badge });
-  const keepsMain = main && badgeKind === "working";
-  return (0, import_react11.createElement)(
-    "span",
-    { className: "bt-mark", style: { width: size, height: size, "--bt-size": `${size}px` } },
-    (0, import_react11.createElement)(BotMark, { bot, size, state: settled ? "done" : state, live, gaze, pokeable }),
-    badgeKind === "working" ? (0, import_react11.createElement)("span", { className: `bt-badge bt-badge-working${keepsMain ? " bt-badge-working-kept" : ""}`, "aria-label": t("Working"), role: "img" }) : null,
-    badgeKind === "alert" ? (0, import_react11.createElement)("span", { className: "bt-badge bt-badge-alert", "aria-label": t("Waiting for your answer"), role: "img" }, "?") : null,
-    badgeKind === "admin" ? (0, import_react11.createElement)("span", { className: "bt-badge bt-badge-admin", "aria-label": t("Admin"), role: "img" }, (0, import_react11.createElement)(StarIcon)) : null,
-    keepsMain || badgeKind === "main" ? (0, import_react11.createElement)("span", { className: "bt-badge bt-badge-main", "aria-label": t("Main Bot"), role: "img" }, (0, import_react11.createElement)(MainStar)) : null
-  );
-}, (a, b2) => sameBotLook(a.bot, b2.bot) && a.size === b2.size && a.state === b2.state && a.main === b2.main && a.admin === b2.admin && a.badge === b2.badge && a.live === b2.live && a.gaze === b2.gaze && a.pokeable === b2.pokeable, "BotAvatar");
-function clusterSeats(count, frame3) {
-  if (count === 1) return [[0, 0, frame3]];
-  if (count === 2) return [[0, 0, frame3 * 2 / 3], [frame3 / 3, frame3 / 3, frame3 * 2 / 3]];
-  if (count === 3) {
-    const size = frame3 * 5 / 9;
-    const rest = frame3 - size;
-    return [[rest / 2, 0, size], [0, rest, size], [rest, rest, size]];
-  }
-  const half = frame3 / 2;
-  return [[0, 0, half], [half, 0, half], [0, half, half], [half, half, half]];
-}
-function sameRoomAvatar(a, b2) {
-  if (a.size !== b2.size || a.room?.id !== b2.room?.id || a.room?.avatar?.image !== b2.room?.avatar?.image) return false;
-  const am = a.room?.members ?? [];
-  const bm = b2.room?.members ?? [];
-  const aById = a.roster?.byId;
-  const bById = b2.roster?.byId;
-  let ai = 0;
-  let bi = 0;
-  let visible = 0;
-  for (; ; ) {
-    let aBot;
-    while (ai < am.length && !(aBot = aById?.[am[ai]])) ai += 1;
-    let bBot;
-    while (bi < bm.length && !(bBot = bById?.[bm[bi]])) bi += 1;
-    const aDone = ai >= am.length;
-    const bDone = bi >= bm.length;
-    if (aDone !== bDone) return false;
-    if (aDone) return true;
-    if (visible < 4 && !sameBotLook(aBot, bBot)) return false;
-    visible += 1;
-    ai += 1;
-    bi += 1;
-  }
-}
-var RoomAvatar = memo(function RoomAvatar2({ room: room2, roster, size = 36 }) {
-  const [broken, setBroken] = (0, import_react11.useState)("");
-  const image = room2.avatar?.image;
-  if (image && image !== broken) return (0, import_react11.createElement)(
-    "span",
-    { className: "bt-mark", style: { width: size, height: size }, "aria-hidden": true },
-    (0, import_react11.createElement)("img", { className: "bt-mark-img", src: image, alt: "", draggable: false, onError: () => setBroken(image) })
-  );
-  const members = room2.members.map((id) => roster.byId[id]).filter(Boolean);
-  const people = members.length === 1 ? [members[0], null] : members;
-  const seat = (bot, seatSize, key) => bot ? (0, import_react11.createElement)(BotMark, { key, bot, size: seatSize }) : (0, import_react11.createElement)("span", { key, className: "bt-cluster-you", style: { width: seatSize * 0.92, height: seatSize * 0.92, margin: seatSize * 0.04 } });
-  if (people.length === 0) return (0, import_react11.createElement)(BotMark, { size });
-  if (size <= 20 && people.length > 1) {
-    return (0, import_react11.createElement)(
-      "span",
-      { className: "bt-stack", style: { "--bt-stack-size": `${size}px` } },
-      people.slice(0, 3).map((bot, index) => seat(bot, size, bot?.id ?? `you-${index}`)),
-      people.length > 3 ? (0, import_react11.createElement)("span", { className: "bt-stack-more" }, `+${people.length - 3}`) : null
-    );
-  }
-  const seats = clusterSeats(Math.min(people.length, 4), size);
-  const overflow = people.length > 4 ? people.length - 3 : 0;
-  const gap = size / 14;
-  const rings = seats.map(([x, y, s]) => ({ cx: x + s / 2, cy: y + s / 2, r: s * 0.48 + gap }));
-  return (0, import_react11.createElement)(
-    "span",
-    { className: "bt-cluster", style: { width: size, height: size } },
-    seats.map(([x, y, s], index) => {
-      const holes2 = rings.slice(index + 1).filter((ring) => Math.hypot(ring.cx - x - s / 2, ring.cy - y - s / 2) < ring.r + s * 0.46).map((ring) => `radial-gradient(circle at ${ring.cx - x}px ${ring.cy - y}px,transparent ${ring.r}px,#000 ${ring.r + 0.5}px)`);
-      const style = { left: x, top: y, width: s, height: s };
-      if (holes2.length > 0) Object.assign(style, { WebkitMaskImage: holes2.join(","), maskImage: holes2.join(","), WebkitMaskComposite: "source-in", maskComposite: "intersect" });
-      if (overflow > 0 && index === 3) {
-        return (0, import_react11.createElement)("span", { key: "more", className: "bt-cluster-more", style: { ...style, width: s * 0.92, height: s * 0.92, margin: s * 0.04, fontSize: Math.max(8, Math.round(s * 0.36)) } }, `+${overflow}`);
-      }
-      const bot = people[index];
-      return (0, import_react11.createElement)("span", { key: bot?.id ?? "you", style }, seat(bot, s));
-    })
-  );
-}, sameRoomAvatar, "RoomAvatar");
 
 // src/client/dsh-primitives.js
 var import_dsh_client_ui_primitives = require("@deepseek-ai/dsh-client-ui-primitives");
@@ -41461,493 +44303,6 @@ function useDockHold(sessionId, kind, requestId, actions, inline) {
   };
 }
 
-// src/client/draft-keep.js
-var NO_FILES = [];
-var keptFiles = /* @__PURE__ */ new Map();
-var storageCache = /* @__PURE__ */ new WeakMap();
-var listeningStorage = false;
-var parseTexts = (raw) => {
-  try {
-    const value = JSON.parse(raw ?? "{}");
-    return value !== null && typeof value === "object" && !Array.isArray(value) ? value : {};
-  } catch {
-    return {};
-  }
-};
-var mergeIncoming = (entry, raw) => {
-  const incoming = parseTexts(raw);
-  if (entry.dirtyKeys.size === 0) {
-    entry.raw = raw;
-    entry.texts = incoming;
-    return;
-  }
-  const merged = { ...incoming };
-  for (const key of entry.dirtyKeys) {
-    if (Object.prototype.hasOwnProperty.call(entry.texts, key)) merged[key] = entry.texts[key];
-    else delete merged[key];
-  }
-  entry.raw = raw;
-  entry.texts = merged;
-};
-var watchStorage = () => {
-  if (listeningStorage || typeof window === "undefined" || typeof window.addEventListener !== "function") return;
-  listeningStorage = true;
-  window.addEventListener("storage", (event) => {
-    if (event.key !== null && event.key !== STORAGE.drafts) return;
-    const local = globalThis.localStorage;
-    if (!local) return;
-    const entry = storageCache.get(local);
-    if (entry !== void 0) mergeIncoming(entry, event.newValue ?? null);
-  });
-};
-var entryFor = (storage, { sync = false } = {}) => {
-  if (!storage || typeof storage !== "object") return { texts: {}, raw: null, dirtyKeys: /* @__PURE__ */ new Set(), failedKeys: /* @__PURE__ */ new Set(), timer: 0 };
-  if (storage === globalThis.localStorage) watchStorage();
-  let entry = storageCache.get(storage);
-  if (entry === void 0) {
-    let raw = null;
-    try {
-      raw = storage.getItem(STORAGE.drafts) ?? null;
-    } catch {
-    }
-    entry = { texts: parseTexts(raw), raw, dirtyKeys: /* @__PURE__ */ new Set(), failedKeys: /* @__PURE__ */ new Set(), timer: 0 };
-    storageCache.set(storage, entry);
-    return entry;
-  }
-  if (sync) {
-    let raw = null;
-    try {
-      raw = storage.getItem(STORAGE.drafts) ?? null;
-    } catch {
-    }
-    if (raw !== entry.raw) {
-      mergeIncoming(entry, raw);
-      entry.failedKeys.clear();
-    }
-  }
-  return entry;
-};
-var writeEntry = (storage, entry) => {
-  if (entry.timer && typeof clearTimeout === "function") {
-    clearTimeout(entry.timer);
-    entry.timer = 0;
-  }
-  if (entry.dirtyKeys.size === 0) return true;
-  if (storage && typeof storage.getItem === "function") {
-    try {
-      const latestRaw = storage.getItem(STORAGE.drafts) ?? null;
-      if (latestRaw !== entry.raw) mergeIncoming(entry, latestRaw);
-    } catch {
-    }
-  }
-  const raw = JSON.stringify(entry.texts);
-  let wrote = false;
-  try {
-    if (storage && typeof storage.setItem === "function") {
-      storage.setItem(STORAGE.drafts, raw);
-      wrote = true;
-    }
-  } catch {
-  }
-  if (wrote) {
-    entry.raw = raw;
-    entry.failedKeys.clear();
-  } else {
-    for (const key of entry.dirtyKeys) entry.failedKeys.add(key);
-    let actualRaw = null;
-    try {
-      actualRaw = storage?.getItem?.(STORAGE.drafts) ?? null;
-    } catch {
-    }
-    entry.raw = actualRaw;
-    entry.texts = parseTexts(actualRaw);
-  }
-  entry.dirtyKeys.clear();
-  return wrote;
-};
-var textEntry = (value) => value !== null && typeof value === "object" && typeof value.part === "string" && typeof value.text === "string";
-var normalizeDraftQuotes = (quotes) => {
-  if (!Array.isArray(quotes) || quotes.length === 0) return [];
-  const out = [];
-  for (const item of quotes) {
-    const quote = typeof item?.quote === "string" ? item.quote.trim() : "";
-    if (quote === "") continue;
-    const note = typeof item?.note === "string" ? item.note.trim() : "";
-    out.push({ quote, note });
-  }
-  return out;
-};
-var draftQuotesEqual = (a, b2) => {
-  if (a.length !== b2.length) return false;
-  for (let i = 0; i < a.length; i += 1) {
-    if (a[i].quote !== b2[i].quote || a[i].note !== b2[i].note) return false;
-  }
-  return true;
-};
-function flushDrafts(storage = globalThis.localStorage) {
-  if (!storage || typeof storage !== "object") return;
-  const entry = storageCache.get(storage);
-  if (entry === void 0) return;
-  if (entry.timer && typeof clearTimeout === "function") {
-    clearTimeout(entry.timer);
-    entry.timer = 0;
-  }
-  if (entry.dirtyKeys.size > 0) writeEntry(storage, entry);
-}
-function readDraftText(chatId, storage = globalThis.localStorage) {
-  if (typeof chatId !== "string" || chatId === "") return "";
-  const entry = entryFor(storage, { sync: true }).texts[chatId];
-  return textEntry(entry) ? entry.text : "";
-}
-function readDraftQuotes(chatId, storage = globalThis.localStorage) {
-  if (typeof chatId !== "string" || chatId === "") return [];
-  const entry = entryFor(storage, { sync: true }).texts[chatId];
-  return textEntry(entry) ? normalizeDraftQuotes(entry.quotes) : [];
-}
-function chatOfSession(roster, sessionId) {
-  if (typeof sessionId !== "string" || sessionId === "") return void 0;
-  const bots = Object.values(roster?.byId ?? {});
-  const rooms = Object.values(roster?.roomsById ?? {});
-  const bot = roster?.byId?.[sessionId] ?? bots.find((item) => currentPart(item) === sessionId || item.parts?.includes(sessionId));
-  if (bot !== void 0) return { id: bot.id, part: currentPart(bot) };
-  const room2 = roster?.roomsById?.[sessionId] ?? rooms.find((item) => (item.sessionId ?? item.id) === sessionId || item.ownParts?.includes(sessionId));
-  if (room2 !== void 0) return { id: room2.id, part: room2.sessionId ?? room2.id };
-  if (roster?.agentOf?.[sessionId] !== void 0 || roster?.agents?.some?.((agent) => agent?.sessions?.includes?.(sessionId))) {
-    return { id: sessionId, part: sessionId };
-  }
-  return void 0;
-}
-function keepDraftFiles({ chatId, part, files }) {
-  if (files.length === 0) keptFiles.delete(chatId);
-  else keptFiles.set(chatId, { part, files: [...files] });
-}
-function hasKeptDraftFiles() {
-  for (const entry of keptFiles.values()) {
-    if (Array.isArray(entry?.files) && entry.files.length > 0) return true;
-  }
-  return false;
-}
-function keepDraftText({ chatId, part, text }, storage = globalThis.localStorage) {
-  const entry = entryFor(storage, { sync: true });
-  const texts2 = entry.texts;
-  const before = texts2[chatId];
-  const existingQuotes = textEntry(before) ? normalizeDraftQuotes(before.quotes) : [];
-  let changed = false;
-  if (text === "" && existingQuotes.length === 0) {
-    if (before !== void 0) {
-      delete texts2[chatId];
-      changed = true;
-    }
-  } else if (before?.part !== part || before?.text !== text) {
-    texts2[chatId] = existingQuotes.length > 0 ? { part, text, quotes: existingQuotes } : { part, text };
-    changed = true;
-  }
-  if (changed) {
-    entry.dirtyKeys.add(chatId);
-    writeEntry(storage, entry);
-  }
-}
-function keepDraft({ chatId, part, text, files, quotes }, storage = globalThis.localStorage, { deferMs = 0 } = {}) {
-  keepDraftFiles({ chatId, part, files });
-  const entry = entryFor(storage);
-  const texts2 = entry.texts;
-  const before = texts2[chatId];
-  const prevQuotes = textEntry(before) ? normalizeDraftQuotes(before.quotes) : [];
-  const nextQuotes = quotes === void 0 ? prevQuotes : normalizeDraftQuotes(quotes);
-  let changed = false;
-  if (text === "" && nextQuotes.length === 0) {
-    if (before !== void 0) {
-      delete texts2[chatId];
-      changed = true;
-    }
-  } else if (before?.part !== part || before?.text !== text || !draftQuotesEqual(prevQuotes, nextQuotes)) {
-    texts2[chatId] = nextQuotes.length > 0 ? { part, text, quotes: nextQuotes } : { part, text };
-    changed = true;
-  }
-  if (!changed) {
-    if (deferMs <= 0 && entry.dirtyKeys.size > 0) return writeEntry(storage, entry);
-    return !entry.failedKeys.has(chatId) && Boolean(storage && typeof storage.setItem === "function");
-  }
-  entry.dirtyKeys.add(chatId);
-  if (deferMs > 0 && typeof setTimeout === "function" && typeof clearTimeout === "function") {
-    if (entry.timer) clearTimeout(entry.timer);
-    entry.timer = setTimeout(() => {
-      entry.timer = 0;
-      if (entry.dirtyKeys.size > 0) writeEntry(storage, entry);
-    }, deferMs);
-    return true;
-  }
-  return writeEntry(storage, entry);
-}
-function dropPartDraft({ chatId, part }, storage = globalThis.localStorage) {
-  if (keptFiles.get(chatId)?.part === part) keptFiles.delete(chatId);
-  const entry = entryFor(storage, { sync: true });
-  if (entry.texts[chatId]?.part !== part) return;
-  delete entry.texts[chatId];
-  entry.dirtyKeys.add(chatId);
-  writeEntry(storage, entry);
-}
-function hasLivePartDraft({ chatId, part }, storage = globalThis.localStorage) {
-  const entry = entryFor(storage, { sync: true }).texts[chatId];
-  return textEntry(entry) && entry.part === part && (entry.text !== "" || normalizeDraftQuotes(entry.quotes).length > 0);
-}
-function hasOtherTabPartDraft({ chatId, part, text }, storage = globalThis.localStorage) {
-  const entry = entryFor(storage, { sync: true }).texts[chatId];
-  return textEntry(entry) && entry.part === part && entry.text !== "" && entry.text !== text;
-}
-var contentText2 = (content) => Array.isArray(content) ? content.filter((block) => block?.type === "text" && typeof block.text === "string").map((block) => block.text).join("") : "";
-var isQuoteLine = (line) => line.startsWith(">");
-function normalizeQuoteText(text) {
-  const normalized2 = text.replace(/\r\n?/gu, "\n").trim();
-  if (!normalized2.includes(">")) return normalized2;
-  const lines = normalized2.split("\n");
-  const out = [];
-  let prevKind = null;
-  let pendingBlanks = [];
-  for (const line of lines) {
-    if (line.trim() === "") {
-      pendingBlanks.push(line);
-      continue;
-    }
-    const kind = isQuoteLine(line) ? "quote" : "text";
-    if (prevKind !== null) {
-      if (prevKind === "quote" && kind === "quote") {
-        out.push("\n");
-      } else if (prevKind === "quote" || kind === "quote") {
-        if (prevKind === "text") out[out.length - 1] = out[out.length - 1].trimEnd();
-        out.push("\n\n");
-      } else {
-        for (const blank3 of pendingBlanks) out.push("\n", blank3);
-        out.push("\n");
-      }
-    }
-    out.push(prevKind === "quote" && kind === "text" ? line.trimStart() : line);
-    prevKind = kind;
-    pendingBlanks = [];
-  }
-  return out.join("");
-}
-function quoteBoundarySegments(text) {
-  const lines = text.replace(/\r\n?/gu, "\n").trim().split("\n");
-  const segments = [];
-  let current2 = [];
-  let currentKind = null;
-  let pendingBlanks = [];
-  const flush = () => {
-    if (current2.length === 0) return;
-    segments.push({ kind: currentKind, text: current2.join("\n") });
-    current2 = [];
-  };
-  for (const line of lines) {
-    if (line.trim() === "") {
-      pendingBlanks.push(line);
-      continue;
-    }
-    const kind = isQuoteLine(line) ? "quote" : "text";
-    if (currentKind === null) {
-      currentKind = kind;
-      current2.push(line);
-    } else if (kind !== currentKind || kind === "quote" && pendingBlanks.length > 0) {
-      flush();
-      currentKind = kind;
-      current2.push(line);
-    } else {
-      if (pendingBlanks.length > 0) current2.push(...pendingBlanks);
-      current2.push(line);
-    }
-    pendingBlanks = [];
-  }
-  flush();
-  return segments;
-}
-function matchesAdmittedText(draft, candidate) {
-  if (typeof draft !== "string" || typeof candidate !== "string") return false;
-  const wanted = normalizeQuoteText(draft);
-  if (wanted === "") return false;
-  const actual = normalizeQuoteText(candidate);
-  if (actual === wanted) return true;
-  if (!actual.includes(">") || !draft.includes(">")) return false;
-  const segments = quoteBoundarySegments(candidate);
-  if (segments.length < 2 || !segments.some((seg) => seg.kind === "quote")) return false;
-  const rawDraft = draft.replace(/\r\n?/gu, "\n").trim();
-  let pos = 0;
-  for (let i = 0; i < segments.length; i += 1) {
-    if (i > 0) {
-      while (pos < rawDraft.length && /\s/u.test(rawDraft[pos])) pos += 1;
-    }
-    const seg = segments[i].text;
-    if (!rawDraft.startsWith(seg, pos)) return false;
-    pos += seg.length;
-  }
-  return pos === rawDraft.length;
-}
-var nodeSeq = (node) => typeof node?.data?.seq === "number" ? node.data.seq : typeof node?.anchorSeq === "number" ? node.anchorSeq : 0;
-function chatUserNodes(chat) {
-  if (chat?.nodes === void 0) return [];
-  const out = [];
-  if (typeof chat.nodes.values === "function") {
-    for (const node of chat.nodes.values()) {
-      if (node?.kind === "user" || node?.kind === "steering") out.push(node);
-    }
-    return out;
-  }
-  if (Array.isArray(chat.order) && typeof chat.nodes.get === "function") {
-    for (const key of chat.order) {
-      const node = chat.nodes.get(key);
-      if (node?.kind === "user" || node?.kind === "steering") out.push(node);
-    }
-    return out;
-  }
-  return out;
-}
-function maxUserSeqOf(chat) {
-  if (chat?.nodes === void 0) return 0;
-  if (Array.isArray(chat.order) && typeof chat.nodes.get === "function") {
-    for (let i = chat.order.length - 1; i >= 0; i -= 1) {
-      const node = chat.nodes.get(chat.order[i]);
-      if (node?.kind !== "user" && node?.kind !== "steering") continue;
-      const seq = nodeSeq(node);
-      if (seq > 0) return seq;
-    }
-    return 0;
-  }
-  let max = 0;
-  for (const node of chatUserNodes(chat)) {
-    const seq = nodeSeq(node);
-    if (seq > max) max = seq;
-  }
-  return max;
-}
-function captureAdmissionBaseline({ chat, maxUserSeq, pendingSubmissions, queue: queue2, nextStep } = {}) {
-  const pendingIds = /* @__PURE__ */ new Set();
-  for (const item of pendingSubmissions ?? []) {
-    if (typeof item?.requestId === "string") pendingIds.add(item.requestId);
-  }
-  const queueIds = /* @__PURE__ */ new Set();
-  const queueTexts = [];
-  for (const list of [queue2, nextStep]) {
-    for (const item of list ?? []) {
-      const id = typeof item?.id === "string" ? item.id : void 0;
-      const rpcId = typeof item?.source?.rpcId === "string" ? item.source.rpcId : void 0;
-      if (id !== void 0) queueIds.add(id);
-      if (rpcId !== void 0) pendingIds.add(rpcId);
-      if (item?.source?.kind === void 0 || item.source.kind === "user") {
-        const text = contentText2(item?.content);
-        if (text !== "") queueTexts.push({ id, rpcId, text });
-      }
-    }
-  }
-  return {
-    maxUserSeq: typeof maxUserSeq === "number" ? maxUserSeq : maxUserSeqOf(chat),
-    pendingIds,
-    queueIds,
-    queueTexts
-  };
-}
-function isSentAdmitted(watch2, { chat, pendingSubmissions, queue: queue2, nextStep } = {}) {
-  if (watch2 === void 0 || watch2.text === "") return false;
-  if (watch2.admitted === true) return true;
-  if (watch2.text.trim() === "") return false;
-  const baseline = watch2.baseline;
-  for (const sub2 of pendingSubmissions ?? []) {
-    if (typeof sub2?.requestId === "string" && baseline?.pendingIds?.has(sub2.requestId)) continue;
-    if (matchesAdmittedText(watch2.text, sub2?.text)) return true;
-  }
-  const liveQueueIds = /* @__PURE__ */ new Set();
-  for (const list of [queue2, nextStep]) {
-    for (const item of list ?? []) {
-      if (typeof item?.id === "string") liveQueueIds.add(item.id);
-      if (typeof item?.id === "string" && baseline?.queueIds?.has(item.id)) continue;
-      if (typeof item?.source?.rpcId === "string" && baseline?.pendingIds?.has(item.source.rpcId)) continue;
-      if (item?.source?.kind !== void 0 && item.source.kind !== "user") continue;
-      if (matchesAdmittedText(watch2.text, contentText2(item?.content))) return true;
-    }
-  }
-  const minSeq = baseline?.maxUserSeq ?? 0;
-  const seenBaselineQueueIds = /* @__PURE__ */ new Set();
-  const seenBaselineRpcIds = /* @__PURE__ */ new Set();
-  let unidentifiedMatches = 0;
-  for (const node of chatUserNodes(chat)) {
-    if (nodeSeq(node) <= minSeq) continue;
-    if (node?.data?.source?.kind !== void 0 && node.data.source.kind !== "user") continue;
-    const msgId = typeof node?.data?.messageId === "string" ? node.data.messageId : void 0;
-    const rpcId = typeof node?.data?.source?.rpcId === "string" ? node.data.source.rpcId : void 0;
-    if (msgId !== void 0 && baseline?.queueIds?.has(msgId)) {
-      seenBaselineQueueIds.add(msgId);
-      continue;
-    }
-    if (rpcId !== void 0 && baseline?.pendingIds?.has(rpcId)) {
-      seenBaselineRpcIds.add(rpcId);
-      continue;
-    }
-    if (!matchesAdmittedText(watch2.text, contentText2(node?.data?.content))) continue;
-    if (msgId !== void 0 || rpcId !== void 0) return true;
-    unidentifiedMatches += 1;
-  }
-  if (unidentifiedMatches > 0) {
-    let drainedBaselineQueued = 0;
-    for (const item of baseline?.queueTexts ?? []) {
-      if (item.id !== void 0 && (liveQueueIds.has(item.id) || seenBaselineQueueIds.has(item.id))) continue;
-      if (item.rpcId !== void 0 && seenBaselineRpcIds.has(item.rpcId)) continue;
-      if (matchesAdmittedText(watch2.text, item.text)) drainedBaselineQueued += 1;
-    }
-    if (unidentifiedMatches > drainedBaselineQueued) return true;
-  }
-  return false;
-}
-var sentTexts = /* @__PURE__ */ new Map();
-var MAX_SENT_DRAFTS = 256;
-var sentKey = (chatId, sessionId) => `${chatId}:${sessionId ?? ""}`;
-function keepSentDraft({ chatId, sessionId, text, baseline }) {
-  const key = sentKey(chatId, sessionId);
-  if (text === "") sentTexts.delete(key);
-  else lruSet(sentTexts, key, { text, baseline, admitted: false }, MAX_SENT_DRAFTS);
-}
-function peekSentDraft({ chatId, sessionId }) {
-  return lruGet(sentTexts, sentKey(chatId, sessionId));
-}
-function markSentAdmitted({ chatId, sessionId }) {
-  const entry = lruGet(sentTexts, sentKey(chatId, sessionId));
-  if (entry !== void 0) entry.admitted = true;
-}
-function takeSentDraft({ chatId, sessionId }) {
-  const key = sentKey(chatId, sessionId);
-  const entry = sentTexts.get(key);
-  sentTexts.delete(key);
-  return entry;
-}
-function dropSentDraft({ chatId, sessionId }) {
-  sentTexts.delete(sentKey(chatId, sessionId));
-}
-function takeDraft({ chatId, part, text, attached }, storage = globalThis.localStorage) {
-  const kept = keptFiles.get(chatId);
-  const files = attached === 0 && kept !== void 0 ? kept.files : NO_FILES;
-  const entry = entryFor(storage, { sync: true }).texts[chatId];
-  const carried = textEntry(entry) && entry.part !== part && text.trim() === "" ? entry.text : "";
-  return { text: carried, files, from: files.length > 0 ? kept.part : carried === "" ? void 0 : entry.part };
-}
-function pruneDrafts(gone, storage = globalThis.localStorage) {
-  if (gone.length === 0) return;
-  for (const chatId of gone) {
-    keptFiles.delete(chatId);
-    const prefix = `${chatId}:`;
-    for (const key of sentTexts.keys()) if (key.startsWith(prefix)) sentTexts.delete(key);
-  }
-  const entry = entryFor(storage, { sync: true });
-  const texts2 = entry.texts;
-  const listed = gone.filter((chatId) => texts2[chatId] !== void 0);
-  if (listed.length === 0) return;
-  for (const chatId of listed) {
-    delete texts2[chatId];
-    entry.dirtyKeys.add(chatId);
-  }
-  writeEntry(storage, entry);
-}
-function forgetKeptFiles() {
-  keptFiles.clear();
-  sentTexts.clear();
-}
-
 // src/client/question-draft.js
 var SEPARATOR = "\n\n";
 var normalizePieces = (value) => {
@@ -45913,7 +48268,7 @@ function contentParts(content) {
   }
   return { text: texts2.join("\n"), attachments, rest };
 }
-function hostContent(content, { referenceLabels, skillNames } = {}) {
+function hostContent(content, { referenceLabels, skillNames, time } = {}) {
   const texts2 = [];
   const attachments = [];
   const extraBlocks = [];
@@ -45927,7 +48282,11 @@ function hostContent(content, { referenceLabels, skillNames } = {}) {
     text: texts2.join(""),
     attachments,
     extraBlocks,
-    facts: { ...referenceLabels === void 0 ? {} : { sessionLabels: referenceLabels }, ...skillNames === void 0 ? {} : { skillNames } }
+    facts: {
+      ...referenceLabels === void 0 ? {} : { sessionLabels: referenceLabels },
+      ...skillNames === void 0 ? {} : { skillNames },
+      ...time === void 0 ? {} : { botMentionTime: time }
+    }
   };
 }
 function mentionableBots(roster, sessionId) {
@@ -45989,8 +48348,24 @@ function CopyButton({ text }) {
   return (0, import_react37.createElement)("button", { type: "button", className: "bt-tool", "aria-label": copied ? t("Copied") : t("Copy"), title: copied ? t("Copied") : t("Copy"), onClick: copy2 }, copied ? (0, import_react37.createElement)(CheckIcon) : (0, import_react37.createElement)(CopyIcon));
 }
 var clock3 = (time) => typeof time === "number" ? new Date(time).toLocaleTimeString(dateLocale(), { hour: "numeric", minute: "2-digit" }) : void 0;
-var viaOf2 = (source) => typeof source?.rpcId === "string" && source.rpcId.startsWith("im:") ? source.rpcId.split(":")[1] : void 0;
-var ViaTag = ({ via }) => (0, import_react37.createElement)("span", { className: "bt-uvia" }, t("via {platform}", { platform: t(imPlatform(via)?.name ?? via) }));
+var viaOf2 = (source, roster) => {
+  const rpcId = source?.rpcId;
+  if (typeof rpcId !== "string") return void 0;
+  if (rpcId.startsWith("im:")) return rpcId.split(":")[1];
+  if (rpcId.startsWith("api:")) {
+    const keyId = rpcId.split(":")[1];
+    const tokenName = roster?.api?.tokens?.find((item) => item.keyId === keyId)?.name;
+    return tokenName ? `api:${tokenName}` : "api";
+  }
+  return void 0;
+};
+var ViaTag = ({ via }) => {
+  if (via === "api") return (0, import_react37.createElement)("span", { className: "bt-uvia" }, t("via {platform}", { platform: "API" }));
+  if (typeof via === "string" && via.startsWith("api:")) {
+    return (0, import_react37.createElement)("span", { className: "bt-uvia" }, t("via API · {name}", { name: via.slice(4) }));
+  }
+  return (0, import_react37.createElement)("span", { className: "bt-uvia" }, t("via {platform}", { platform: t(imPlatform(via)?.name ?? via) }));
+};
 function ProjectedContent({ data, text, shown, folded, control, quote, roster, sessionId, actions, renderMessageImages, openFile, openSkill, onClick }) {
   const { attachments, rest } = contentParts(data.content);
   const referenceLabels = data.referenceLabels ?? [];
@@ -46032,6 +48407,112 @@ function HostContent({ data, prepared, shown, folded, control, quote, roster, lo
     referenceLabels.length > 0 ? (0, import_react37.createElement)("div", { className: "bt-urefs" }, t("Referenced {labels}", { labels: referenceLabels.join(t(", ")) })) : null
   );
 }
+var MAX_EARLIER_IMAGES = 64;
+var earlierImageCache = /* @__PURE__ */ new Map();
+var earlierImageInflight = /* @__PURE__ */ new Map();
+function loadEarlierImage(sessionId, attachmentId, preview = true) {
+  const key = `${sessionId}:${attachmentId}:${preview ? "p" : "f"}`;
+  if (preview) {
+    const cached = earlierImageCache.get(key);
+    if (cached !== void 0) return Promise.resolve(cached);
+    const inflight = earlierImageInflight.get(key);
+    if (inflight !== void 0) return inflight;
+  }
+  const promise = Promise.resolve(call("image", { sessionId, attachmentId, preview })).then((res) => {
+    if (!res?.mime || !res?.data) return null;
+    const url = `data:${res.mime};base64,${res.data}`;
+    if (preview) {
+      earlierImageCache.set(key, url);
+      if (earlierImageCache.size > MAX_EARLIER_IMAGES) earlierImageCache.delete(earlierImageCache.keys().next().value);
+    }
+    return url;
+  }).catch(() => null).finally(() => {
+    if (preview) earlierImageInflight.delete(key);
+  });
+  if (preview) earlierImageInflight.set(key, promise);
+  return promise;
+}
+function EarlierUserImage({ sessionId, attachment }) {
+  const name = attachment?.name || t("Image");
+  const attachmentId = attachment?.attachmentId;
+  const [src, setSrc] = (0, import_react37.useState)(null);
+  (0, import_react37.useEffect)(() => {
+    if (!sessionId || !attachmentId) return void 0;
+    let alive = true;
+    void loadEarlierImage(sessionId, attachmentId, true).then((url) => {
+      if (alive && url) setSrc(url);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [sessionId, attachmentId]);
+  return src ? (0, import_react37.createElement)("img", { className: "bt-uimg", src, alt: name, loading: "lazy" }) : (0, import_react37.createElement)(
+    "span",
+    { className: "bt-ufile", title: name },
+    (0, import_react37.createElement)("span", { className: "bt-ufile-icon bt-pfile-ico", "aria-hidden": true }, (0, import_react37.createElement)(ImageIcon)),
+    (0, import_react37.createElement)("span", { className: "bt-ufile-text" }, (0, import_react37.createElement)("span", { className: "bt-ufile-name" }, name))
+  );
+}
+function EarlierUserAttachments({ row, sessionId }) {
+  const imageRefs = Array.isArray(row?.imageRefs) ? row.imageRefs : [];
+  const fileRefs = Array.isArray(row?.fileRefs) ? row.fileRefs : [];
+  if (imageRefs.length === 0 && fileRefs.length === 0) return null;
+  const ownerSessionId = row?.sessionId ?? sessionId;
+  return (0, import_react37.createElement)(
+    "div",
+    { className: "bt-uattach" },
+    imageRefs.map((ref, index) => (0, import_react37.createElement)(EarlierUserImage, {
+      key: ref?.attachmentId ?? `img:${index}`,
+      sessionId: ownerSessionId,
+      attachment: ref
+    })),
+    fileRefs.map((file, index) => {
+      const name = file?.name || t("File");
+      const meta = [import_dsh_client_ui_primitives.fileExtension?.(name)?.toUpperCase().slice(0, 8), import_dsh_client_ui_primitives.fileSizeText?.(file?.bytes)].filter(Boolean).join(" · ");
+      return (0, import_react37.createElement)(
+        "span",
+        { key: file?.attachmentId ?? `file:${name}:${index}`, className: "bt-ufile", title: name },
+        import_dsh_client_ui_primitives.FileTypeIcon ? (0, import_react37.createElement)(import_dsh_client_ui_primitives.FileTypeIcon, { path: name, className: "bt-ufile-icon" }) : (0, import_react37.createElement)("span", { className: "bt-ufile-icon bt-pfile-ico", "aria-hidden": true }, (0, import_react37.createElement)(FileIcon)),
+        (0, import_react37.createElement)(
+          "span",
+          { className: "bt-ufile-text" },
+          (0, import_react37.createElement)("span", { className: "bt-ufile-name" }, name),
+          meta ? (0, import_react37.createElement)("span", { className: "bt-ufile-meta" }, meta) : null
+        )
+      );
+    })
+  );
+}
+function PresentedFiles({ files, openFile, actions }) {
+  if (!Array.isArray(files) || files.length === 0) return null;
+  return (0, import_react37.createElement)("div", { className: "bt-pfiles" }, files.map((file) => {
+    const name = file.name || presentedFileName(file.path);
+    const meta = file.description ?? import_dsh_client_ui_primitives.fileExtension?.(name)?.toUpperCase().slice(0, 8);
+    const open = () => {
+      const target = file.sessionId ? { path: file.path, sessionId: file.sessionId } : file.path;
+      const attempt = typeof openFile === "function" ? Promise.resolve().then(() => openFile(file.path)) : typeof actions?.openFile === "function" ? Promise.resolve().then(() => actions.openFile(target)) : Promise.resolve();
+      void attempt.catch(() => actions?.notice?.(t("Could not save this file")));
+    };
+    return (0, import_react37.createElement)(
+      "button",
+      {
+        key: file.path,
+        type: "button",
+        className: "bt-ufile bt-pfile",
+        title: file.path,
+        "aria-label": t("Open {name}", { name }),
+        onClick: open
+      },
+      import_dsh_client_ui_primitives.FileTypeIcon ? (0, import_react37.createElement)(import_dsh_client_ui_primitives.FileTypeIcon, { path: name, className: "bt-ufile-icon" }) : (0, import_react37.createElement)("span", { className: "bt-ufile-icon bt-pfile-ico", "aria-hidden": true }, (0, import_react37.createElement)(FileIcon)),
+      (0, import_react37.createElement)(
+        "span",
+        { className: "bt-ufile-text" },
+        (0, import_react37.createElement)("span", { className: "bt-ufile-name" }, name),
+        meta ? (0, import_react37.createElement)("span", { className: "bt-ufile-meta" }, meta) : null
+      )
+    );
+  }));
+}
 function UserMessageCell({ node, sessionId, useRoster, actions, renderMessageImages, openFile, openSkill, loadImage: loadImage2, renderFactorySlot }) {
   const roster = useRoster((value) => value);
   const data = node.data ?? {};
@@ -46039,7 +48520,10 @@ function UserMessageCell({ node, sessionId, useRoster, actions, renderMessageIma
   const text = prepared?.text ?? contentParts(data.content).text;
   const steering = node.kind === "steering";
   const sentAt = Number.isFinite(data.time) ? messageClock(data.time) : void 0;
-  const via = viaOf2(data.source) ?? roster.imVia?.[sessionId]?.[data.seq];
+  const via = useRoster((value) => {
+    const apiName = value.apiVia?.[sessionId]?.[data.seq];
+    return (apiName ? `api:${apiName}` : void 0) ?? viaOf2(data.source, value) ?? value.imVia?.[sessionId]?.[data.seq];
+  });
   const quoted2 = splitQuote(text);
   const words = quoted2 ? quoted2.body : text;
   const { shown, folded, control } = useFold(words, { markdown: false });
@@ -46110,12 +48594,267 @@ var USER_MESSAGE_CSS = `
 .bt-umsg:hover .bt-utools,.bt-umsg:focus-within .bt-utools{opacity:1;visibility:visible}
 `;
 
+// src/client/reaction-key.js
+function assistantStepContextKey(turn, step) {
+  if (!Number.isInteger(turn) || !Number.isInteger(step)) return void 0;
+  const kind = "assistant-step";
+  return `${kind.length}:${kind}${turn}:${step}`;
+}
+function laterPartIdsOf(roster, partSessionId, activeSessionId, { room: room2 = false } = {}) {
+  if (typeof partSessionId !== "string" || partSessionId === "") return [];
+  const entry = room2 ? roster?.roomsById?.[partSessionId] ?? roster?.roomsById?.[activeSessionId] : roster?.byId?.[partSessionId] ?? roster?.byId?.[activeSessionId];
+  const raw = room2 ? [...entry?.ownParts ?? [], entry?.sessionId, activeSessionId] : [...entry?.parts ?? [], entry?.sessionId, activeSessionId];
+  const chain = [];
+  for (const id of raw) {
+    if (typeof id === "string" && id !== "" && !chain.includes(id)) chain.push(id);
+  }
+  const idx = chain.indexOf(partSessionId);
+  if (idx >= 0) return chain.slice(idx + 1);
+  return typeof activeSessionId === "string" && activeSessionId !== "" && activeSessionId !== partSessionId ? [activeSessionId] : [];
+}
+var NON_NEG_INT_KEY = /^(?:0|[1-9]\d*)$/;
+function uniqueKeys(canonical, candidates) {
+  const legacy = [];
+  for (const candidate of candidates) {
+    if (typeof candidate !== "string" || candidate === "" || candidate === canonical || legacy.includes(candidate)) continue;
+    legacy.push(candidate);
+  }
+  return legacy.length > 0 ? legacy : void 0;
+}
+function isSplitLegacyEntry(entry) {
+  return Boolean(
+    entry && typeof entry === "object" && typeof entry.key === "string" && entry.key !== "" && Number.isInteger(entry.offset) && entry.offset >= 0 && Number.isInteger(entry.count) && entry.count >= 0 && Array.isArray(entry.targets) && entry.targets.length > 0
+  );
+}
+function splitOwnerFor(targets, idx) {
+  return targets.find(
+    (target) => target?.key && Number.isInteger(target.offset) && target.offset >= 0 && Number.isInteger(target.count) && target.count > 0 && idx >= target.offset && idx < target.offset + target.count
+  );
+}
+function botTimeLegacyKeys({ partSessionId, sessionId, roster, time } = {}) {
+  const owner = typeof partSessionId === "string" && partSessionId !== "" ? partSessionId : typeof sessionId === "string" && sessionId !== "" ? sessionId : void 0;
+  if (owner === void 0 || !Number.isFinite(time)) return [];
+  const out = [`${owner}:${time}`];
+  for (const laterId of laterPartIdsOf(roster, owner, sessionId, { room: false })) {
+    const candidate = `${laterId}:${time}`;
+    if (!out.includes(candidate)) out.push(candidate);
+  }
+  return out;
+}
+function botReactionIdentity({ partSessionId, sessionId, roster, seq, turn, step, time, nodeKey, legacyRun } = {}) {
+  const owner = typeof partSessionId === "string" && partSessionId !== "" ? partSessionId : typeof sessionId === "string" && sessionId !== "" ? sessionId : void 0;
+  if (owner === void 0) return null;
+  const hasSeq = Number.isInteger(seq);
+  const hasTurn = Number.isInteger(turn);
+  const hasTime = Number.isFinite(time);
+  const key = hasSeq ? `${owner}:msg:${seq}` : hasTime ? `${owner}:${time}` : typeof nodeKey === "string" && nodeKey !== "" ? `${owner}:${turn ?? ""}:${nodeKey}` : void 0;
+  if (key === void 0) return null;
+  const hasSplitRun = Boolean(
+    legacyRun && Number.isFinite(legacyRun.time) && Number.isInteger(legacyRun.offset) && legacyRun.offset >= 0 && Number.isInteger(legacyRun.count) && legacyRun.count >= 0 && Array.isArray(legacyRun.segments) && legacyRun.segments.length > 1
+  );
+  const sharedTimeKeys = hasSplitRun ? botTimeLegacyKeys({ partSessionId: owner, sessionId, roster, time: legacyRun.time }) : [];
+  const sharedTimeKeySet = new Set(sharedTimeKeys);
+  const candidates = [];
+  if (hasSeq && hasTurn) candidates.push(`${owner}:${turn}:${seq}`);
+  if (typeof nodeKey === "string" && nodeKey !== "" && turn !== void 0) {
+    candidates.push(`${owner}:${turn}:${nodeKey}`);
+  }
+  const derivedStepKey = assistantStepContextKey(turn, step);
+  if (derivedStepKey !== void 0) {
+    candidates.push(`${owner}:${turn}:${derivedStepKey}`);
+  }
+  if (hasTime) {
+    for (const candidate of botTimeLegacyKeys({ partSessionId: owner, sessionId, roster, time })) {
+      if (!sharedTimeKeySet.has(candidate)) candidates.push(candidate);
+    }
+  }
+  const plainLegacy = uniqueKeys(key, candidates) ?? [];
+  let splitLegacy = [];
+  if (hasSplitRun) {
+    const targets = [];
+    for (const seg of legacyRun.segments) {
+      if (!seg || !Number.isInteger(seg.offset) || seg.offset < 0 || !Number.isInteger(seg.count) || seg.count <= 0) continue;
+      const targetKey = Number.isInteger(seg.seq) ? `${owner}:msg:${seg.seq}` : Number.isFinite(seg.time) ? `${owner}:${seg.time}` : void 0;
+      if (targetKey !== void 0) targets.push({ key: targetKey, offset: seg.offset, count: seg.count });
+    }
+    if (targets.length > 0) {
+      splitLegacy = sharedTimeKeys.filter((sharedKey) => sharedKey && sharedKey !== key && !plainLegacy.includes(sharedKey)).map((sharedKey) => ({
+        key: sharedKey,
+        offset: legacyRun.offset,
+        count: legacyRun.count,
+        targets
+      }));
+    }
+  }
+  const legacy = [...plainLegacy, ...splitLegacy];
+  return { key, legacy: legacy.length > 0 ? legacy : void 0 };
+}
+function postReactionIdentity({ partSessionId, sessionId, roster, seq, callId, index, messageId, time, claimedKeys } = {}) {
+  const owner = typeof partSessionId === "string" && partSessionId !== "" ? partSessionId : typeof sessionId === "string" && sessionId !== "" ? sessionId : void 0;
+  if (owner === void 0) return null;
+  const hasMessageId2 = typeof messageId === "string" && messageId !== "";
+  const hasCall = typeof callId === "string" && callId !== "" && Number.isInteger(index);
+  const hasSeq = seq !== void 0 && seq !== null && seq !== "";
+  const hasTime = Number.isFinite(time);
+  const key = hasMessageId2 ? `${owner}:post:${messageId}` : hasCall ? `${owner}:post:${callId}:${index}` : hasSeq ? `${owner}:post:${seq}` : hasTime ? `${owner}:post:${time}` : void 0;
+  if (key === void 0) return null;
+  const candidates = [];
+  if (hasCall) {
+    candidates.push(`${owner}:${callId}:${index}`);
+    candidates.push(`${owner}:post:${callId}:${index}`);
+  }
+  if (hasSeq) candidates.push(`${owner}:post:${seq}`);
+  if (hasTime) candidates.push(`${owner}:post:${time}`);
+  for (const laterId of laterPartIdsOf(roster, owner, sessionId, { room: true })) {
+    if (hasCall) candidates.push(`${laterId}:post:${callId}:${index}`);
+    if (hasSeq) {
+      const candidate = `${laterId}:post:${seq}`;
+      if (!claimedKeys?.has(candidate)) candidates.push(candidate);
+    }
+    if (hasTime) {
+      const candidate = `${laterId}:post:${time}`;
+      if (!claimedKeys?.has(candidate)) candidates.push(candidate);
+    }
+  }
+  return { key, legacy: uniqueKeys(key, candidates) };
+}
+function cloneReactionEntry(entry) {
+  const out = {};
+  if (!entry || typeof entry !== "object") return out;
+  for (const [idx, list] of Object.entries(entry)) {
+    if (Array.isArray(list) && list.length > 0) out[idx] = [...list];
+  }
+  return out;
+}
+function mergeBucket(target, index, list) {
+  if (!Array.isArray(list) || list.length === 0) return;
+  const bucket = target[index] ?? (target[index] = []);
+  for (const emoji of list) {
+    if (!bucket.includes(emoji)) bucket.push(emoji);
+  }
+}
+function firstPendingLegacyKey(reactions, canonicalKey, legacyKeys2) {
+  if (!reactions || typeof reactions !== "object" || !canonicalKey || !Array.isArray(legacyKeys2) || legacyKeys2.length === 0) {
+    return null;
+  }
+  for (const legacy of legacyKeys2) {
+    if (typeof legacy === "string") {
+      if (legacy && legacy !== canonicalKey && Object.hasOwn(reactions, legacy)) return legacy;
+      continue;
+    }
+    if (!isSplitLegacyEntry(legacy)) continue;
+    const lk = legacy.key;
+    if (!lk || lk === canonicalKey || !Object.hasOwn(reactions, lk)) continue;
+    const entry = reactions[lk];
+    if (!entry || typeof entry !== "object") continue;
+    for (const [rawIdx, list] of Object.entries(entry)) {
+      if (!Array.isArray(list) || list.length === 0 || !NON_NEG_INT_KEY.test(rawIdx)) continue;
+      const owner = splitOwnerFor(legacy.targets, Number(rawIdx));
+      if (owner && owner.key !== lk) return lk;
+    }
+  }
+  return null;
+}
+function readReactionsFor(reactions, key, legacyKeys2) {
+  if (!reactions || typeof reactions !== "object" || !key) return null;
+  const own = reactions[key];
+  if (!Array.isArray(legacyKeys2) || legacyKeys2.length === 0) return own ?? null;
+  let merged = null;
+  const ensureMerged = () => {
+    if (merged === null) merged = cloneReactionEntry(own);
+    return merged;
+  };
+  for (const legacy of legacyKeys2) {
+    if (typeof legacy === "string") {
+      if (!legacy || legacy === key || !Object.hasOwn(reactions, legacy)) continue;
+      const entry2 = reactions[legacy];
+      if (!entry2 || typeof entry2 !== "object") continue;
+      for (const [idx, list] of Object.entries(entry2)) {
+        if (Array.isArray(list) && list.length > 0) mergeBucket(ensureMerged(), idx, list);
+      }
+      continue;
+    }
+    if (!isSplitLegacyEntry(legacy)) continue;
+    const lk = legacy.key;
+    if (!lk || lk === key || !Object.hasOwn(reactions, lk)) continue;
+    const entry = reactions[lk];
+    if (!entry || typeof entry !== "object") continue;
+    const start = legacy.offset;
+    const end = start + legacy.count;
+    for (const [rawIdx, list] of Object.entries(entry)) {
+      if (!Array.isArray(list) || list.length === 0 || !NON_NEG_INT_KEY.test(rawIdx)) continue;
+      const idx = Number(rawIdx);
+      if (idx < start || idx >= end) continue;
+      mergeBucket(ensureMerged(), String(idx - start), list);
+    }
+  }
+  return merged ?? own ?? null;
+}
+function migrateReactionKeys(reactions, canonicalKey, legacyKeys2) {
+  if (!reactions || typeof reactions !== "object" || !canonicalKey || !Array.isArray(legacyKeys2) || legacyKeys2.length === 0) {
+    return reactions;
+  }
+  let next = null;
+  const ensureNext = () => {
+    if (next === null) next = { ...reactions };
+    return next;
+  };
+  const mergeInto = (targetKey, index, list) => {
+    const map = ensureNext();
+    const base = map[targetKey] && map[targetKey] !== reactions[targetKey] ? map[targetKey] : cloneReactionEntry(map[targetKey]);
+    mergeBucket(base, index, list);
+    if (Object.keys(base).length > 0) map[targetKey] = base;
+    else delete map[targetKey];
+  };
+  for (const legacy of legacyKeys2) {
+    if (typeof legacy === "string") {
+      if (!legacy || legacy === canonicalKey) continue;
+      const sourceMap2 = next ?? reactions;
+      if (!Object.hasOwn(sourceMap2, legacy)) continue;
+      const entry2 = sourceMap2[legacy];
+      const map = ensureNext();
+      delete map[legacy];
+      if (entry2 && typeof entry2 === "object") {
+        for (const [idx, list] of Object.entries(entry2)) {
+          if (Array.isArray(list) && list.length > 0) mergeInto(canonicalKey, idx, list);
+        }
+      }
+      continue;
+    }
+    if (!isSplitLegacyEntry(legacy)) continue;
+    const lk = legacy.key;
+    if (!lk || lk === canonicalKey) continue;
+    const sourceMap = next ?? reactions;
+    if (!Object.hasOwn(sourceMap, lk)) continue;
+    const entry = sourceMap[lk];
+    if (!entry || typeof entry !== "object") continue;
+    let movedAny = false;
+    let remaining = null;
+    for (const [rawIdx, list] of Object.entries(entry)) {
+      if (!Array.isArray(list) || list.length === 0 || !NON_NEG_INT_KEY.test(rawIdx)) continue;
+      const idx = Number(rawIdx);
+      const owner = splitOwnerFor(legacy.targets, idx);
+      if (!owner || owner.key === lk) continue;
+      if (remaining === null) remaining = cloneReactionEntry(entry);
+      delete remaining[rawIdx];
+      mergeInto(owner.key, String(idx - owner.offset), list);
+      movedAny = true;
+    }
+    if (movedAny) {
+      const map = ensureNext();
+      if (Object.keys(remaining).length > 0) map[lk] = remaining;
+      else delete map[lk];
+    }
+  }
+  return next ?? reactions;
+}
+
 // src/client/cells.js
 var import_react38 = require("react");
 var import_react_dom6 = require("react-dom");
 var TOOL_ROSTER_FIELDS = ["bots", "byId", "rooms", "roomsById", "exchangeTurns", "prefs", "closedCards", "questions", "views", "secrets", "secretRequests", "connectors", "connectorRequests", "mailRequests", "browser", "computer"];
 var useNullUi = () => null;
-function Bubbles({ texts: texts2, roster, selfId, actions, streaming, sessionId, msgKey, useUi, lead, mentions, fold = FOLD_AT, whole: whole2, time, textInteractionSource }) {
+function Bubbles({ texts: texts2, roster, selfId, actions, streaming, sessionId, msgKey, legacyMsgKeys, useUi, lead, mentions, fold = FOLD_AT, whole: whole2, time, mentionTime = time, mentionTimesByText, mentionRefsByText, textInteractionSource }) {
   const onClick = (event) => {
     const target = mentionTarget(event);
     if (target === null) return;
@@ -46123,13 +48862,22 @@ function Bubbles({ texts: texts2, roster, selfId, actions, streaming, sessionId,
     event.stopPropagation();
     actions.openSession(target);
   };
-  const cleaned = texts2.map(stripToolCallTags).filter((text) => text.trim() !== "");
+  const cleaned = texts2.map((text, sourceIndex) => ({ text: stripToolCallTags(text), sourceIndex })).filter(({ text }) => text.trim() !== "");
   const useReadUi = useUi ?? useNullUi;
-  const reactions = useReadUi((state) => msgKey ? state.reactions?.[msgKey] ?? null : null);
+  const ownReactions = useReadUi((state) => msgKey ? state?.reactions?.[msgKey] ?? null : null);
+  const firstLegacyKey = useReadUi((state) => msgKey ? firstPendingLegacyKey(state?.reactions, msgKey, legacyMsgKeys) : null);
+  const allReactions = useReadUi((state) => firstLegacyKey ? state?.reactions ?? null : null);
+  const reactions = (0, import_react38.useMemo)(
+    () => firstLegacyKey ? readReactionsFor(allReactions, msgKey, legacyMsgKeys) : ownReactions,
+    [firstLegacyKey, allReactions, ownReactions, msgKey, legacyMsgKeys]
+  );
+  (0, import_react38.useEffect)(() => {
+    if (firstLegacyKey && msgKey) actions?.migrateReactions?.(msgKey, legacyMsgKeys);
+  }, [firstLegacyKey, msgKey, legacyMsgKeys, actions]);
   return (0, import_react38.createElement)(
     "div",
     { className: "bt-astack", "data-lead": lead ? "" : void 0, onClickCapture: onClick },
-    cleaned.map((text, index) => {
+    cleaned.map(({ text, sourceIndex }, index) => {
       const last = index === cleaned.length - 1;
       return (0, import_react38.createElement)(Bubble, {
         key: index,
@@ -46140,9 +48888,12 @@ function Bubbles({ texts: texts2, roster, selfId, actions, streaming, sessionId,
         actions,
         sessionId,
         msgKey,
+        legacyMsgKeys,
         mentions,
         fold,
         textInteractionSource,
+        mentionTime: mentionTimesByText === void 0 ? mentionTime : mentionTimesByText[sourceIndex],
+        mentionRefs: mentionRefsByText?.[sourceIndex],
         picked: msgKey ? reactions?.[index] ?? [] : [],
         live: streaming && last,
         lead: lead && last ? lead : null,
@@ -46178,10 +48929,10 @@ var foldArea = (body, code, codeHead, actions) => code === void 0 ? body : (0, i
   (0, import_react38.createElement)("pre", { className: "bt-fold-pre" }, (0, import_react38.createElement)("code", null, codeHead)),
   (0, import_react38.createElement)(FoldCodeCopy, { code, actions })
 );
-function Bubble({ text, index, roster, selfId, actions, sessionId, msgKey, mentions, fold, picked, live, lead, whole: whole2, textInteractionSource }) {
-  const { shown, folded, control, code, codeHead } = useFold(text, { limit: fold, whole: whole2, live });
+function Bubble({ text, index, roster, selfId, actions, sessionId, msgKey, legacyMsgKeys, mentions, fold, picked, live, lead, whole: whole2, mentionTime, mentionRefs, textInteractionSource }) {
+  const { shown, folded, control, code, codeHead, shownMentionRefs } = useFold(text, { limit: fold, whole: whole2, live, mentionRefs });
   const key = msgKey ? `${msgKey}:${index}` : void 0;
-  const body = shown === "" ? null : deferContent((0, import_react38.createElement)(import_dsh_client_ui_primitives.MarkdownText, { text: linkMentions(normalizeFileLinks(shown), roster.bots, selfId), streaming: live, labels: mdLabels(), variant: "compact", fileMentions: mentions }), { text: shown, live });
+  const body = shown === "" ? null : deferContent((0, import_react38.createElement)(import_dsh_client_ui_primitives.MarkdownText, { text: linkMentions(normalizeFileLinks(shown), roster.bots, selfId, mentionTime, shownMentionRefs), streaming: live, labels: mdLabels(), variant: "compact", fileMentions: mentions }), { text: shown, live });
   const row = (0, import_react38.useRef)(null);
   const bubble = (0, import_react38.useRef)(null);
   const toolsId = (0, import_react38.useRef)(/* @__PURE__ */ Symbol("message-tools"));
@@ -46233,14 +48984,14 @@ function Bubble({ text, index, roster, selfId, actions, sessionId, msgKey, menti
         control
       ),
       (0, import_react38.createElement)(ReplyGuide, { box: bubble, active: !live && !folded }),
-      live ? null : (0, import_react38.createElement)(MessageTools, { text: folded ? text : shown, name: roster.byId[selfId]?.name ?? t("Bot"), bot: roster.byId[selfId], sessionId, react: key ? (emoji) => actions.toggleReaction(msgKey, index, emoji) : void 0, actions, open: toolsOpen, hovered: toolsHover, hold: holdTools, release: releaseTools, bubbleRef: bubble })
+      live ? null : (0, import_react38.createElement)(MessageTools, { text: folded ? text : shown, name: roster.byId[selfId]?.name ?? t("Bot"), bot: roster.byId[selfId], sessionId, react: key ? (emoji) => actions.toggleReaction(msgKey, index, emoji, legacyMsgKeys) : void 0, actions, open: toolsOpen, hovered: toolsHover, hold: holdTools, release: releaseTools, bubbleRef: bubble })
     ),
     picked.length ? (0, import_react38.createElement)("div", { className: "bt-reacts" }, picked.map((emoji) => (0, import_react38.createElement)("button", {
       key: emoji,
       type: "button",
       className: "bt-react",
       "aria-label": t("Remove reaction {emoji}", { emoji }),
-      onClick: () => actions.toggleReaction(msgKey, index, emoji)
+      onClick: () => actions.toggleReaction(msgKey, index, emoji, legacyMsgKeys)
     }, emoji))) : null
   );
 }
@@ -46626,7 +49377,34 @@ function AssistantCell({ node, groupPart, sessionId, openFile, fileMentions, use
       // time makes one Elapsed show settled + running.
       ...thinking !== void 0 ? { at: typeof thinking.time === "number" ? thinking.time - (ms ?? 0) : void 0 } : { ms }
     }) : null,
-    texts2.length ? (0, import_react38.createElement)(Bubbles, { texts: texts2, roster, selfId, actions, streaming: running, sessionId, msgKey: `${sessionId}:${data.turn}:${node.key ?? data.seq ?? ""}`, useUi, mentions, fold: FOLD_HUGE, time: speaker === void 0 ? data.time : void 0, textInteractionSource }) : null
+    texts2.length ? (() => {
+      const eventSeq = data.finalNode?.seq ?? data.seq;
+      const reactionId = running ? null : botReactionIdentity({
+        partSessionId: sessionId,
+        sessionId,
+        roster,
+        seq: eventSeq,
+        turn: data.turn,
+        step: data.step,
+        time: data.time,
+        nodeKey: node.key
+      });
+      return (0, import_react38.createElement)(Bubbles, {
+        texts: texts2,
+        roster,
+        selfId,
+        actions,
+        streaming: running,
+        sessionId,
+        msgKey: reactionId?.key,
+        legacyMsgKeys: reactionId?.legacy,
+        useUi,
+        mentions,
+        fold: FOLD_HUGE,
+        time: speaker === void 0 ? data.time : void 0,
+        textInteractionSource
+      });
+    })() : null
   );
 }
 var activityParts = (line) => line.split("`").map((part, index) => index % 2 === 1 ? (0, import_react38.createElement)("code", { key: index }, part) : part);
@@ -46712,7 +49490,7 @@ function claimLines(claims) {
   for (const path2 of claims.missingFiles ?? []) lines.push({ kind: "file", text: t("File not found: {path}", { path: path2 }) });
   return lines;
 }
-function GroupMessage({ bot, text, texts: texts2 = [text], room: room2, sessionId, roster, actions, msgKey, useUi, whole: whole2, time, duration, claims, changes }) {
+function GroupMessage({ bot, text, texts: texts2 = [text], files = [], openFile, room: room2, sessionId, roster, actions, msgKey, legacyMsgKeys, useUi, whole: whole2, time, duration, claims, changes, mentionRefsByText, mentionTimesByText }) {
   const ref = (0, import_react38.useRef)(null);
   (0, import_react38.useLayoutEffect)(() => {
     const el = ref.current;
@@ -46731,6 +49509,11 @@ function GroupMessage({ bot, text, texts: texts2 = [text], room: room2, sessionI
   const flat = layoutOf(roster.prefs) === "flat";
   const took = Number.isFinite(duration) && duration >= 1e3 ? elapsedLabel(duration) : void 0;
   const quoteSession = sessionId ?? room2?.sessionId ?? room2?.id;
+  const visibleTexts = (Array.isArray(texts2) ? texts2 : []).filter((entry) => typeof entry === "string" && entry !== "");
+  const safeFiles = Array.isArray(files) ? files.filter((file) => file !== null && typeof file === "object") : [];
+  const fileList = presentedFiles(safeFiles);
+  const filesOnly = visibleTexts.length === 0 && fileList.length > 0;
+  const fileCards = fileList.length > 0 ? (0, import_react38.createElement)(PresentedFiles, { files: fileList, openFile, actions }) : null;
   return (0, import_react38.createElement)(
     "div",
     { ref, className: "bt-group-msg", "data-bot-id": bot.id },
@@ -46743,7 +49526,12 @@ function GroupMessage({ bot, text, texts: texts2 = [text], room: room2, sessionI
       Number.isFinite(time) ? (0, import_react38.createElement)("span", { className: "bt-group-time", title: clockLabel(time) }, messageClock(time)) : null,
       took ? (0, import_react38.createElement)("span", { className: "bt-group-took", title: t("Ran for {duration}", { duration: took }) }, took) : null
     ),
-    (0, import_react38.createElement)(Bubbles, { texts: texts2, roster, selfId: bot.id, actions, sessionId: quoteSession, msgKey, useUi, lead: flat ? null : lead, whole: whole2, textInteractionSource: true }),
+    filesOnly ? flat ? fileCards : (0, import_react38.createElement)("div", { className: "bt-pfiles-row" }, lead, fileCards) : (0, import_react38.createElement)(
+      import_react38.Fragment,
+      null,
+      (0, import_react38.createElement)(Bubbles, { texts: visibleTexts, roster, selfId: bot.id, actions, sessionId: quoteSession, msgKey, legacyMsgKeys, useUi, lead: flat ? null : lead, whole: whole2, mentionTime: time, mentionTimesByText, mentionRefsByText, textInteractionSource: true }),
+      fileCards
+    ),
     changes === void 0 ? null : (0, import_react38.createElement)(ChangesCard, { changes, actions }),
     claimLines(claims).map((line) => (0, import_react38.createElement)("div", { key: line.kind + line.text, className: `bt-claim bt-claim-${line.kind}`, role: "status", title: line.detail ?? void 0 }, line.text))
   );
@@ -46819,14 +49607,16 @@ var scrollParent = (node) => {
   }
   return null;
 };
-function EarlierUser({ row, roster, actions }) {
+function EarlierUser({ row, sessionId, roster, actions, renderUserAttachments }) {
   const quoted2 = splitQuote(row.text);
   const { shown, folded, control, code, codeHead } = useFold(quoted2 ? quoted2.body : row.text ?? "");
   const body = (quoted2 ? quoted2.body : row.text) ? (0, import_react38.createElement)(import_dsh_client_ui_primitives.MarkdownText, { text: shown, labels: mdLabels(), variant: "compact" }) : null;
   const area = foldArea(body, code, codeHead, actions);
+  const attachments = typeof renderUserAttachments === "function" ? renderUserAttachments({ ...row, sessionId: row.sessionId ?? sessionId }) : null;
   return (0, import_react38.createElement)(
     "div",
     { className: "bt-urow" },
+    attachments,
     (0, import_react38.createElement)(
       "div",
       { className: "bt-ububble", "data-folded": folded || void 0, "data-text-interaction-source": body || code !== void 0 ? "" : void 0 },
@@ -46863,7 +49653,7 @@ function earlierItems(pages, { cursor, loading } = {}) {
   }
   return { items, hasContent: items.some((item) => item.kind !== "divider") };
 }
-function EarlierParts({ sessionId, roster, actions }) {
+function EarlierParts({ sessionId, roster, actions, useUi, openFile, renderUserAttachments }) {
   const [view, setView] = (0, import_react38.useState)({ pages: [], cursor: void 0, loading: true, failed: false, startedAt: null });
   const top = (0, import_react38.useRef)(null);
   const busy = (0, import_react38.useRef)(false);
@@ -46924,6 +49714,7 @@ function EarlierParts({ sessionId, roster, actions }) {
     pages: current2.pages.map((page) => ({ ...page, btw: page.btw.filter((card) => card?.id !== cardId) }))
   }));
   const { items } = earlierItems(view.pages, { cursor: view.cursor, loading: view.loading });
+  const drawUserAttachments = renderUserAttachments ?? ((row) => (0, import_react38.createElement)(EarlierUserAttachments, { row, sessionId: row.sessionId ?? sessionId }));
   return (0, import_react38.createElement)(
     "div",
     { className: "bt-earlier", role: "feed", "aria-label": t("Earlier messages"), "aria-busy": view.loading },
@@ -46932,26 +49723,28 @@ function EarlierParts({ sessionId, roster, actions }) {
       { ref: top, className: "bt-earlier-top" },
       view.loading ? (0, import_react38.createElement)(Shimmer, null, t("Loading earlier messages…")) : view.failed ? (0, import_react38.createElement)("button", { type: "button", className: "bt-soft", onClick: () => load(view.cursor) }, t("Couldn’t load earlier messages · Retry")) : view.cursor ? (0, import_react38.createElement)("button", { type: "button", className: "bt-soft", onClick: () => load(view.cursor) }, t("Load earlier")) : null
     ),
-    (0, import_react38.createElement)(ChatRows, { items, sessionId, roster, actions, onBtwDelete: removeBtw }),
+    (0, import_react38.createElement)(ChatRows, { items, sessionId, roster, actions, useUi, onBtwDelete: removeBtw, openFile, renderUserAttachments: drawUserAttachments }),
     (0, import_react38.createElement)(PartLine, { time: view.startedAt })
   );
 }
-function ChatRows({ items, sessionId, roster, actions, useUi, clock: clock5 = false, onBtwDelete }) {
+function ChatRows({ items, sessionId, roster, actions, useUi, clock: clock5 = false, onBtwDelete, openFile, renderUserAttachments }) {
   const selfId = roster.byId[sessionId]?.id;
-  const rows2 = [];
-  for (const item of items) {
-    const last = rows2.at(-1);
-    if (item.kind === "divider" && last?.kind === "divider") {
-      rows2[rows2.length - 1] = item;
-    } else if (item.kind === "bot" && last?.kind === "bot") {
-      last.texts.push(item.text);
-      last.end = item.time;
-    } else rows2.push(item.kind === "bot" ? { kind: "bot", texts: [item.text], time: item.time, end: item.time } : item);
-  }
+  const rows2 = (0, import_react38.useMemo)(() => mergeChatRows(items), [items]);
+  const claimedPostKeys = (0, import_react38.useMemo)(() => {
+    const claimed = /* @__PURE__ */ new Set();
+    for (const row of rows2) {
+      if (row.kind !== "post") continue;
+      const owner = row.sessionId ?? sessionId;
+      if (!owner) continue;
+      if (row.seq !== void 0 && row.seq !== null && row.seq !== "") claimed.add(`${owner}:post:${row.seq}`);
+      if (Number.isFinite(row.time)) claimed.add(`${owner}:post:${row.time}`);
+    }
+    return claimed;
+  }, [rows2, sessionId]);
   let before;
   return rows2.flatMap((row, index) => {
     const key = rows2.length - index;
-    const shown = chatRow(row, key, { sessionId, selfId, roster, actions, useUi, onBtwDelete });
+    const shown = chatRow(row, key, { sessionId, selfId, roster, actions, useUi, onBtwDelete, claimedPostKeys, openFile, renderUserAttachments });
     if (row.kind === "divider") {
       before = void 0;
       return [shown];
@@ -46961,17 +49754,99 @@ function ChatRows({ items, sessionId, roster, actions, useUi, clock: clock5 = fa
     return pause ? [(0, import_react38.createElement)("div", { key: `${key}:clock`, className: "bt-time-sep", role: "separator" }, clockLabel(row.time)), shown] : [shown];
   });
 }
-function GroupPostRow({ row, sessionId, roster, actions, useUi, onBtwDelete }) {
+var countBubbleTexts = (texts2) => texts2.map(stripToolCallTags).filter((text) => text.trim() !== "").length;
+function mergeChatRows(items) {
+  const out = [];
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i];
+    if (!item || typeof item !== "object") continue;
+    const last = out.at(-1);
+    if (item.kind === "divider" && last?.kind === "divider") {
+      out[out.length - 1] = item;
+      continue;
+    }
+    if (item.kind !== "bot") {
+      out.push(item);
+      continue;
+    }
+    const partKey = item.sessionId ?? null;
+    const spanStartTime = item.time;
+    const splitRuns = [];
+    let j = i;
+    while (j < items.length && items[j]?.kind === "bot" && (items[j].sessionId ?? null) === partKey) {
+      const head = items[j];
+      const texts2 = [head.text];
+      let end = head.time;
+      while (j + 1 < items.length && items[j + 1]?.kind === "bot" && (items[j + 1].sessionId ?? null) === partKey && (head.seq !== void 0 || items[j + 1].seq !== void 0 ? items[j + 1].seq === head.seq : true)) {
+        j += 1;
+        texts2.push(items[j].text);
+        end = items[j].time;
+      }
+      splitRuns.push({ head, texts: texts2, end, bubbleCount: countBubbleTexts(texts2) });
+      j += 1;
+    }
+    i = j - 1;
+    let sharedSegments = null;
+    let offsets = null;
+    if (splitRuns.length > 1 && Number.isFinite(spanStartTime)) {
+      offsets = [];
+      let cursor = 0;
+      sharedSegments = splitRuns.map((run2) => {
+        const offset = cursor;
+        offsets.push(offset);
+        cursor += run2.bubbleCount;
+        return {
+          ...run2.head.seq !== void 0 ? { seq: run2.head.seq } : {},
+          ...run2.head.time !== void 0 ? { time: run2.head.time } : {},
+          offset,
+          count: run2.bubbleCount
+        };
+      });
+    }
+    for (let r = 0; r < splitRuns.length; r += 1) {
+      const { head, texts: texts2, end } = splitRuns[r];
+      out.push({
+        ...head.sessionId !== void 0 ? { sessionId: head.sessionId } : {},
+        ...head.id !== void 0 ? { id: head.id } : {},
+        ...head.turn !== void 0 ? { turn: head.turn } : {},
+        ...head.seq !== void 0 ? { seq: head.seq } : {},
+        ...head.step !== void 0 ? { step: head.step } : {},
+        ...sharedSegments ? { legacyRun: { time: spanStartTime, offset: offsets[r], count: splitRuns[r].bubbleCount, segments: sharedSegments } } : {},
+        kind: "bot",
+        texts: texts2,
+        time: head.time,
+        end
+      });
+    }
+  }
+  return out;
+}
+function GroupPostRow({ row, sessionId, roster, actions, useUi, onBtwDelete, claimedPostKeys, openFile }) {
   const poster = roster.byId[row.botId] ?? { id: row.botId, name: row.name ?? t("a Bot"), color: row.color ?? "gray" };
+  const partSessionId = row.sessionId ?? sessionId;
+  const reactionId = useUi ? postReactionIdentity({
+    partSessionId,
+    sessionId,
+    roster,
+    seq: row.seq,
+    callId: row.callId,
+    index: row.relayIndex,
+    messageId: row.messageId,
+    time: row.time,
+    claimedKeys: claimedPostKeys
+  }) : null;
   return (0, import_react38.createElement)(GroupMessage, {
     bot: poster,
     text: row.file ? stripLongNote(row.text) : row.text,
     texts: row.texts,
+    files: row.files ?? row.presented,
+    openFile,
     room: roster.roomsById[sessionId],
     sessionId,
     roster,
     actions,
-    msgKey: `${sessionId}:post:${row.seq ?? row.time}`,
+    msgKey: reactionId?.key,
+    legacyMsgKeys: reactionId?.legacy,
     time: row.time,
     duration: row.duration,
     claims: row.claims,
@@ -46981,12 +49856,12 @@ function GroupPostRow({ row, sessionId, roster, actions, useUi, onBtwDelete }) {
     whole: row.file ? { length: row.length, load: () => actions.fileText(row.file) } : void 0
   });
 }
-function chatRow(row, key, { sessionId, selfId, roster, actions, useUi, onBtwDelete }) {
+function chatRow(row, key, { sessionId, selfId, roster, actions, useUi, onBtwDelete, claimedPostKeys, openFile, renderUserAttachments }) {
   switch (row.kind) {
     case "divider":
       return (0, import_react38.createElement)(PartLine, { key, time: row.time });
     case "user":
-      return (0, import_react38.createElement)(EarlierUser, { key, row, roster, actions });
+      return (0, import_react38.createElement)(EarlierUser, { key, row, sessionId, roster, actions, renderUserAttachments });
     case "answer":
       return (0, import_react38.createElement)(AnsweredReply, { key, node: { data: row } });
     // A question or view card closed without an answer on it.
@@ -46996,14 +49871,25 @@ function chatRow(row, key, { sessionId, selfId, roster, actions, useUi, onBtwDel
     case "view":
       return deferContent((0, import_react38.createElement)(WidgetCell, { key, sessionId, callId: row.callId, args: { text: (name) => name === "title" ? row.title : void 0, value: (name) => name === "view" ? row.view : void 0 }, done: true, isError: false, roster, actions }), { key });
     case "bot": {
-      const bubbles = (0, import_react38.createElement)(Bubbles, { key, texts: row.texts, roster, selfId, actions, sessionId: useUi ? sessionId : void 0, msgKey: useUi ? `${sessionId}:${row.time}` : void 0, useUi, fold: FOLD_HUGE, textInteractionSource: true });
+      const partSessionId = row.sessionId ?? sessionId;
+      const reactionId = useUi ? botReactionIdentity({
+        partSessionId,
+        sessionId,
+        roster,
+        seq: row.seq,
+        turn: row.turn,
+        step: row.step,
+        time: row.time,
+        legacyRun: row.legacyRun
+      }) : null;
+      const bubbles = (0, import_react38.createElement)(Bubbles, { key, texts: row.texts, roster, selfId, actions, sessionId: useUi ? sessionId : void 0, msgKey: reactionId?.key, legacyMsgKeys: reactionId?.legacy, useUi, fold: FOLD_HUGE, textInteractionSource: true });
       const speaker = layoutOf(roster.prefs) === "flat" ? roster.byId[selfId] : void 0;
       return speaker ? (0, import_react38.createElement)(import_react38.Fragment, { key }, (0, import_react38.createElement)(SpeakerHead, { bot: speaker, time: row.time }), bubbles) : bubbles;
     }
     case "btw":
       return (0, import_react38.createElement)(BtwCardView, { key, card: row.card, sessionId, actions, onDeleted: onBtwDelete });
     case "post":
-      return (0, import_react38.createElement)(GroupPostRow, { key, row, sessionId, roster, actions, useUi, onBtwDelete });
+      return (0, import_react38.createElement)(GroupPostRow, { key, row, sessionId, roster, actions, useUi, onBtwDelete, claimedPostKeys, openFile });
     case "relay": {
       const reply = row.reply;
       const speaker = roster.byId[reply.botId] ?? { id: reply.botId, name: reply.name ?? t("a Bot"), color: reply.color ?? "gray" };
@@ -47021,7 +49907,7 @@ function chatRow(row, key, { sessionId, selfId, roster, actions, useUi, onBtwDel
       return null;
   }
 }
-function TriggerCell({ node, sessionId, useRoster, useSessions, useTurnClock, useUi, actions }) {
+function TriggerCell({ node, sessionId, openFile, useRoster, useSessions, useTurnClock, useUi, actions }) {
   const roster = useRoster((value) => value);
   const data = node.data;
   const source = data.source !== null && typeof data.source === "object" ? data.source : {};
@@ -47045,13 +49931,13 @@ function TriggerCell({ node, sessionId, useRoster, useSessions, useTurnClock, us
   const hiddenTurns = roster.exchangeTurns[sessionId];
   const unreadOpening = useTurnClock((state) => {
     const first = openingTurn(state[sessionId], order, hiddenTurns);
-    return first?.turn === turn && unseenSince(visit, first.start) ? clockLabel(first.start) : "";
+    return first !== null && first.turn === turn && unseenSince(visit, first.start) ? clockLabel(first.start) : "";
   });
   const body = triggerBody();
   return unreadOpening ? (0, import_react38.createElement)(import_react38.Fragment, null, (0, import_react38.createElement)("div", { className: "bt-open-new" }, (0, import_react38.createElement)(NewDivider), (0, import_react38.createElement)("div", { className: "bt-time-sep", role: "separator" }, unreadOpening)), body) : body ?? (0, import_react38.createElement)(CellEmpty);
   function triggerBody() {
     if (source.kind === "bot") {
-      if (source.handoff === true) return (0, import_react38.createElement)(EarlierParts, { sessionId, roster, actions });
+      if (source.handoff === true) return (0, import_react38.createElement)(EarlierParts, { sessionId, roster, actions, useUi });
       if (source.role === "kickoff" || source.role === "room" || source.role === "goal" || source.role === "task-handoff" || source.role === "handback") return null;
       if (source.role === "secret") return null;
       if (deferred) {
@@ -47066,14 +49952,26 @@ function TriggerCell({ node, sessionId, useRoster, useSessions, useTurnClock, us
         const poster = roster.byId[source.senderSessionId] ?? { id: source.senderSessionId, name: source.senderName ?? t("a Bot"), color: "gray" };
         const file = source.length === void 0 ? void 0 : (data.content ?? []).find((block) => block?.type === "file")?.attachment;
         const text = stripHeader(contentText(data.content));
+        const postMessageId = typeof source.exchangeId === "string" && source.exchangeId !== "" ? `post:${source.exchangeId}` : void 0;
+        const reactionId = postReactionIdentity({
+          partSessionId: sessionId,
+          sessionId,
+          roster,
+          seq: data.seq ?? node.key,
+          messageId: postMessageId,
+          time: data.time
+        });
         return (0, import_react38.createElement)(GroupMessage, {
           bot: poster,
           text: file ? stripLongNote(text) : text,
+          files: presentedFiles(source.presented),
+          openFile,
           room: room2,
           sessionId,
           roster,
           actions,
-          msgKey: `${sessionId}:post:${data.seq ?? node.key}`,
+          msgKey: reactionId?.key,
+          legacyMsgKeys: reactionId?.legacy,
           useUi,
           time: data.time,
           claims: source.claims,
@@ -47245,7 +50143,7 @@ function toolActivity(name, arg, findBot, self) {
       return { relay: true, state: "orbit" };
     case "message_bot": {
       const target = findBot(arg("to"));
-      return { label: target ? t("Asking {name}", { name: target.name }) : t("Asking another Bot"), state: "sending" };
+      return { label: target ? t("Delegating to {name}", { name: target.name }) : t("Delegating to another Bot"), state: "sending" };
     }
     case "stop_bot": {
       const target = findBot(arg("bot"));
@@ -47346,7 +50244,7 @@ function RelayEvent({ reply, bot, sessionId, actions }) {
     return (0, import_react38.createElement)(
       "div",
       { className: "bt-event" },
-      t("{name} did not answer or call anyone; call a member with @Name", { name: bot.name })
+      t("{name} did not answer or delegate to anyone. The user can address a member with @Name.", { name: bot.name })
     );
   }
   if (reply.kind === "paused") {
@@ -47386,7 +50284,7 @@ function RelayEvent({ reply, bot, sessionId, actions }) {
   return null;
 }
 var settledRows = /* @__PURE__ */ new Map();
-function GroupReplies({ sessionId, callId, done, content, roster, actions, useUi, useWork }) {
+function GroupReplies({ sessionId, callId, done, content, roster, actions, useUi, useWork, openFile }) {
   const [live, setLive] = (0, import_react38.useState)({ replies: [], speaking: [] });
   (0, import_react38.useEffect)(() => {
     if (done) return void 0;
@@ -47482,7 +50380,7 @@ function GroupReplies({ sessionId, callId, done, content, roster, actions, useUi
   return (0, import_react38.createElement)(
     "div",
     { className: "bt-group-replies" },
-    stackReplies(replies).map(({ reply, index, texts: texts2, time, duration, claims, changes }) => {
+    stackReplies(replies).map(({ reply, index, texts: texts2, files, time, duration, claims, changes, mentionRefsByText, mentionTimesByText }) => {
       const bot = roster.byId[reply.botId] ?? { id: reply.botId, name: reply.name, color: reply.color ?? "gray" };
       if (reply.kind === "user") {
         return (0, import_react38.createElement)(
@@ -47503,7 +50401,17 @@ function GroupReplies({ sessionId, callId, done, content, roster, actions, useUi
       if (reply.kind !== void 0) {
         return (0, import_react38.createElement)(RelayEvent, { key: `${reply.botId ?? reply.kind}-${index}`, reply, bot, sessionId, actions });
       }
-      return (0, import_react38.createElement)(GroupMessage, { key: `${reply.botId}-${index}`, bot, texts: texts2, room: room2, sessionId, roster, actions, msgKey: callId ? `${sessionId}:${callId}:${index}` : void 0, useUi, time, duration, claims, changes });
+      const postMessageId = Number.isInteger(reply.roomSeq) ? `line:${reply.roomSeq}` : void 0;
+      const reactionId = postReactionIdentity({
+        partSessionId: sessionId,
+        sessionId,
+        roster,
+        callId,
+        index,
+        messageId: postMessageId,
+        time
+      });
+      return (0, import_react38.createElement)(GroupMessage, { key: `${reply.botId}-${index}`, bot, texts: texts2, files, openFile, room: room2, sessionId, roster, actions, msgKey: reactionId?.key, legacyMsgKeys: reactionId?.legacy, useUi, time, duration, claims, changes, mentionRefsByText, mentionTimesByText });
     }),
     pending.map((id, at2) => {
       const bot = roster.byId[id];
@@ -47544,7 +50452,7 @@ function useShownCards(actions, sessionId, callIds) {
     return () => actions.noteCards(sessionId, ids, -1);
   }, [sessionId, key]);
 }
-function renderCall(call2, { sessionId, roster, actions, useUi, useWork, findBot, heldCards, hooks }) {
+function renderCall(call2, { sessionId, roster, actions, useUi, useWork, findBot, heldCards, hooks, openFile }) {
   const tool = toolName(call2);
   const done = call2.kind === "tool-result";
   const { text: arg, value: argValue } = toolArgs(call2);
@@ -47566,11 +50474,13 @@ function renderCall(call2, { sessionId, roster, actions, useUi, useWork, findBot
       return (0, import_react38.createElement)(EventLine, { prefix: t("Created"), bots: [created], onOpen: (bot) => actions.openSession(bot.id) });
     }
     case "update_bot": {
+      const refused = done && (call2.isError || /^Could not update the Bot\b/i.test(contentText(call2.content)));
+      if (refused) return (0, import_react38.createElement)("div", { className: "bt-event", title: contentText(call2.content) }, t("Couldn't update the Bot"));
       const target = findBot(arg("name")) ?? findBot(arg("bot")) ?? (arg("bot") ? void 0 : self);
       return done && target ? (0, import_react38.createElement)(EventLine, { prefix: t("Updated"), bots: [target], onOpen: (bot) => actions.openSession(bot.id) }) : (0, import_react38.createElement)(CellEmpty);
     }
     case "group_relay":
-      return (0, import_react38.createElement)(GroupReplies, { sessionId, callId: call2.callId, done, content: call2.content, roster, actions, useUi, useWork });
+      return (0, import_react38.createElement)(GroupReplies, { sessionId, callId: call2.callId, done, content: call2.content, roster, actions, useUi, useWork, openFile });
     case "create_group":
     case "update_group":
     case "delete_group":
@@ -47634,7 +50544,7 @@ function renderCall(call2, { sessionId, roster, actions, useUi, useWork, findBot
       return (0, import_react38.createElement)(CellEmpty);
   }
 }
-function ToolCell({ node, sessionId, useRoster, useUi, useWork, useHeldCards, useBrowserHolds, useBrowserTabs, useBrowserPages, useComputer, actions }) {
+function ToolCell({ node, sessionId, useRoster, useUi, useWork, useHeldCards, useBrowserHolds, useBrowserTabs, useBrowserPages, useComputer, actions, openFile }) {
   const roster = useRoster((value) => value);
   const heldCards = useHeldCards?.((state) => state[sessionId]);
   const root = node.data.root;
@@ -47649,7 +50559,7 @@ function ToolCell({ node, sessionId, useRoster, useUi, useWork, useHeldCards, us
   useLiveNote(actions, sessionId, `tool:${root.callId ?? node.key}`, note);
   useShownCards(actions, sessionId, drawn.filter((call2) => (CARDS.has(toolName(call2)) || isComputerCall(toolName(call2))) && call2.callId).map((call2) => call2.callId));
   if (drawn.length === 0) return (0, import_react38.createElement)(CellEmpty);
-  const env = { sessionId, roster, actions, useUi, useWork, findBot, heldCards, hooks: { useBrowserHolds, useBrowserTabs, useBrowserPages, useComputer } };
+  const env = { sessionId, roster, actions, useUi, useWork, findBot, heldCards, openFile, hooks: { useBrowserHolds, useBrowserTabs, useBrowserPages, useComputer } };
   return (0, import_react38.createElement)(import_react38.Fragment, null, drawn.map((call2, index) => (0, import_react38.createElement)(import_react38.Fragment, { key: call2.callId ?? index }, renderCall(call2, env))));
 }
 function localActivityNote(raw, fallbackTool) {
@@ -49124,16 +52034,6 @@ var MEMBER_CSS = `
 .bt-mw-actions>button:disabled{opacity:.5;cursor:default}
 @media (prefers-reduced-motion:reduce){.bt-mw-pill,.bt-mw-dock[data-leaving] .bt-mw-pill,.bt-mw-face,.bt-mw-label,.bt-member,.bt-mw-card{animation:none}.bt-mw-pill{transition:background-color .12s ease}.bt-member-stop{transition:opacity .12s ease,background-color .12s ease,color .12s ease}}
 `;
-
-// src/client/dsh-offer.js
-var APP_OFFER = /* @__PURE__ */ new Set(["available", "downloading", "verifying", "installing", "ready"]);
-var bare = (value) => String(value ?? "").trim().replace(/^v/i, "").split("+")[0];
-var sameVersion = (a, b2) => bare(a) !== "" && bare(a) === bare(b2);
-function showsDshRow(dsh, app) {
-  if (!dsh?.verified || !dsh.current || sameVersion(dsh.verified, dsh.current)) return false;
-  if (dsh.kind === "npm") return true;
-  return dsh.kind === "app" && APP_OFFER.has(app?.phase) && sameVersion(app.version, dsh.verified);
-}
 
 // src/client/frame-watch.js
 var sidebarTrackWidth = (column = typeof document === "undefined" ? null : document.querySelector('[class*="_sidebarCol"]')) => {
@@ -84367,7 +87267,7 @@ ${listed}`, { axis: "y", ...QUICK_EDGES });
 
 // src/client/work-pause-card.js
 var import_react111 = require("react");
-var EMPTY = [];
+var EMPTY2 = [];
 function titleFor(work, fromName, toName) {
   if (work.kind === "ask_back") {
     return t("Paused question from {from} to {to}", { from: toName, to: fromName });
@@ -84422,7 +87322,7 @@ function WorkPauseCard({ work, roster, actions, inline = false, showViewChat = f
 }
 function WorkPauseDock({ sessionId, useRoster, useWork, actions }) {
   const roster = useRoster((value) => value);
-  const paused = useWork((state) => state.paused ?? EMPTY);
+  const paused = useWork((state) => state.paused ?? EMPTY2);
   const bot = roster.byId[sessionId];
   if (!bot || paused.length === 0) return null;
   const own = paused.filter((item) => item.from === bot.id || item.to === bot.id);
@@ -85466,8 +88366,8 @@ var INBOX_CSS = `
 var import_react115 = require("react");
 var SHEET_EXIT_MS = 220;
 var STICK_PX = 24;
-var EMPTY2 = [];
-var useNullWork = () => EMPTY2;
+var EMPTY3 = [];
+var useNullWork = () => EMPTY3;
 var roleTagOf = (role) => {
   switch (role) {
     case "note":
@@ -85488,7 +88388,7 @@ function ExchangeDialog({ pair, paneLeft, roster, actions, at: at2, useWork }) {
   const [offBottom, setOffBottom] = (0, import_react115.useState)(false);
   const [hit, setHit] = (0, import_react115.useState)(null);
   const useReadWork = useWork ?? useNullWork;
-  const pausedAll = useReadWork((state) => state.paused ?? EMPTY2);
+  const pausedAll = useReadWork((state) => state.paused ?? EMPTY3);
   const pausedHere = pausedAll.filter((item) => item.from === pair[0] && item.to === pair[1] || item.from === pair[1] && item.to === pair[0]);
   const log = (0, import_react115.useRef)(null);
   const stick = (0, import_react115.useRef)(true);
@@ -89042,1071 +91942,6 @@ function Overlays({ useRoster, useUi, useSessions, useSessionStatus, useActivity
   );
 }
 
-// src/client/read-page.js
-var READ_LIMITS = {
-  chars: 4e5,
-  nodes: 15e4,
-  depth: 400,
-  ms: 1500,
-  items: 3e3,
-  tableRows: 5e3,
-  tableCols: 30,
-  frameDepth: 3
-};
-function readPage(limits) {
-  const started = performance.now();
-  const SKIP = /* @__PURE__ */ new Set(["script", "style", "noscript", "template", "head", "title", "meta", "link", "svg", "object", "embed", "audio", "video", "source", "track", "map", "datalist", "option", "optgroup"]);
-  const ITEM = 'a[href], button, input:not([type=hidden]), textarea, select, summary, [role=button], [role=link], [role=tab], [role=menuitem], [role=checkbox], [role=switch], [role=radio], [contenteditable=""], [contenteditable=true]';
-  const ROLES = { a: "link", button: "button", select: "select", textarea: "textbox", summary: "button" };
-  const INPUT_ROLES = { checkbox: "checkbox", radio: "radio", submit: "button", button: "button", reset: "button", image: "button", search: "searchbox", range: "slider", file: "button", color: "button" };
-  const NO_VALUE_TYPES = /* @__PURE__ */ new Set(["checkbox", "radio", "submit", "button", "reset", "image", "file", "color"]);
-  const SECRET_HINT = /(^|[-_\s])(cvv|cvc|csc|cc-?(num|number|csc|exp)|card-?(num|number)|otp|one-?time-?code|pin)([-_\s]|$)/i;
-  const BLOCK_DISPLAY = /^(block|flex|grid|list-item|table|flow-root|table-caption|table-row-group|table-header-group|table-footer-group|table-row|-webkit-box)$/;
-  const INLINE_BLOCK = /^(inline-block|inline-flex|inline-grid|inline-table|table-cell|-webkit-inline-box)$/;
-  const SEMANTIC = /^(ul|ol|table|pre|blockquote|h[1-6]|code|details)$/;
-  const items = [];
-  const stash = [];
-  const stats = { nodes: 0, frames: 0 };
-  let chars = 0;
-  let stop = "";
-  const collapse = (value) => String(value || "").replace(/\s+/g, " ").trim();
-  const isSecret = (el) => {
-    if (el.localName !== "input" && el.localName !== "textarea") return false;
-    const auto = String(el.getAttribute("autocomplete") || "").toLowerCase();
-    return el.type === "password" || /(^|\s)(cc-|one-time-code)/.test(auto) || SECRET_HINT.test(`${el.getAttribute("name") || ""} ${el.id || ""}`);
-  };
-  const keep = (text2, end = "") => {
-    if (text2 === "") return "";
-    stash.push(text2);
-    return `
-
-${stash.length - 1}${end}
-
-`;
-  };
-  const expand = (text2) => text2.replace(/\u0001(\d+)[\u0002\u0003]/g, (_, index) => expand(stash[Number(index)]));
-  const flow = (text2) => text2.split("\n").map((line) => line.replace(/[ \t\f\v\u00a0\u2028\u2029]+/g, " ").trim().replace(/^· /, "")).join("\n").replace(/\n{3,}/g, "\n\n").replace(/\u0003\n\n(?=\u0001\d+\u0003)/g, "\n").trim();
-  const block = (text2) => expand(flow(text2));
-  const oneLine = (text2) => block(text2).replace(/\s*\n+\s*/g, " ").trim();
-  const styleOf = (el) => (el.ownerDocument.defaultView || window).getComputedStyle(el);
-  const childrenOf = (el) => {
-    if (el.shadowRoot) return el.shadowRoot.childNodes;
-    if (el.localName === "slot" && typeof el.assignedNodes === "function") {
-      const assigned = el.assignedNodes();
-      if (assigned.length > 0) return assigned;
-    }
-    return el.childNodes;
-  };
-  const over2 = () => {
-    if (stop) return true;
-    if (chars > limits.chars) stop = `the text passed ${limits.chars} characters`;
-    else if (stats.nodes > limits.nodes) stop = `the page has more than ${limits.nodes} nodes`;
-    else if (stats.nodes % 512 === 0 && performance.now() - started > limits.ms) stop = `reading took longer than ${limits.ms} ms`;
-    return stop !== "";
-  };
-  const roleOf = (el) => el.getAttribute("role") || ROLES[el.localName] || (el.localName === "input" ? INPUT_ROLES[el.type] || "textbox" : el.isContentEditable ? "textbox" : el.localName);
-  const sized2 = (el) => {
-    const box = el.getBoundingClientRect();
-    return box.width > 0 && box.height > 0;
-  };
-  const itemFor = (el, style) => {
-    if (items.length >= limits.items || style.visibility !== "visible" || !el.matches(ITEM) || !sized2(el)) return null;
-    const item = { role: roleOf(el) };
-    const secret = isSecret(el);
-    if (el.href) item.href = String(el.href);
-    if ((el.localName === "input" || el.localName === "textarea") && !secret && !NO_VALUE_TYPES.has(el.type) && el.value) item.value = String(el.value).slice(0, 120);
-    if (el.localName === "select" && el.selectedOptions?.length) item.value = collapse([...el.selectedOptions].map((option) => option.label || option.text).join(", ")).slice(0, 120);
-    if (el.checked) item.checked = true;
-    if (el.disabled) item.disabled = true;
-    items.push(item);
-    return { item, number: items.length, secret };
-  };
-  const nameOf2 = (el, text2, secret) => collapse(
-    el.getAttribute("aria-label") || text2 || (el.localName === "input" && !secret && NO_VALUE_TYPES.has(el.type) ? el.value : "") || el.getAttribute("placeholder") || el.title || el.getAttribute("alt") || el.querySelector?.("img[alt]")?.alt || el.getAttribute("name") || ""
-  ).slice(0, 80);
-  const fenced = (code, lang) => {
-    const longest = Math.max(2, ...(code.match(/`{3,}/g) || []).map((run2) => run2.length));
-    const fence = "`".repeat(longest + 1);
-    return `${fence}${lang}
-${code.replace(/\n+$/, "")}
-${fence}`;
-  };
-  const langOf = (el) => {
-    const names = `${el.className || ""} ${el.querySelector?.("code")?.className || ""}`;
-    return /(?:^|\s)(?:lang|language)-([\w+#.-]+)/.exec(names)?.[1] || "";
-  };
-  const list = (el, ctx) => {
-    const ordered = el.localName === "ol";
-    let number = ordered ? Number(el.getAttribute("start") || 1) || 1 : 1;
-    const lines = [];
-    for (const child of childrenOf(el)) {
-      if (over2()) break;
-      if (child.nodeType !== 1 || child.localName !== "li") {
-        const loose = block(render(child, ctx));
-        if (loose) lines.push(loose);
-        continue;
-      }
-      const style = styleOf(child);
-      if (style.display === "none") continue;
-      let body2 = block(children(child, { ...ctx, depth: ctx.depth + 1, shown: style.visibility === "visible" }));
-      if (!body2.includes("```")) body2 = body2.replace(/\n{2,}/g, "\n");
-      const marker = ordered ? `${number++}. ` : "- ";
-      if (body2 === "") continue;
-      const pad2 = " ".repeat(marker.length);
-      lines.push(body2.split("\n").map((line, index) => (index === 0 ? marker : line ? pad2 : "") + line).join("\n"));
-    }
-    return keep(lines.join("\n"));
-  };
-  const cellText3 = (cell, ctx) => block(children(cell, ctx)).replace(/\n+/g, " <br> ").replace(/\|/g, "\\|");
-  const layoutTable = (table, rows2) => {
-    const role = table.getAttribute("role");
-    if (role === "presentation" || role === "none") return true;
-    if (table.querySelector("table")) return true;
-    return !rows2.some((row) => row.cells.length > 1);
-  };
-  const tableMarkdown = (table, ctx) => {
-    const rows2 = [...table.rows].filter((row) => styleOf(row).display !== "none");
-    const caption = table.caption ? oneLine(children(table.caption, ctx)) : "";
-    if (layoutTable(table, rows2)) {
-      return rows2.map((row) => [...row.cells].map((cell) => `
-
-${children(cell, ctx)}
-
-`).join("")).join("");
-    }
-    const grid = [];
-    const carry = [];
-    let width = 0;
-    for (const row of rows2.slice(0, limits.tableRows + 1)) {
-      if (over2()) break;
-      const line = [];
-      let column = 0;
-      const place = () => {
-        while (carry[column]?.left > 0) {
-          line[column] = carry[column].text;
-          carry[column].left -= 1;
-          column += 1;
-        }
-      };
-      for (const cell of row.cells) {
-        place();
-        if (styleOf(cell).display === "none") continue;
-        const text2 = cellText3(cell, ctx);
-        const span = Math.max(1, Math.min(limits.tableCols, Number(cell.colSpan) || 1));
-        const down = Math.max(1, Math.min(limits.tableRows, Number(cell.rowSpan) || 1));
-        for (let offset = 0; offset < span; offset += 1) {
-          line[column] = offset === 0 ? text2 : "";
-          if (down > 1) carry[column] = { text: offset === 0 ? text2 : "", left: down - 1 };
-          column += 1;
-        }
-      }
-      place();
-      width = Math.max(width, line.length);
-      grid.push(line);
-    }
-    width = Math.min(width, limits.tableCols);
-    if (grid.length === 0 || width === 0) return caption ? `
-
-${caption}
-
-` : "";
-    const format = (cells) => `| ${Array.from({ length: width }, (_, index) => cells[index] ?? "").join(" | ")} |`;
-    const out = [format(grid[0]), `|${" --- |".repeat(width)}`, ...grid.slice(1).map(format)];
-    if (rows2.length > limits.tableRows + 1) out.push(`… (table cut: ${rows2.length - limits.tableRows - 1} more rows)`);
-    return `${caption ? `
-
-Table: ${caption}` : ""}${keep(out.join("\n"))}`;
-  };
-  const frame3 = (el, ctx) => {
-    let doc = null;
-    try {
-      doc = el.contentDocument;
-    } catch {
-      doc = null;
-    }
-    const address = (() => {
-      try {
-        return doc?.location?.href || el.src || el.getAttribute("src") || "about:blank";
-      } catch {
-        return el.src || "about:blank";
-      }
-    })();
-    if (!doc) return `
-
-[iframe (cross-origin, not readable): ${address}]
-
-`;
-    if (ctx.frames >= limits.frameDepth) return `
-
-[iframe (nested too deep, not read): ${address}]
-
-`;
-    stats.frames += 1;
-    const title = collapse(el.title || doc.title);
-    const body2 = doc.body ? block(children(doc.body, { ...ctx, frames: ctx.frames + 1, depth: ctx.depth + 1, shown: true, pre: false })) : "";
-    return keep(`[iframe: ${title ? `${title} (${address})` : address}]
-${body2 || "(no text)"}
-[iframe end]`);
-  };
-  function children(el, ctx) {
-    let out = "";
-    for (const child of childrenOf(el)) {
-      if (over2()) break;
-      out += render(child, ctx);
-    }
-    return out;
-  }
-  function render(node, ctx) {
-    stats.nodes += 1;
-    if (node.nodeType === 3) {
-      if (!ctx.shown) return "";
-      const data = node.data.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "");
-      const text2 = ctx.pre ? data : data.replace(/[\t\n\r ]+/g, " ");
-      chars += text2.length;
-      return text2;
-    }
-    if (node.nodeType !== 1) return "";
-    const el = node;
-    const tag = el.localName;
-    if (SKIP.has(tag) || ctx.depth > limits.depth || over2()) return "";
-    const style = styleOf(el);
-    const display = style.display;
-    if (display === "none" || style.contentVisibility === "hidden") return "";
-    const shown = style.visibility === "visible";
-    const keepsSpace = String(style.whiteSpace || "").startsWith("pre") || style.whiteSpace === "break-spaces";
-    const next = { ...ctx, depth: ctx.depth + 1, shown };
-    if (display === "contents" && !SEMANTIC.test(tag) && !el.matches(ITEM)) return children(el, next);
-    if (style.overflowX !== "visible" || style.overflowY !== "visible") {
-      const box = el.getBoundingClientRect();
-      if (box.width === 0 || box.height === 0) return "";
-    }
-    if (tag === "br") return "\n";
-    if (tag === "hr") return "\n\n---\n\n";
-    if (tag === "img") {
-      const alt = collapse(el.getAttribute("alt"));
-      return shown && alt ? `[image: ${alt}]` : "";
-    }
-    if (tag === "canvas") {
-      const box = el.getBoundingClientRect();
-      return box.width >= 200 && box.height >= 100 ? "\n\n[canvas: drawn content, not readable]\n\n" : "";
-    }
-    if (tag === "iframe" || tag === "frame") {
-      const box = el.getBoundingClientRect();
-      return tag === "iframe" && (box.width < 2 || box.height < 2) ? "" : frame3(el, next);
-    }
-    const found = itemFor(el, style);
-    const mark2 = found ? `[#${found.number}]` : "";
-    if (tag === "input" || tag === "textarea" || tag === "select") {
-      if (found) found.item.name = nameOf2(el, tag === "select" ? "" : el.labels?.[0] ? collapse(el.labels[0].textContent) : "", found.secret);
-      return mark2 ? ` ${mark2} ` : "";
-    }
-    let body2;
-    if (tag === "pre") {
-      const code = shown ? String(el.innerText || el.textContent || "") : "";
-      chars += code.length;
-      body2 = code.trim() ? keep(fenced(code, langOf(el))) : "";
-    } else if (tag === "table") {
-      body2 = tableMarkdown(el, next);
-    } else if (tag === "ul" || tag === "ol") {
-      body2 = list(el, next);
-    } else if (tag === "details" && !el.open) {
-      const summary = [...el.children].find((child) => child.localName === "summary");
-      body2 = summary ? render(summary, next) : "";
-    } else {
-      body2 = children(el, { ...next, pre: keepsSpace });
-    }
-    if (found) found.item.name = nameOf2(el, oneLine(body2), found.secret);
-    const level = /^h([1-6])$/.exec(tag)?.[1] || (el.getAttribute("role") === "heading" ? el.getAttribute("aria-level") || "2" : "");
-    if (level) {
-      const title = oneLine(body2);
-      return title ? `
-
-${"#".repeat(Math.min(6, Number(level) || 2))} ${title}${mark2}
-
-` : mark2;
-    }
-    if (tag === "code" && !ctx.pre) {
-      const code = oneLine(body2);
-      if (!code) return mark2;
-      const ticks = code.includes("`") ? "``" : "`";
-      return `${ticks}${code}${ticks}${mark2}`;
-    }
-    if (tag === "blockquote") {
-      const quoted2 = block(body2);
-      return quoted2 ? keep(quoted2.split("\n").map((line) => line ? `> ${line}` : ">").join("\n")) : "";
-    }
-    const end = body2.trimEnd().length;
-    const marked2 = mark2 ? `${body2.slice(0, end)}${mark2}${body2.slice(end)}` : body2;
-    if (ctx.pre && !BLOCK_DISPLAY.test(display)) return marked2;
-    if (keepsSpace && BLOCK_DISPLAY.test(display) && tag !== "pre") {
-      return keep(expand(marked2).replace(/[ \t]+$/gm, "").replace(/\n{3,}/g, "\n\n").replace(/^\n+|\s+$/g, ""), "");
-    }
-    if (BLOCK_DISPLAY.test(display)) return `
-
-${marked2}
-
-`;
-    if (INLINE_BLOCK.test(display)) return ` ${marked2} `;
-    if (tag === "li") return ` · ${marked2}`;
-    return marked2;
-  }
-  const body = document.body;
-  let text = "";
-  if (body) {
-    text = block(render(body, { depth: 0, frames: 0, shown: true, pre: false })).replace(/\u00a0/g, " ");
-  }
-  if (text.length > limits.chars) {
-    text = text.slice(0, limits.chars);
-    stop ||= `the text passed ${limits.chars} characters`;
-  }
-  const page = {
-    url: location.href,
-    title: document.title,
-    lang: document.documentElement.lang || "",
-    description: document.querySelector('meta[name="description"]')?.content || "",
-    selection: String(getSelection() || "").slice(0, 4e3),
-    format: "markdown",
-    text,
-    items,
-    stats: { ...stats, ms: Math.round(performance.now() - started) }
-  };
-  if (stop) page.truncated = stop;
-  return page;
-}
-var readPageScript = (limits = READ_LIMITS) => `(${readPage})(${JSON.stringify(limits)})`;
-var READ_PAGE_SCRIPT = readPageScript();
-
-// src/client/shared-map.js
-function sharedMap(key, storage = globalThis.localStorage) {
-  const read = (fallback = {}) => {
-    if (!storage) return fallback;
-    try {
-      const value = JSON.parse(storage.getItem(key) ?? "{}");
-      return value !== null && typeof value === "object" && !Array.isArray(value) ? value : {};
-    } catch {
-      return fallback;
-    }
-  };
-  const update = (change, fallback = {}) => {
-    const base = read(fallback);
-    const next = change(base);
-    if (next === base) return next;
-    try {
-      storage?.setItem(key, JSON.stringify(next));
-    } catch {
-    }
-    return next;
-  };
-  return { key, read, update };
-}
-function setEntry(map, id, value) {
-  if (value === void 0) {
-    if (!Object.hasOwn(map, id)) return map;
-    const { [id]: _, ...rest } = map;
-    return rest;
-  }
-  return { ...map, [id]: value };
-}
-function toggleReaction(reactions, key, index, emoji) {
-  const entry = { ...reactions[key] };
-  const list = entry[index] ?? [];
-  entry[index] = list.includes(emoji) ? list.filter((item) => item !== emoji) : [...list, emoji];
-  if (entry[index].length === 0) delete entry[index];
-  const next = { ...reactions };
-  if (Object.keys(entry).length) next[key] = entry;
-  else delete next[key];
-  return next;
-}
-function setUnread(unread, id, value) {
-  if (Boolean(unread[id]) === value) return unread;
-  const next = { ...unread };
-  if (value) next[id] = true;
-  else delete next[id];
-  return next;
-}
-function noteLeft(seen, ids, now2) {
-  const next = { ...seen };
-  for (const id of ids) next[id] = Math.max(Number(next[id]) || 0, now2);
-  return next;
-}
-
-// src/client/bot-browsers.js
-var STORE_KEY = STORAGE.browsers;
-var MAX_LIVE = 6;
-var READ_TIMEOUT_MS = 1e4;
-var PREVIEW_TIMEOUT_MS = 3e3;
-var RESIZE_LATER_MS = 200;
-var SEARCH_URL = "https://www.bing.com/search?q=";
-var PREVIEW_SCRIPT = `(() => {
-  const meta = key => document.querySelector('meta[name="' + key + '"],meta[property="' + key + '"]')?.content ?? ''
-  const paragraph = [...document.querySelectorAll('main p, article p, p')].map(node => node.innerText ?? '').find(text => text.trim().length > 40) ?? ''
-  const text = meta('description') || meta('og:description') || paragraph || document.body?.innerText || ''
-  return text.replace(/\\s+/g, ' ').trim().slice(0, 200)
-})()`;
-var EMPTY3 = { url: "", title: "", favicon: null, loading: false, canGoBack: false, canGoForward: false, error: null, live: false, excerpt: "" };
-var CLASSIC_BROWSER_OWNER = "classic";
-var normalizeGuestUrl = (url) => !url || url === "about:blank" || String(url).startsWith("about:blank#") ? "" : String(url);
-function createAppViewProxy(bridge3, botId, tabId) {
-  const listeners3 = /* @__PURE__ */ new Map();
-  const state = { url: "", title: "", loading: false, canGoBack: false, canGoForward: false };
-  let readyOnce = false;
-  const fire = (name, event = {}) => {
-    for (const listener of listeners3.get(name) ?? []) listener({ type: name, ...event });
-  };
-  return {
-    isAppViewProxy: true,
-    style: {},
-    dataset: {},
-    addEventListener(name, listener, options = {}) {
-      listeners3.set(name, [...listeners3.get(name) ?? [], listener]);
-      options.signal?.addEventListener("abort", () => this.removeEventListener(name, listener), { once: true });
-    },
-    removeEventListener(name, listener) {
-      listeners3.set(name, (listeners3.get(name) ?? []).filter((item) => item !== listener));
-    },
-    setAttribute() {
-    },
-    remove() {
-      void bridge3.views.place(tabId, null, false);
-    },
-    getURL() {
-      return state.url;
-    },
-    getTitle() {
-      return state.title;
-    },
-    isLoading() {
-      return state.loading;
-    },
-    canGoBack() {
-      return state.canGoBack;
-    },
-    canGoForward() {
-      return state.canGoForward;
-    },
-    loadURL(url) {
-      return bridge3.views.navigate(botId, tabId, url);
-    },
-    executeJavaScript(script) {
-      return bridge3.views.read(botId, tabId, script);
-    },
-    goBack() {
-      return bridge3.views.command(botId, tabId, "back");
-    },
-    goForward() {
-      return bridge3.views.command(botId, tabId, "forward");
-    },
-    reload() {
-      return bridge3.views.command(botId, tabId, "reload");
-    },
-    stop() {
-      return bridge3.views.command(botId, tabId, "stop");
-    },
-    focus() {
-      return bridge3.views.focus(botId, tabId);
-    },
-    update(next, { silent = false } = {}) {
-      const wasLoading = state.loading;
-      const prevUrl = state.url;
-      const prevTitle = state.title;
-      Object.assign(state, next);
-      if (silent) {
-        if (!state.loading && state.live !== false) readyOnce = true;
-        return;
-      }
-      if (!state.loading && !readyOnce) {
-        readyOnce = true;
-        fire("dom-ready");
-        return;
-      }
-      if (wasLoading && !state.loading) {
-        fire("did-stop-loading");
-        return;
-      }
-      if (state.url !== prevUrl) fire("did-navigate");
-      else if (state.title !== prevTitle) fire("page-title-updated");
-    }
-  };
-}
-var METADATA_HOST = /^(169\.254\.\d+\.\d+|\[fd00:ec2::254\]|metadata\.google\.internal)$/i;
-var BLOCKED = "Cloud metadata addresses do not open here.";
-var blockedAddress = (url) => URL.canParse(url) && METADATA_HOST.test(new URL(url).hostname);
-function browserAddress(input) {
-  const text = String(input ?? "").trim();
-  if (text === "") return null;
-  if (/^[a-z][a-z\d+.-]*:\/\//i.test(text)) return /^https?:\/\//i.test(text) && URL.canParse(text) ? new URL(text).href : null;
-  if (/^(about|javascript|data|file|blob|chrome|devtools|view-source):/i.test(text)) return null;
-  const host = text.split(/[/?#]/)[0];
-  const local = /^(localhost|127(\.\d+){3}|10(\.\d+){3}|192\.168(\.\d+){2}|172\.(1[6-9]|2\d|3[01])(\.\d+){2}|\[[\da-f:]+\])(:\d+)?$/i.test(host);
-  const looksLikeHost = !/\s/.test(text) && (local || /^[^\s.]+(\.[^\s.]+)+(:\d+)?$/.test(host));
-  if (looksLikeHost && URL.canParse(`http://${text}`)) return new URL(`${local ? "http" : "https"}://${text}`).href;
-  return `${SEARCH_URL}${encodeURIComponent(text)}`;
-}
-function createBotBrowsers({ bridge: bridge3, createSource: createSource2, storage = globalThis.localStorage, document: doc = globalThis.document, guestFactory }) {
-  const views = /* @__PURE__ */ new Map();
-  const owner = /* @__PURE__ */ new Map();
-  const previewing = /* @__PURE__ */ new Set();
-  const tabs = createSource2({});
-  const pages = createSource2({});
-  const holds = createSource2({});
-  const store = sharedMap(STORE_KEY, storage);
-  let saved = store.read();
-  const seen = /* @__PURE__ */ new Set();
-  let layer;
-  let shown = null;
-  let rect = null;
-  let visible = false;
-  let resizeLater = 0;
-  let disposed = false;
-  let serial2 = 0;
-  const makeGuest = guestFactory ?? (bridge3.views ? ({ botId, tabId }) => ({ element: createAppViewProxy(bridge3, botId, tabId), appView: true }) : ({ document: document2 }) => ({ element: document2.createElement("webview"), appView: false }));
-  const appViewEvents = bridge3.views?.subscribe?.((change) => {
-    const { botId, tabId } = change ?? {};
-    if (!botId || !tabId) return;
-    if (change.type === "closed") {
-      const entry2 = views.get(tabId);
-      entry2?.stop();
-      views.delete(tabId);
-      owner.delete(tabId);
-      tabs.set((snapshot) => {
-        const current2 = snapshot[botId];
-        if (!current2) return snapshot;
-        const ids = current2.ids.filter((id) => id !== tabId);
-        if (ids.length === 0) {
-          const next = { ...snapshot };
-          delete next[botId];
-          return next;
-        }
-        return { ...snapshot, [botId]: { ids, active: current2.active === tabId ? ids.at(-1) : current2.active } };
-      });
-      pages.set((snapshot) => {
-        const { [tabId]: _, ...rest } = snapshot;
-        return rest;
-      });
-      persist(botId);
-      return;
-    }
-    if (!owner.has(tabId)) owner.set(tabId, botId);
-    if (change.type === "created") {
-      ensureTabs(botId);
-      tabs.set((snapshot) => {
-        const own = snapshot[botId] ?? { ids: [], active: null };
-        if (own.ids.includes(tabId)) return snapshot;
-        return { ...snapshot, [botId]: { ids: [...own.ids, tabId], active: tabId } };
-      });
-      publish2(tabId, { url: normalizeGuestUrl(change.url), title: change.title ?? "", live: true });
-      persist(botId);
-      void open(tabId);
-    }
-    const cleanChange = "url" in change ? { ...change, url: normalizeGuestUrl(change.url) } : change;
-    const entry = views.get(tabId);
-    if (entry?.appView) {
-      const wasLoading = entry.element.isLoading();
-      const prevUrl = entry.element.getURL();
-      entry.botAttached = cleanChange.botAttached === true;
-      entry.ready = cleanChange.live !== false && cleanChange.loading !== true;
-      entry.element.update(cleanChange, { silent: true });
-      if (entry.ready) {
-        observe(entry, cleanChange);
-        const nextUrl = entry.element.getURL();
-        if (wasLoading || nextUrl !== prevUrl || entry.previewedUrl !== nextUrl) {
-          void preview(tabId);
-        }
-      } else {
-        publish2(tabId, cleanChange);
-      }
-      return;
-    }
-    publish2(tabId, cleanChange);
-  });
-  const savedTab = (botId, tabId) => saved[botId]?.tabs?.find((entry) => entry.id === tabId);
-  const publish2 = (tabId, patch) => pages.set((state) => {
-    const botId = owner.get(tabId);
-    return { ...state, [tabId]: { ...EMPTY3, ...savedTab(botId, tabId), ...state[tabId], ...patch } };
-  });
-  const save = (botId, entry) => {
-    saved = store.update((stored) => setEntry(stored, botId, entry), saved);
-  };
-  const persist = (botId) => {
-    const state = tabs.getSnapshot()[botId];
-    const snapshot = pages.getSnapshot();
-    const next = state && {
-      tabs: state.ids.map((id) => ({ id, url: snapshot[id]?.url ?? "", title: snapshot[id]?.title ?? "" })),
-      active: state.active
-    };
-    if (JSON.stringify(saved[botId] ?? null) === JSON.stringify(next ?? null)) return;
-    save(botId, next);
-  };
-  const ensureTabs = (botId) => {
-    if (tabs.getSnapshot()[botId] !== void 0) return;
-    const entries2 = saved[botId]?.tabs ?? [];
-    const ids = entries2.map((entry) => entry.id);
-    const active = ids.includes(saved[botId]?.active) ? saved[botId].active : ids.at(-1) ?? null;
-    for (const entry of entries2) owner.set(entry.id, botId);
-    tabs.set((state) => ({ ...state, [botId]: { ids, active } }));
-    for (const entry of entries2) publish2(entry.id, { url: entry.url ?? "", title: entry.title ?? "", live: false });
-  };
-  const ensureLayer = () => {
-    if (layer?.isConnected) return layer;
-    layer = doc.createElement("div");
-    layer.className = "bt-browser-layer";
-    Object.assign(layer.style, {
-      position: "fixed",
-      top: "0",
-      left: "0",
-      width: "0",
-      height: "0",
-      zIndex: "41",
-      pointerEvents: "none",
-      webkitAppRegion: "initial"
-    });
-    doc.body.append(layer);
-    return layer;
-  };
-  const place = (entry) => {
-    const box = rect ?? { left: 0, top: 0, width: 800, height: 600 };
-    const onScreen = shown === entry.tabId && visible && Boolean(rect);
-    if (entry.appView) {
-      void bridge3.views.place(entry.tabId, box, onScreen);
-      return;
-    }
-    Object.assign(entry.element.style, {
-      left: `${box.left}px`,
-      top: `${box.top}px`,
-      width: `${box.width}px`,
-      height: `${box.height}px`,
-      visibility: onScreen ? "visible" : "hidden",
-      pointerEvents: onScreen ? "auto" : "none"
-    });
-  };
-  async function preview(tabId) {
-    const entry = views.get(tabId);
-    const url = entry?.element.getURL() ?? "";
-    if (entry === void 0 || !entry.ready || !/^https?:/i.test(url) || previewing.has(tabId)) return false;
-    previewing.add(tabId);
-    let timer2;
-    const timeout = new Promise((resolve2) => {
-      timer2 = setTimeout(() => resolve2(""), PREVIEW_TIMEOUT_MS);
-    });
-    try {
-      const excerpt = await Promise.race([entry.element.executeJavaScript(PREVIEW_SCRIPT), timeout]);
-      if (typeof excerpt !== "string" || excerpt === "" || views.get(tabId) !== entry) return false;
-      entry.previewedUrl = url;
-      publish2(tabId, { excerpt });
-      return true;
-    } catch {
-      return false;
-    } finally {
-      clearTimeout(timer2);
-      previewing.delete(tabId);
-    }
-  }
-  const observe = (entry, extra) => {
-    const { element } = entry;
-    if (!entry.ready) return;
-    const rawUrl = element.getURL();
-    if (rawUrl === "about:blank" || rawUrl.startsWith("about:blank#")) return;
-    const url = normalizeGuestUrl(rawUrl);
-    if (entry.fresh) {
-      element.clearHistory();
-      entry.fresh = false;
-    }
-    const title = element.getTitle();
-    const safeExtra = extra && "url" in extra ? { ...extra, url: normalizeGuestUrl(extra.url) } : extra;
-    publish2(entry.tabId, { ...safeExtra, url, title, loading: element.isLoading(), canGoBack: element.canGoBack(), canGoForward: element.canGoForward(), live: extra?.live ?? true });
-    persist(entry.botId);
-  };
-  async function create(tabId) {
-    const botId = owner.get(tabId);
-    const guest = await makeGuest({ bridge: bridge3, document: doc, botId, tabId });
-    const pending = pages.getSnapshot()[tabId]?.url || savedTab(botId, tabId)?.url;
-    const reservation = guest.appView ? void 0 : await bridge3.acquire(`bot:${botId}`);
-    if (disposed) {
-      if (reservation) await bridge3.release(reservation.lease).catch(() => {
-      });
-      else await bridge3.views.close(botId, tabId).catch(() => {
-      });
-      return void 0;
-    }
-    if (guest.appView) await bridge3.views.create(botId, tabId, pending ?? "");
-    const element = guest.element;
-    element.dataset.sidebarBrowserFrame = "webview";
-    Object.assign(element.style, { position: "fixed", display: "flex", border: "0", pointerEvents: "auto", background: "#fff" });
-    element.dataset.btBrowser = tabId;
-    if (!guest.appView) {
-      element.setAttribute("name", reservation.lease);
-      element.setAttribute("partition", reservation.partition);
-      element.setAttribute("allowpopups", "");
-      element.setAttribute("src", `about:blank#${reservation.lease}`);
-    }
-    const entry = { botId, tabId, element, lease: reservation?.lease, appView: guest.appView, botAttached: false, ready: false, fresh: !guest.appView, pending: guest.appView ? void 0 : pending, usedAt: Date.now() };
-    const lifetime = new AbortController();
-    entry.stop = () => lifetime.abort();
-    const { signal } = lifetime;
-    if (!guest.appView) {
-      const unsubscribe = bridge3.onOpenRequested(reservation.lease, (url) => void openTab(botId, url));
-      signal.addEventListener("abort", unsubscribe, { once: true });
-    }
-    element.addEventListener("dom-ready", () => {
-      entry.ready = true;
-      observe(entry);
-      if (entry.pending) {
-        const url = entry.pending;
-        entry.pending = void 0;
-        void element.loadURL(url).catch(() => {
-        });
-      }
-    }, { signal });
-    for (const name of ["did-navigate", "did-navigate-in-page", "did-start-loading", "did-stop-loading", "page-title-updated"]) {
-      element.addEventListener(name, () => observe(entry), { signal });
-    }
-    element.addEventListener("did-stop-loading", () => {
-      void preview(tabId);
-    }, { signal });
-    element.addEventListener("page-favicon-updated", (event) => {
-      const favicon = event.favicons?.[0];
-      if (typeof favicon === "string" && favicon.startsWith("data:")) publish2(tabId, { favicon });
-    }, { signal });
-    element.addEventListener("did-start-navigation", (event) => {
-      if (!event.isMainFrame) return;
-      if (blockedAddress(event.url)) {
-        element.stop();
-        publish2(tabId, { loading: false, error: BLOCKED });
-        return;
-      }
-      publish2(tabId, { loading: true, error: null });
-    }, { signal });
-    element.addEventListener("did-fail-load", (event) => {
-      if (event.isMainFrame && event.errorCode !== -3) publish2(tabId, { loading: false, error: event.errorDescription || `Error ${event.errorCode}` });
-    }, { signal });
-    element.addEventListener("render-process-gone", () => {
-      if (views.get(tabId) === void 0) return;
-      void release(tabId);
-      publish2(tabId, { loading: false, error: "The page crashed." });
-    }, { signal });
-    views.set(tabId, entry);
-    if (!guest.appView) ensureLayer().append(element);
-    place(entry);
-    publish2(tabId, { live: true, loading: Boolean(entry.pending) });
-    if (guest.appView) {
-      const state = (await bridge3.views.sync(botId)).find((view) => view.tabId === tabId);
-      if (state) {
-        const cleanState = "url" in state ? { ...state, url: normalizeGuestUrl(state.url) } : state;
-        entry.botAttached = cleanState.botAttached === true;
-        if (cleanState.live === false) {
-          entry.ready = false;
-          element.update(cleanState, { silent: true });
-          publish2(tabId, cleanState);
-        } else {
-          element.update(cleanState);
-        }
-      }
-    }
-    return entry;
-  }
-  const opening = /* @__PURE__ */ new Map();
-  function open(tabId) {
-    const entry = views.get(tabId);
-    if (entry) return Promise.resolve(entry);
-    let job = opening.get(tabId);
-    if (job === void 0) {
-      job = create(tabId).catch((error) => {
-        console.warn("[ds-bot] browser acquire", error);
-        publish2(tabId, { loading: false, error: String(error?.message ?? error) });
-        return void 0;
-      }).finally(() => opening.delete(tabId));
-      opening.set(tabId, job);
-      void job.then(() => trim());
-    }
-    return job;
-  }
-  function trim() {
-    const idle = [...views.values()].filter((entry) => !entry.appView && !entry.botAttached && entry.tabId !== shown).sort((a, b2) => a.usedAt - b2.usedAt);
-    while ([...views.values()].filter((entry) => !entry.appView).length > MAX_LIVE && idle.length > 0) void release(idle.shift().tabId);
-  }
-  async function release(tabId) {
-    const entry = views.get(tabId);
-    if (entry === void 0) return;
-    if (entry.appView) {
-      await bridge3.views.place(tabId, rect ?? { left: 0, top: 0, width: 800, height: 600 }, false);
-      return;
-    }
-    views.delete(tabId);
-    entry.stop();
-    entry.element.remove();
-    publish2(tabId, { live: false, loading: false });
-    await bridge3.release(entry.lease).catch((error) => console.warn("[ds-bot] browser release", error));
-  }
-  function openTab(botId, url) {
-    ensureTabs(botId);
-    const tabId = `t${Date.now().toString(36)}-${++serial2}`;
-    owner.set(tabId, botId);
-    tabs.set((state) => {
-      const own = state[botId] ?? { ids: [], active: null };
-      return { ...state, [botId]: { ids: [...own.ids, tabId], active: tabId } };
-    });
-    publish2(tabId, { url: "", title: "", live: false });
-    if (typeof url === "string" && url !== "") void navigate(tabId, url);
-    persist(botId);
-    return tabId;
-  }
-  async function closeTab(botId, tabId) {
-    const state = tabs.getSnapshot()[botId];
-    if (state === void 0 || !state.ids.includes(tabId)) return;
-    await opening.get(tabId)?.catch(() => {
-    });
-    if (shown === tabId) await show2(null);
-    if (views.get(tabId)?.appView) {
-      await bridge3.views.close(botId, tabId);
-      views.get(tabId)?.stop();
-      views.delete(tabId);
-    } else await release(tabId);
-    tabs.set((snapshot) => {
-      const current2 = snapshot[botId];
-      if (current2 === void 0 || !current2.ids.includes(tabId)) return snapshot;
-      const at2 = current2.ids.indexOf(tabId);
-      const ids = current2.ids.filter((id) => id !== tabId);
-      const active = current2.active === tabId ? ids[Math.min(at2, ids.length - 1)] ?? null : current2.active;
-      const next = { ...snapshot };
-      if (ids.length === 0) delete next[botId];
-      else next[botId] = { ids, active };
-      return next;
-    });
-    owner.delete(tabId);
-    pages.set((snapshot) => {
-      if (snapshot[tabId] === void 0) return snapshot;
-      const { [tabId]: _, ...rest } = snapshot;
-      return rest;
-    });
-    persist(botId);
-  }
-  function activate(botId, tabId) {
-    ensureTabs(botId);
-    const state = tabs.getSnapshot()[botId];
-    if (state === void 0 || !state.ids.includes(tabId) || state.active === tabId) return;
-    tabs.set((snapshot) => ({ ...snapshot, [botId]: { ...state, active: tabId } }));
-    persist(botId);
-  }
-  const activeTab = (botId) => tabs.getSnapshot()[botId]?.active ?? null;
-  async function show2(tabId, box = null) {
-    if (tabId !== null && tabId === shown && visible && box !== null) {
-      rect = box;
-      const entry2 = views.get(tabId);
-      if (entry2) place(entry2);
-      clearTimeout(resizeLater);
-      resizeLater = setTimeout(() => {
-        for (const other of views.values()) place(other);
-      }, RESIZE_LATER_MS);
-      return;
-    }
-    shown = tabId;
-    if (box) rect = box;
-    visible = tabId !== null && box !== null;
-    for (const entry2 of views.values()) place(entry2);
-    if (tabId === null) return;
-    if (box === null && !views.has(tabId)) {
-      const knownUrl = normalizeGuestUrl(pages.getSnapshot()[tabId]?.url || savedTab(owner.get(tabId), tabId)?.url);
-      if (!knownUrl) return;
-    }
-    const entry = await open(tabId);
-    if (entry === void 0 || shown !== tabId) return;
-    entry.usedAt = Date.now();
-    place(entry);
-  }
-  async function navigate(tabId, input) {
-    const url = browserAddress(input);
-    if (url === null || blockedAddress(url)) {
-      publish2(tabId, { error: url === null ? "Only http and https addresses open here." : BLOCKED });
-      return false;
-    }
-    const entry = await open(tabId);
-    if (entry === void 0) return false;
-    publish2(tabId, { url, loading: true, error: null });
-    persist(owner.get(tabId));
-    if (!entry.ready) entry.pending = url;
-    else void entry.element.loadURL(url).catch(() => {
-    });
-    return true;
-  }
-  async function forget(botId) {
-    ensureTabs(botId);
-    for (const tabId of tabs.getSnapshot()[botId]?.ids ?? []) {
-      await opening.get(tabId)?.catch(() => {
-      });
-      if (shown === tabId) await show2(null);
-      if (views.get(tabId)?.appView) {
-        await bridge3.views.close(botId, tabId);
-        views.get(tabId)?.stop();
-        views.delete(tabId);
-      } else await release(tabId);
-      owner.delete(tabId);
-      pages.set((snapshot) => {
-        if (snapshot[tabId] === void 0) return snapshot;
-        const { [tabId]: _, ...rest } = snapshot;
-        return rest;
-      });
-    }
-    tabs.set((snapshot) => {
-      if (snapshot[botId] === void 0) return snapshot;
-      const { [botId]: _, ...rest } = snapshot;
-      return rest;
-    });
-    save(botId, void 0);
-    seen.delete(botId);
-    await bridge3.forget?.(`bot:${botId}`)?.catch((error) => console.warn("[ds-bot] browser forget", error));
-  }
-  return {
-    tabs,
-    pages,
-    holds,
-    setHolds(value) {
-      holds.set(value && typeof value === "object" ? value : {});
-    },
-    /** Restore a Bot's saved strip (or an empty one) so the panel can render it. */
-    ensureTabs,
-    openTab,
-    closeTab,
-    activate,
-    preview,
-    show: show2,
-    navigate,
-    command(tabId, name) {
-      const entry = views.get(tabId);
-      if (!entry?.ready) return;
-      if (name === "back" && entry.element.canGoBack()) entry.element.goBack();
-      else if (name === "forward" && entry.element.canGoForward()) entry.element.goForward();
-      else if (name === "reload") entry.element.reload();
-      else if (name === "stop") entry.element.stop();
-    },
-    focus(tabId) {
-      views.get(tabId)?.element.focus();
-    },
-    /** Pages a read can reach: each Bot's active tab, live and showing a document. */
-    openPages() {
-      const open2 = {};
-      const snapshot = pages.getSnapshot();
-      for (const [botId, state] of Object.entries(tabs.getSnapshot())) {
-        if (botId === CLASSIC_BROWSER_OWNER) continue;
-        const tabId = state.active;
-        const entry = tabId ? views.get(tabId) : void 0;
-        const page = tabId ? snapshot[tabId] : void 0;
-        const url = normalizeGuestUrl(page?.url);
-        if (entry?.ready && page?.live !== false && url) open2[botId] = { url, title: page.title };
-      }
-      return open2;
-    },
-    /** A Bot's read reaches its active tab. */
-    async read(botId) {
-      const tabId = activeTab(botId);
-      const entry = tabId ? views.get(tabId) : void 0;
-      if (!entry?.ready) throw new Error("This Bot has no browser page open.");
-      let timer2;
-      const timeout = new Promise((_, reject) => {
-        timer2 = setTimeout(() => reject(new Error("The page took too long to read.")), READ_TIMEOUT_MS);
-      });
-      try {
-        return await Promise.race([entry.element.executeJavaScript(READ_PAGE_SCRIPT), timeout]);
-      } finally {
-        clearTimeout(timer2);
-      }
-    },
-    noteRead(botId) {
-      const tabId = activeTab(botId);
-      if (tabId) publish2(tabId, { readAt: Date.now() });
-    },
-    release,
-    forget,
-    /** Forget every Bot outside `botIds`, as when Bots were deleted from another window. */
-    retain(botIds) {
-      const keep = new Set(botIds);
-      const known = /* @__PURE__ */ new Set([...Object.keys(tabs.getSnapshot()), ...Object.keys(saved), ...owner.values(), ...seen]);
-      for (const entry of views.values()) known.add(entry.botId);
-      for (const botId of keep) seen.add(botId);
-      return Promise.all([...known].filter((botId) => !keep.has(botId)).map(forget));
-    },
-    dispose() {
-      disposed = true;
-      clearTimeout(resizeLater);
-      for (const entry of views.values()) {
-        if (entry.appView) void bridge3.views.place(entry.tabId, rect ?? { left: 0, top: 0, width: 800, height: 600 }, false);
-        else void release(entry.tabId);
-      }
-      appViewEvents?.();
-      layer?.remove();
-    }
-  };
-}
-var POLL_TIMEOUT_MS = 8e3;
-function serveBrowserReads({ browsers, post, clientId = globalThis.crypto.randomUUID(), retryMs = 1e3 }) {
-  let stopped = false;
-  let poll;
-  let stopBackoff;
-  let reported = "";
-  const answered = /* @__PURE__ */ new Map();
-  const answer = async ({ id, botId }) => {
-    let job = answered.get(id);
-    if (job === void 0) {
-      job = (async () => {
-        try {
-          const result = { id, ok: true, page: await browsers.read(botId) };
-          browsers.noteRead(botId);
-          return result;
-        } catch (error) {
-          return { id, ok: false, error: error instanceof Error ? error.message : String(error) };
-        }
-      })();
-      answered.set(id, job);
-      if (answered.size > 200) answered.delete(answered.keys().next().value);
-    }
-    await post("browser-result", await job).catch((error) => console.warn("[ds-bot] browser result", error));
-  };
-  const loop2 = async () => {
-    let failures = 0;
-    while (!stopped) {
-      const current2 = poll = new AbortController();
-      const open = browsers.openPages();
-      reported = JSON.stringify(open);
-      let expired2 = false;
-      const timeout = setTimeout(() => {
-        expired2 = true;
-        current2.abort();
-      }, POLL_TIMEOUT_MS);
-      try {
-        const response = await post("browser-wait", { clientId, open }, current2.signal);
-        browsers.setHolds?.(response?.holds);
-        failures = 0;
-        const requests = Array.isArray(response) ? response : response?.requests;
-        for (const request of Array.isArray(requests) ? requests : []) void answer(request);
-        continue;
-      } catch (error) {
-        if (stopped) return;
-        if (current2.signal.aborted && !expired2 && error?.code !== "HTTP_503") continue;
-        failures += 1;
-      } finally {
-        clearTimeout(timeout);
-      }
-      await new Promise((resolve2) => {
-        const timer2 = setTimeout(resolve2, Math.min(3e4, retryMs * 2 ** Math.min(failures, 5)));
-        stopBackoff = () => {
-          clearTimeout(timer2);
-          resolve2();
-        };
-      });
-      stopBackoff = void 0;
-    }
-  };
-  const offPages = browsers.pages.subscribe(() => {
-    if (JSON.stringify(browsers.openPages()) !== reported) poll?.abort();
-  });
-  void loop2();
-  return () => {
-    stopped = true;
-    offPages();
-    poll?.abort();
-    stopBackoff?.();
-  };
-}
-
 // src/client/command-actions.js
 var SCHEDULED_TASK = "scheduled-task";
 var NEW_PART = "new-part";
@@ -91114,16 +92949,6 @@ function listedOpener({ list, open, refresh, current: current2, begin, done, fai
   };
 }
 
-// src/client/polling.js
-var POLL_MAX_MS = 5e3;
-function pollDelay(base, unchanged) {
-  const steps = Math.min(Math.max(unchanged, 0), 8);
-  return Math.min(base * 2 ** steps, Math.max(base, POLL_MAX_MS));
-}
-function needsIdleSample(computer, settings) {
-  return Object.values(computer?.bots ?? {}).some((entry) => entry?.waitingFor === "user-idle") || Object.values(settings?.bots ?? {}).some((bot) => bot?.level === "foreground" || bot?.level === "full");
-}
-
 // src/client/agent-new.js
 function agentSessionToReuse(list, latest, pending) {
   if (pending !== void 0 && list.byId[pending] === void 0) return pending;
@@ -91585,7 +93410,7 @@ function installAgentForks({ sessions, ownerOf, hasAgent, pending, adopt: adopt2
 }
 
 // src/client/index.js
-var inject = ["sessions", "uiWorkspace", "uiConversation", "slots", "theme", "layout"];
+var inject = ["sessions", "uiWorkspace", "uiConversation", "uiSession", "slots", "theme", "layout"];
 var WINDOWS = globalThis.navigator?.userAgentData?.platform === "Windows" || /^Win/u.test(globalThis.navigator?.platform ?? "");
 function apply(ctx) {
   ctx.effect(() => installLocale(ctx.get("locale")), "ds-bot: interface copy");
@@ -92126,7 +93951,7 @@ function apply(ctx) {
     }
   };
   const actions = {
-    ...teamActions({ call, after, partFor, roster, ui, live, cards, heldCards, turnClock, panelFolded }),
+    ...teamActions2({ call, after, partFor, roster, ui, live, cards, heldCards, turnClock, panelFolded }),
     openBoard: () => ui.set((state) => ({ ...state, board: true, settings: null, details: null, newChat: null, palette: null, menu: null })),
     closeBoard: () => ui.set((state) => ({ ...state, board: false })),
     // The files a group row names open DSH's own review tab for that turn. The tab reads

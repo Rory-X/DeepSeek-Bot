@@ -1,13 +1,55 @@
 import { countCards, heldCardKey } from './sources.js'
 import { noteClientError } from './diagnostics.js'
+import { sectionFoldWrites } from './team-core/actions.js'
+
+export { sectionFoldWrites }
 
 // The actions every window that draws the Bot views shares: dialogs and panels (the `ui`
 // source), requests to the host, and the notes the transcript keeps. The shell around the
 // views adds navigation and its own panels. `after` reads the team again once a request
 // is done; `partFor` maps a Bot id, or any part of its chat, to its current part.
-export function teamActions({ call, after, partFor, roster, ui, live, cards, heldCards, turnClock, panelFolded }) {
+export function teamActions({ call, after, partFor, roster, ui, live, cards, heldCards, turnClock, panelFolded, foldWrites }) {
   // A memory is a Bot's or a group chat's; both are opened by id.
   const memoryOf = id => (roster.getSnapshot().roomsById[id] ? { roomId: id } : { botId: id })
+  const sectionSaves = new Map()
+  const foldState = foldWrites ?? sectionFoldWrites()
+  const saveSection = async (payload) => {
+    const { id, collapsed } = payload
+    if (typeof id !== 'string' || !id || typeof collapsed !== 'boolean' || Object.keys(payload).some(key => key !== 'id' && key !== 'collapsed')) {
+      return after(call('section-save', payload))
+    }
+    const previous = sectionSaves.get(id)
+    const save = async () => {
+      const reply = await call('section-save', { ...payload, withRevision: true })
+      const { section: saved, revision } = reply
+      if (!Number.isSafeInteger(revision)) return after(Promise.resolve(reply))
+      if (!saved) return saved
+      roster.set(state => {
+        // The full roster revision describes the last state read, not this one field.
+        if (state.revision >= revision) return state
+        foldState?.note(id, saved.collapsed, revision)
+        const section = state.sections?.find(section => section.id === id)
+        if (!section || Boolean(section.collapsed) === Boolean(saved.collapsed)) return state
+        return { ...state, sections: state.sections.map(entry => (entry === section ? { ...entry, collapsed: saved.collapsed } : entry)) }
+      })
+      return saved
+    }
+    const pending = previous ? previous.then(save, save) : Promise.resolve().then(save)
+    sectionSaves.set(id, pending)
+    ui.set(state => ({ ...state, sectionFolds: { ...state.sectionFolds, [id]: collapsed } }))
+    try {
+      return await pending
+    } finally {
+      if (sectionSaves.get(id) === pending) {
+        sectionSaves.delete(id)
+        ui.set(state => {
+          const sectionFolds = { ...state.sectionFolds }
+          delete sectionFolds[id]
+          return { ...state, sectionFolds }
+        })
+      }
+    }
+  }
   // Cards of long pastes, numbered as they come; each waits for the shell's attachment.
   let pastes = 0
   const pasteState = (state, sessionId, blocks) => ({ ...state, paste: { ...state.paste, [sessionId]: blocks } })
@@ -161,6 +203,7 @@ export function teamActions({ call, after, partFor, roster, ui, live, cards, hel
     }),
     clearQuote: token => ui.set(state => (state.quote?.token === token ? { ...state, quote: null } : state)),
     setFlags: (id, flags) => after(call('set-flags', { id, ...flags })),
+    saveSection,
     deleteRoom: id => after(call('delete-room', { id })),
     openMenu: (menu) => { ui.set(state => ({ ...state, menu, palette: null })) },
     closeMenu: () => { ui.set(state => (state.menu ? { ...state, menu: null } : state)) },
@@ -182,6 +225,11 @@ export function teamActions({ call, after, partFor, roster, ui, live, cards, hel
     efforts: ref => call('efforts', { ref }),
     // Model providers and their API keys; DSH keeps them, and a key only travels to the host.
     providers: () => call('providers'),
+    chatgpt: () => call('chatgpt'),
+    chatgptSignIn: body => call('chatgpt-sign-in', body),
+    chatgptCancel: () => call('chatgpt-cancel'),
+    chatgptSignOut: () => call('chatgpt-sign-out'),
+    chatgptModels: () => call('chatgpt-models'),
     setProviderKey: (provider, value) => after(call('provider-key', { provider, value })),
     addProvider: body => after(call('provider-add', body)),
     providerModels: body => call('provider-models', body),

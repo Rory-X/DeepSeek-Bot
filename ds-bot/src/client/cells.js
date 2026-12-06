@@ -21,7 +21,7 @@ import { mdLabels, t } from './i18n.js'
 import { call } from './api.js'
 import { failureLabel } from './diagnostics.js'
 import { turnReasoning, turnActivity, thinkingStep, opensReply, stepLiveActivity } from './turn-reasoning.js'
-import { compressedRelayPreview, parseReplies, relayRange, stackReplies } from '../shared/group-replies.js'
+import { compressedRelayPreview, parseReplies, presentedFiles, relayRange, stackReplies } from '../shared/group-replies.js'
 import { FOLD_AT, FOLD_HUGE, stripLongNote, useFold } from './fold.js'
 import { ReplyGuide } from './reading.js'
 import { noHover, useViewport, viewBottom } from './motion.js'
@@ -29,7 +29,8 @@ import { placeToolbar, rectOf, registerOpenToolbar, closeOtherToolbars } from '.
 import { createHoverLinger, HOVER_LINGER_MS } from './hover-linger.js'
 import { BtwCardView } from './btw.js'
 import { partIndexOf, withBtwRows } from './btw-model.js'
-import { ViaTag } from './user-message.js'
+import { ViaTag, EarlierUserAttachments, PresentedFiles } from './user-message.js'
+import { botReactionIdentity, firstPendingLegacyKey, postReactionIdentity, readReactionsFor } from './reaction-key.js'
 import { layoutOf, thinkingShown } from './themes.js'
 
 export { clockLabel }
@@ -47,7 +48,7 @@ const useNullUi = () => null
 // `fold`: past what a bubble folds (fold.js); `whole`: the last text is only the start
 // of its message (see useFold). `time` marks the bubbles' message below them; a caller
 // whose own head already shows one (the flat speaker line, the group name row) leaves it unset.
-export function Bubbles({ texts, roster, selfId, actions, streaming, sessionId, msgKey, useUi, lead, mentions, fold = FOLD_AT, whole, time, textInteractionSource }) {
+export function Bubbles({ texts, roster, selfId, actions, streaming, sessionId, msgKey, legacyMsgKeys, useUi, lead, mentions, fold = FOLD_AT, whole, time, mentionTime = time, mentionTimesByText, mentionRefsByText, textInteractionSource }) {
   const onClick = (event) => {
     const target = mentionTarget(event)
     if (target === null) return
@@ -55,14 +56,25 @@ export function Bubbles({ texts, roster, selfId, actions, streaming, sessionId, 
     event.stopPropagation()
     actions.openSession(target)
   }
-  const cleaned = texts.map(stripToolCallTags).filter(text => text.trim() !== '')
+  const cleaned = texts.map((text, sourceIndex) => ({ text: stripToolCallTags(text), sourceIndex })).filter(({ text }) => text.trim() !== '')
   const useReadUi = useUi ?? useNullUi
-  const reactions = useReadUi(state => (msgKey ? state.reactions?.[msgKey] ?? null : null))
+  const ownReactions = useReadUi(state => (msgKey ? state?.reactions?.[msgKey] ?? null : null))
+  const firstLegacyKey = useReadUi(state => (msgKey ? firstPendingLegacyKey(state?.reactions, msgKey, legacyMsgKeys) : null))
+  const allReactions = useReadUi(state => (firstLegacyKey ? state?.reactions ?? null : null))
+  const reactions = useMemo(
+    () => (firstLegacyKey ? readReactionsFor(allReactions, msgKey, legacyMsgKeys) : ownReactions),
+    [firstLegacyKey, allReactions, ownReactions, msgKey, legacyMsgKeys],
+  )
+  useEffect(() => {
+    if (firstLegacyKey && msgKey) actions?.migrateReactions?.(msgKey, legacyMsgKeys)
+  }, [firstLegacyKey, msgKey, legacyMsgKeys, actions])
   return h('div', { className: 'bt-astack', 'data-lead': lead ? '' : undefined, onClickCapture: onClick },
-    cleaned.map((text, index) => {
+    cleaned.map(({ text, sourceIndex }, index) => {
       const last = index === cleaned.length - 1
       return h(Bubble, {
-        key: index, text, index, roster, selfId, actions, sessionId, msgKey, mentions, fold, textInteractionSource,
+        key: index, text, index, roster, selfId, actions, sessionId, msgKey, legacyMsgKeys, mentions, fold, textInteractionSource,
+        mentionTime: mentionTimesByText === undefined ? mentionTime : mentionTimesByText[sourceIndex],
+        mentionRefs: mentionRefsByText?.[sourceIndex],
         picked: msgKey ? reactions?.[index] ?? [] : [],
         live: streaming && last,
         lead: lead && last ? lead : null,
@@ -104,10 +116,10 @@ const foldArea = (body, code, codeHead, actions) => (code === undefined ? body
     h('pre', { className: 'bt-fold-pre' }, h('code', null, codeHead)),
     h(FoldCodeCopy, { code, actions })))
 
-function Bubble({ text, index, roster, selfId, actions, sessionId, msgKey, mentions, fold, picked, live, lead, whole, textInteractionSource }) {
-  const { shown, folded, control, code, codeHead } = useFold(text, { limit: fold, whole, live })
+function Bubble({ text, index, roster, selfId, actions, sessionId, msgKey, legacyMsgKeys, mentions, fold, picked, live, lead, whole, mentionTime, mentionRefs, textInteractionSource }) {
+  const { shown, folded, control, code, codeHead, shownMentionRefs } = useFold(text, { limit: fold, whole, live, mentionRefs })
   const key = msgKey ? `${msgKey}:${index}` : undefined
-  const body = shown === '' ? null : deferContent(h(MarkdownText, { text: linkMentions(normalizeFileLinks(shown), roster.bots, selfId), streaming: live, labels: mdLabels(), variant: 'compact', fileMentions: mentions }), { text: shown, live })
+  const body = shown === '' ? null : deferContent(h(MarkdownText, { text: linkMentions(normalizeFileLinks(shown), roster.bots, selfId, mentionTime, shownMentionRefs), streaming: live, labels: mdLabels(), variant: 'compact', fileMentions: mentions }), { text: shown, live })
   const row = useRef(null)
   const bubble = useRef(null)
   const toolsId = useRef(Symbol('message-tools'))
@@ -151,9 +163,9 @@ function Bubble({ text, index, roster, selfId, actions, sessionId, msgKey, menti
         control ? h('div', { className: 'bt-fold-body' }, area) : area,
         control),
       h(ReplyGuide, { box: bubble, active: !live && !folded }),
-      live ? null : h(MessageTools, { text: folded ? text : shown, name: roster.byId[selfId]?.name ?? t('Bot'), bot: roster.byId[selfId], sessionId, react: key ? emoji => actions.toggleReaction(msgKey, index, emoji) : undefined, actions, open: toolsOpen, hovered: toolsHover, hold: holdTools, release: releaseTools, bubbleRef: bubble })),
+      live ? null : h(MessageTools, { text: folded ? text : shown, name: roster.byId[selfId]?.name ?? t('Bot'), bot: roster.byId[selfId], sessionId, react: key ? emoji => actions.toggleReaction(msgKey, index, emoji, legacyMsgKeys) : undefined, actions, open: toolsOpen, hovered: toolsHover, hold: holdTools, release: releaseTools, bubbleRef: bubble })),
     picked.length ? h('div', { className: 'bt-reacts' }, picked.map(emoji => h('button', {
-      key: emoji, type: 'button', className: 'bt-react', 'aria-label': t('Remove reaction {emoji}', { emoji }), onClick: () => actions.toggleReaction(msgKey, index, emoji),
+      key: emoji, type: 'button', className: 'bt-react', 'aria-label': t('Remove reaction {emoji}', { emoji }), onClick: () => actions.toggleReaction(msgKey, index, emoji, legacyMsgKeys),
     }, emoji))) : null)
 }
 
@@ -531,7 +543,26 @@ export function AssistantCell({ node, groupPart, sessionId, openFile, fileMentio
       // time makes one Elapsed show settled + running.
       ...(thinking !== undefined ? { at: typeof thinking.time === 'number' ? thinking.time - (ms ?? 0) : undefined } : { ms }),
     }) : null,
-    texts.length ? h(Bubbles, { texts, roster, selfId, actions, streaming: running, sessionId, msgKey: `${sessionId}:${data.turn}:${node.key ?? data.seq ?? ''}`, useUi, mentions, fold: FOLD_HUGE, time: speaker === undefined ? data.time : undefined, textInteractionSource }) : null)
+    texts.length ? (() => {
+      const eventSeq = data.finalNode?.seq ?? data.seq
+      const reactionId = running
+        ? null
+        : botReactionIdentity({
+          partSessionId: sessionId,
+          sessionId,
+          roster,
+          seq: eventSeq,
+          turn: data.turn,
+          step: data.step,
+          time: data.time,
+          nodeKey: node.key,
+        })
+      return h(Bubbles, {
+        texts, roster, selfId, actions, streaming: running, sessionId,
+        msgKey: reactionId?.key, legacyMsgKeys: reactionId?.legacy,
+        useUi, mentions, fold: FOLD_HUGE, time: speaker === undefined ? data.time : undefined, textInteractionSource,
+      })
+    })() : null)
 }
 
 // `code` in an activity line is the command or path the agent works on.
@@ -610,7 +641,7 @@ export function claimLines(claims) {
   return lines
 }
 
-export function GroupMessage({ bot, text, texts = [text], room, sessionId, roster, actions, msgKey, useUi, whole, time, duration, claims, changes }) {
+export function GroupMessage({ bot, text, texts = [text], files = [], openFile, room, sessionId, roster, actions, msgKey, legacyMsgKeys, useUi, whole, time, duration, claims, changes, mentionRefsByText, mentionTimesByText }) {
   const ref = useRef(null)
   useLayoutEffect(() => {
     const el = ref.current
@@ -628,12 +659,21 @@ export function GroupMessage({ bot, text, texts = [text], room, sessionId, roste
   // The Reply tool quotes into the composer of the chat on screen: a group that has split
   // its public chat keeps going in a new Session, while its room id stays the same.
   const quoteSession = sessionId ?? room?.sessionId ?? room?.id
+  const visibleTexts = (Array.isArray(texts) ? texts : []).filter(entry => typeof entry === 'string' && entry !== '')
+  const safeFiles = Array.isArray(files) ? files.filter(file => file !== null && typeof file === 'object') : []
+  const fileList = presentedFiles(safeFiles)
+  const filesOnly = visibleTexts.length === 0 && fileList.length > 0
+  const fileCards = fileList.length > 0 ? h(PresentedFiles, { files: fileList, openFile, actions }) : null
   return h('div', { ref, className: 'bt-group-msg', 'data-bot-id': bot.id },
     h('span', { className: 'bt-group-name', style: flat ? undefined : { color: inkText(colorOf(bot)) } }, flat ? lead : null, bot.name,
       room?.admin === bot.id ? h('span', { className: 'bt-group-role' }, t('Admin')) : null,
       Number.isFinite(time) ? h('span', { className: 'bt-group-time', title: clockLabel(time) }, messageClock(time)) : null,
       took ? h('span', { className: 'bt-group-took', title: t('Ran for {duration}', { duration: took }) }, took) : null),
-    h(Bubbles, { texts, roster, selfId: bot.id, actions, sessionId: quoteSession, msgKey, useUi, lead: flat ? null : lead, whole, textInteractionSource: true }),
+    filesOnly
+      ? (flat ? fileCards : h('div', { className: 'bt-pfiles-row' }, lead, fileCards))
+      : h(Fragment, null,
+        h(Bubbles, { texts: visibleTexts, roster, selfId: bot.id, actions, sessionId: quoteSession, msgKey, legacyMsgKeys, useUi, lead: flat ? null : lead, whole, mentionTime: time, mentionTimesByText, mentionRefsByText, textInteractionSource: true }),
+        fileCards),
     changes === undefined ? null : h(ChangesCard, { changes, actions }),
     claimLines(claims).map(line => h('div', { key: line.kind + line.text, className: `bt-claim bt-claim-${line.kind}`, role: 'status', title: line.detail ?? undefined }, line.text)))
 }
@@ -722,12 +762,15 @@ const scrollParent = (node) => {
   return null
 }
 
-function EarlierUser({ row, roster, actions }) {
+function EarlierUser({ row, sessionId, roster, actions, renderUserAttachments }) {
   const quoted = splitQuote(row.text)
   const { shown, folded, control, code, codeHead } = useFold(quoted ? quoted.body : row.text ?? '')
   const body = (quoted ? quoted.body : row.text) ? h(MarkdownText, { text: shown, labels: mdLabels(), variant: 'compact' }) : null
   const area = foldArea(body, code, codeHead, actions)
-  return h('div', { className: 'bt-urow' }, h('div', { className: 'bt-ububble', 'data-folded': folded || undefined, 'data-text-interaction-source': body || code !== undefined ? '' : undefined },
+  const attachments = typeof renderUserAttachments === 'function'
+    ? renderUserAttachments({ ...row, sessionId: row.sessionId ?? sessionId })
+    : null
+  return h('div', { className: 'bt-urow' }, attachments, h('div', { className: 'bt-ububble', 'data-folded': folded || undefined, 'data-text-interaction-source': body || code !== undefined ? '' : undefined },
     quoted ? h(QuoteCard, { quote: quoted.quote, roster }) : null,
     control ? h('div', { className: 'bt-fold-body' }, area) : area,
     control,
@@ -772,7 +815,7 @@ export function earlierItems(pages, { cursor, loading } = {}) {
 // The earlier parts of a Bot's own chat, above its current part as one conversation.
 // Pages load from the host as the user scrolls up; a thin line marks where each
 // part begins, the last one where the current part begins.
-export function EarlierParts({ sessionId, roster, actions }) {
+export function EarlierParts({ sessionId, roster, actions, useUi, openFile, renderUserAttachments }) {
   const [view, setView] = useState({ pages: [], cursor: undefined, loading: true, failed: false, startedAt: null })
   const top = useRef(null)
   const busy = useRef(false)
@@ -832,36 +875,38 @@ export function EarlierParts({ sessionId, roster, actions }) {
     pages: current.pages.map(page => ({ ...page, btw: page.btw.filter(card => card?.id !== cardId) })),
   }))
   const { items } = earlierItems(view.pages, { cursor: view.cursor, loading: view.loading })
+  const drawUserAttachments = renderUserAttachments ?? (row => h(EarlierUserAttachments, { row, sessionId: row.sessionId ?? sessionId }))
   return h('div', { className: 'bt-earlier', role: 'feed', 'aria-label': t('Earlier messages'), 'aria-busy': view.loading },
     h('div', { ref: top, className: 'bt-earlier-top' },
       view.loading ? h(Shimmer, null, t('Loading earlier messages…'))
         : view.failed ? h('button', { type: 'button', className: 'bt-soft', onClick: () => load(view.cursor) }, t('Couldn’t load earlier messages · Retry'))
           : view.cursor ? h('button', { type: 'button', className: 'bt-soft', onClick: () => load(view.cursor) }, t('Load earlier')) : null),
-    h(ChatRows, { items, sessionId, roster, actions, onBtwDelete: removeBtw }),
+    h(ChatRows, { items, sessionId, roster, actions, useUi, onBtwDelete: removeBtw, openFile, renderUserAttachments: drawUserAttachments }),
     h(PartLine, { time: view.startedAt }))
 }
 
 // A Bot chat's entries as the host lists them (the `earlier` and `chat` endpoints): the
 // Bot's messages in a row are one block, and a thin line marks where a part begins.
 // `clock` adds the time separators: one above the first entry, and one after each pause.
-export function ChatRows({ items, sessionId, roster, actions, useUi, clock = false, onBtwDelete }) {
+export function ChatRows({ items, sessionId, roster, actions, useUi, clock = false, onBtwDelete, openFile, renderUserAttachments }) {
   const selfId = roster.byId[sessionId]?.id
-  const rows = []
-  for (const item of items) {
-    const last = rows.at(-1)
-    if (item.kind === 'divider' && last?.kind === 'divider') {
-      // Consecutive dividers from empty parts collapse into one, keeping the latest start time.
-      rows[rows.length - 1] = item
-    } else if (item.kind === 'bot' && last?.kind === 'bot') {
-      last.texts.push(item.text)
-      last.end = item.time
-    } else rows.push(item.kind === 'bot' ? { kind: 'bot', texts: [item.text], time: item.time, end: item.time } : item)
-  }
+  const rows = useMemo(() => mergeChatRows(items), [items])
+  const claimedPostKeys = useMemo(() => {
+    const claimed = new Set()
+    for (const row of rows) {
+      if (row.kind !== 'post') continue
+      const owner = row.sessionId ?? sessionId
+      if (!owner) continue
+      if (row.seq !== undefined && row.seq !== null && row.seq !== '') claimed.add(`${owner}:post:${row.seq}`)
+      if (Number.isFinite(row.time)) claimed.add(`${owner}:post:${row.time}`)
+    }
+    return claimed
+  }, [rows, sessionId])
   let before
   return rows.flatMap((row, index) => {
     // Pages are prepended, so a row keeps its distance from the end.
     const key = rows.length - index
-    const shown = chatRow(row, key, { sessionId, selfId, roster, actions, useUi, onBtwDelete })
+    const shown = chatRow(row, key, { sessionId, selfId, roster, actions, useUi, onBtwDelete, claimedPostKeys, openFile, renderUserAttachments })
     // A part's first entry shows its time under the part's line, as a chat's first one does.
     if (row.kind === 'divider') {
       before = undefined
@@ -873,21 +918,113 @@ export function ChatRows({ items, sessionId, roster, actions, useUi, clock = fal
   })
 }
 
+const countBubbleTexts = texts => texts.map(stripToolCallTags).filter(text => text.trim() !== '').length
+
+// One row per assistant message: consecutive blocks with the same seq stay one
+// bubble stack, while a new seq starts a new row. When a pre-upgrade view merged a
+// whole run, `legacyRun` carries the old flat bubble offsets so old reactions can be
+// distributed across the split rows.
+function mergeChatRows(items) {
+  const out = []
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i]
+    if (!item || typeof item !== 'object') continue
+    const last = out.at(-1)
+    if (item.kind === 'divider' && last?.kind === 'divider') {
+      out[out.length - 1] = item
+      continue
+    }
+    if (item.kind !== 'bot') {
+      out.push(item)
+      continue
+    }
+    const partKey = item.sessionId ?? null
+    const spanStartTime = item.time
+    const splitRuns = []
+    let j = i
+    while (j < items.length && items[j]?.kind === 'bot' && (items[j].sessionId ?? null) === partKey) {
+      const head = items[j]
+      const texts = [head.text]
+      let end = head.time
+      while (
+        j + 1 < items.length
+        && items[j + 1]?.kind === 'bot'
+        && (items[j + 1].sessionId ?? null) === partKey
+        && (head.seq !== undefined || items[j + 1].seq !== undefined ? items[j + 1].seq === head.seq : true)
+      ) {
+        j += 1
+        texts.push(items[j].text)
+        end = items[j].time
+      }
+      splitRuns.push({ head, texts, end, bubbleCount: countBubbleTexts(texts) })
+      j += 1
+    }
+    i = j - 1
+    let sharedSegments = null
+    let offsets = null
+    if (splitRuns.length > 1 && Number.isFinite(spanStartTime)) {
+      offsets = []
+      let cursor = 0
+      sharedSegments = splitRuns.map((run) => {
+        const offset = cursor
+        offsets.push(offset)
+        cursor += run.bubbleCount
+        return {
+          ...(run.head.seq !== undefined ? { seq: run.head.seq } : {}),
+          ...(run.head.time !== undefined ? { time: run.head.time } : {}),
+          offset,
+          count: run.bubbleCount,
+        }
+      })
+    }
+    for (let r = 0; r < splitRuns.length; r += 1) {
+      const { head, texts, end } = splitRuns[r]
+      out.push({
+        ...(head.sessionId !== undefined ? { sessionId: head.sessionId } : {}),
+        ...(head.id !== undefined ? { id: head.id } : {}),
+        ...(head.turn !== undefined ? { turn: head.turn } : {}),
+        ...(head.seq !== undefined ? { seq: head.seq } : {}),
+        ...(head.step !== undefined ? { step: head.step } : {}),
+        ...(sharedSegments ? { legacyRun: { time: spanStartTime, offset: offsets[r], count: splitRuns[r].bubbleCount, segments: sharedSegments } } : {}),
+        kind: 'bot',
+        texts,
+        time: head.time,
+        end,
+      })
+    }
+  }
+  return out
+}
+
 // A member's message in a group's earlier part, as the live row shows it.
-function GroupPostRow({ row, sessionId, roster, actions, useUi, onBtwDelete }) {
+function GroupPostRow({ row, sessionId, roster, actions, useUi, onBtwDelete, claimedPostKeys, openFile }) {
   const poster = roster.byId[row.botId] ?? { id: row.botId, name: row.name ?? t('a Bot'), color: row.color ?? 'gray' }
+  const partSessionId = row.sessionId ?? sessionId
+  const reactionId = useUi
+    ? postReactionIdentity({
+      partSessionId,
+      sessionId,
+      roster,
+      seq: row.seq,
+      callId: row.callId,
+      index: row.relayIndex,
+      messageId: row.messageId,
+      time: row.time,
+      claimedKeys: claimedPostKeys,
+    })
+    : null
   return h(GroupMessage, {
-    bot: poster, text: row.file ? stripLongNote(row.text) : row.text, texts: row.texts, room: roster.roomsById[sessionId], sessionId, roster, actions,
-    msgKey: `${sessionId}:post:${row.seq ?? row.time}`, time: row.time, duration: row.duration, claims: row.claims, changes: row.changes, useUi, onBtwDelete,
+    bot: poster, text: row.file ? stripLongNote(row.text) : row.text, texts: row.texts, files: row.files ?? row.presented, openFile, room: roster.roomsById[sessionId], sessionId, roster, actions,
+    msgKey: reactionId?.key, legacyMsgKeys: reactionId?.legacy, time: row.time, duration: row.duration, claims: row.claims, changes: row.changes, useUi, onBtwDelete,
     whole: row.file ? { length: row.length, load: () => actions.fileText(row.file) } : undefined,
   })
 }
 
 // `useUi` gives a block its reactions and its Reply tool.
-function chatRow(row, key, { sessionId, selfId, roster, actions, useUi, onBtwDelete }) {
+function chatRow(row, key, { sessionId, selfId, roster, actions, useUi, onBtwDelete, claimedPostKeys, openFile, renderUserAttachments }) {
   switch (row.kind) {
     case 'divider': return h(PartLine, { key, time: row.time })
-    case 'user': return h(EarlierUser, { key, row, roster, actions })
+    case 'user': return h(EarlierUser, { key, row, sessionId, roster, actions, renderUserAttachments })
     case 'answer': return h(AnsweredReply, { key, node: { data: row } })
     // A question or view card closed without an answer on it.
     case 'closed': return row.view === undefined
@@ -896,12 +1033,25 @@ function chatRow(row, key, { sessionId, selfId, roster, actions, useUi, onBtwDel
     // A display-only view replays from the blueprint the host kept on the call.
     case 'view': return deferContent(h(WidgetCell, { key, sessionId, callId: row.callId, args: { text: name => name === 'title' ? row.title : undefined, value: name => name === 'view' ? row.view : undefined }, done: true, isError: false, roster, actions }), { key })
     case 'bot': {
-      const bubbles = h(Bubbles, { key, texts: row.texts, roster, selfId, actions, sessionId: useUi ? sessionId : undefined, msgKey: useUi ? `${sessionId}:${row.time}` : undefined, useUi, fold: FOLD_HUGE, textInteractionSource: true })
+      const partSessionId = row.sessionId ?? sessionId
+      const reactionId = useUi
+        ? botReactionIdentity({
+          partSessionId,
+          sessionId,
+          roster,
+          seq: row.seq,
+          turn: row.turn,
+          step: row.step,
+          time: row.time,
+          legacyRun: row.legacyRun,
+        })
+        : null
+      const bubbles = h(Bubbles, { key, texts: row.texts, roster, selfId, actions, sessionId: useUi ? sessionId : undefined, msgKey: reactionId?.key, legacyMsgKeys: reactionId?.legacy, useUi, fold: FOLD_HUGE, textInteractionSource: true })
       const speaker = layoutOf(roster.prefs) === 'flat' ? roster.byId[selfId] : undefined
       return speaker ? h(Fragment, { key }, h(SpeakerHead, { bot: speaker, time: row.time }), bubbles) : bubbles
     }
     case 'btw': return h(BtwCardView, { key, card: row.card, sessionId, actions, onDeleted: onBtwDelete })
-    case 'post': return h(GroupPostRow, { key, row, sessionId, roster, actions, useUi, onBtwDelete })
+    case 'post': return h(GroupPostRow, { key, row, sessionId, roster, actions, useUi, onBtwDelete, claimedPostKeys, openFile })
     case 'relay': {
       // A round notice from a group_relay result on an earlier part, the row the
       // live chat draws for it.
@@ -919,7 +1069,7 @@ function chatRow(row, key, { sessionId, selfId, roster, actions, useUi, onBtwDel
   }
 }
 
-export function TriggerCell({ node, sessionId, useRoster, useSessions, useTurnClock, useUi, actions }) {
+export function TriggerCell({ node, sessionId, openFile, useRoster, useSessions, useTurnClock, useUi, actions }) {
   const roster = useRoster(value => value)
   const data = node.data
   const source = data.source !== null && typeof data.source === 'object' ? data.source : {}
@@ -950,7 +1100,7 @@ export function TriggerCell({ node, sessionId, useRoster, useSessions, useTurnCl
   const hiddenTurns = roster.exchangeTurns[sessionId]
   const unreadOpening = useTurnClock((state) => {
     const first = openingTurn(state[sessionId], order, hiddenTurns)
-    return first?.turn === turn && unseenSince(visit, first.start) ? clockLabel(first.start) : ''
+    return first !== null && first.turn === turn && unseenSince(visit, first.start) ? clockLabel(first.start) : ''
   })
   const body = triggerBody()
   return unreadOpening
@@ -960,7 +1110,7 @@ export function TriggerCell({ node, sessionId, useRoster, useSessions, useTurnCl
   function triggerBody() {
     if (source.kind === 'bot') {
       // A part opens with its handoff package, so the earlier parts go right above it.
-      if (source.handoff === true) return h(EarlierParts, { sessionId, roster, actions })
+      if (source.handoff === true) return h(EarlierParts, { sessionId, roster, actions, useUi })
       // Group turns belong to the group chat; the member's own chat stays one-to-one.
       // Background task handoff notices and computer handback notices are model-only context.
       if (source.role === 'kickoff' || source.role === 'room' || source.role === 'goal' || source.role === 'task-handoff' || source.role === 'handback') return null
@@ -986,9 +1136,18 @@ if (source.role === 'update') return h('div', { className: 'bt-event' }, t('Prof
         // A post past what a message holds came as a file, with its start only.
         const file = source.length === undefined ? undefined : (data.content ?? []).find(block => block?.type === 'file')?.attachment
         const text = stripHeader(contentText(data.content))
+        const postMessageId = typeof source.exchangeId === 'string' && source.exchangeId !== '' ? `post:${source.exchangeId}` : undefined
+        const reactionId = postReactionIdentity({
+          partSessionId: sessionId,
+          sessionId,
+          roster,
+          seq: data.seq ?? node.key,
+          messageId: postMessageId,
+          time: data.time,
+        })
         // A trigger's data carries no turn; its event seq is the one durable name of this post.
         return h(GroupMessage, {
-          bot: poster, text: file ? stripLongNote(text) : text, room, sessionId, roster, actions, msgKey: `${sessionId}:post:${data.seq ?? node.key}`, useUi, time: data.time,
+          bot: poster, text: file ? stripLongNote(text) : text, files: presentedFiles(source.presented), openFile, room, sessionId, roster, actions, msgKey: reactionId?.key, legacyMsgKeys: reactionId?.legacy, useUi, time: data.time,
           claims: source.claims,
           changes: source.changes,
           whole: file ? { length: source.length, load: () => actions.fileText(file) } : undefined,
@@ -1179,7 +1338,7 @@ function toolActivity(name, arg, findBot, self) {
     case 'group_relay': return { relay: true, state: 'orbit' }
     case 'message_bot': {
       const target = findBot(arg('to'))
-      return { label: target ? t('Asking {name}', { name: target.name }) : t('Asking another Bot'), state: 'sending' }
+      return { label: target ? t('Delegating to {name}', { name: target.name }) : t('Delegating to another Bot'), state: 'sending' }
     }
     case 'stop_bot': {
       const target = findBot(arg('bot'))
@@ -1263,7 +1422,7 @@ function RelayEvent({ reply, bot, sessionId, actions }) {
   }
   if (reply.kind === 'admin-passed') {
     return h('div', { className: 'bt-event' },
-      t('{name} did not answer or call anyone; call a member with @Name', { name: bot.name }))
+      t('{name} did not answer or delegate to anyone. The user can address a member with @Name.', { name: bot.name }))
   }
   // Bots that went back and forth without progress. LEGACY: rounds from when groups
   // paused at a relay limit.
@@ -1302,7 +1461,7 @@ function RelayEvent({ reply, bot, sessionId, actions }) {
 // Rows a later call closed do not change: each is read from the group's book once per page.
 const settledRows = new Map()
 
-function GroupReplies({ sessionId, callId, done, content, roster, actions, useUi, useWork }) {
+function GroupReplies({ sessionId, callId, done, content, roster, actions, useUi, useWork, openFile }) {
   const [live, setLive] = useState({ replies: [], speaking: [] })
   useEffect(() => {
     if (done) return undefined
@@ -1388,7 +1547,7 @@ function GroupReplies({ sessionId, callId, done, content, roster, actions, useUi
   }
   const room = roster.roomsById[sessionId]
   return h('div', { className: 'bt-group-replies' },
-    stackReplies(replies).map(({ reply, index, texts, time, duration, claims, changes }) => {
+    stackReplies(replies).map(({ reply, index, texts, files, time, duration, claims, changes, mentionRefsByText, mentionTimesByText }) => {
       const bot = roster.byId[reply.botId] ?? { id: reply.botId, name: reply.name, color: reply.color ?? 'gray' }
       if (reply.kind === 'user') {
         return h('div', { key: `user-${index}`, className: 'bt-urow' },
@@ -1402,7 +1561,17 @@ function GroupReplies({ sessionId, callId, done, content, roster, actions, useUi
       if (reply.kind !== undefined) {
         return h(RelayEvent, { key: `${reply.botId ?? reply.kind}-${index}`, reply, bot, sessionId, actions })
       }
-      return h(GroupMessage, { key: `${reply.botId}-${index}`, bot, texts, room, sessionId, roster, actions, msgKey: callId ? `${sessionId}:${callId}:${index}` : undefined, useUi, time, duration, claims, changes })
+      const postMessageId = Number.isInteger(reply.roomSeq) ? `line:${reply.roomSeq}` : undefined
+      const reactionId = postReactionIdentity({
+        partSessionId: sessionId,
+        sessionId,
+        roster,
+        callId,
+        index,
+        messageId: postMessageId,
+        time,
+      })
+      return h(GroupMessage, { key: `${reply.botId}-${index}`, bot, texts, files, openFile, room, sessionId, roster, actions, msgKey: reactionId?.key, legacyMsgKeys: reactionId?.legacy, useUi, time, duration, claims, changes, mentionRefsByText, mentionTimesByText })
     }),
     pending.map((id, at) => {
       const bot = roster.byId[id]
@@ -1449,7 +1618,7 @@ function useShownCards(actions, sessionId, callIds) {
   }, [sessionId, key])
 }
 
-function renderCall(call, { sessionId, roster, actions, useUi, useWork, findBot, heldCards, hooks }) {
+function renderCall(call, { sessionId, roster, actions, useUi, useWork, findBot, heldCards, hooks, openFile }) {
   const tool = toolName(call)
   const done = call.kind === 'tool-result'
   const { text: arg, value: argValue } = toolArgs(call)
@@ -1471,11 +1640,13 @@ function renderCall(call, { sessionId, roster, actions, useUi, useWork, findBot,
       return h(EventLine, { prefix: t('Created'), bots: [created], onOpen: bot => actions.openSession(bot.id) })
     }
     case 'update_bot': {
+      const refused = done && (call.isError || /^Could not update the Bot\b/i.test(contentText(call.content)))
+      if (refused) return h('div', { className: 'bt-event', title: contentText(call.content) }, t("Couldn't update the Bot"))
       const target = findBot(arg('name')) ?? findBot(arg('bot')) ?? (arg('bot') ? undefined : self)
       return done && target ? h(EventLine, { prefix: t('Updated'), bots: [target], onOpen: bot => actions.openSession(bot.id) }) : h(CellEmpty)
     }
     case 'group_relay':
-      return h(GroupReplies, { sessionId, callId: call.callId, done, content: call.content, roster, actions, useUi, useWork })
+      return h(GroupReplies, { sessionId, callId: call.callId, done, content: call.content, roster, actions, useUi, useWork, openFile })
     case 'create_group':
     case 'update_group':
     case 'delete_group':
@@ -1534,7 +1705,7 @@ function renderCall(call, { sessionId, roster, actions, useUi, useWork, findBot,
   }
 }
 
-export function ToolCell({ node, sessionId, useRoster, useUi, useWork, useHeldCards, useBrowserHolds, useBrowserTabs, useBrowserPages, useComputer, actions }) {
+export function ToolCell({ node, sessionId, useRoster, useUi, useWork, useHeldCards, useBrowserHolds, useBrowserTabs, useBrowserPages, useComputer, actions, openFile }) {
   const roster = useRoster(value => value)
   const heldCards = useHeldCards?.(state => state[sessionId])
   const root = node.data.root
@@ -1555,7 +1726,7 @@ export function ToolCell({ node, sessionId, useRoster, useUi, useWork, useHeldCa
   useLiveNote(actions, sessionId, `tool:${root.callId ?? node.key}`, note)
   useShownCards(actions, sessionId, drawn.filter(call => (CARDS.has(toolName(call)) || isComputerCall(toolName(call))) && call.callId).map(call => call.callId))
   if (drawn.length === 0) return h(CellEmpty)
-  const env = { sessionId, roster, actions, useUi, useWork, findBot, heldCards, hooks: { useBrowserHolds, useBrowserTabs, useBrowserPages, useComputer } }
+  const env = { sessionId, roster, actions, useUi, useWork, findBot, heldCards, openFile, hooks: { useBrowserHolds, useBrowserTabs, useBrowserPages, useComputer } }
   return h(Fragment, null, drawn.map((call, index) => h(Fragment, { key: call.callId ?? index }, renderCall(call, env))))
 }
 

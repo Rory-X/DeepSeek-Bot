@@ -2,8 +2,10 @@ import { createElement as h, Fragment, useEffect, useRef, useState } from 'react
 import * as ui from './dsh-primitives.js'
 import { imPlatform } from '../shared/im-platforms.js'
 import { mentionSpans } from '../shared/mentions.js'
+import { presentedFileName } from '../shared/group-replies.js'
+import { call } from './api.js'
 import { BotMark } from './mark.js'
-import { CheckIcon, CopyIcon } from './icons.js'
+import { CheckIcon, CopyIcon, FileIcon, ImageIcon } from './icons.js'
 import { dateLocale, t } from './i18n.js'
 import { noHover } from './motion.js'
 import { clockLabel, messageClock } from './text.js'
@@ -68,7 +70,7 @@ export function contentParts(content) {
 
 // The contents as DSH's own user row prepares them for its content factory: its text
 // joins the blocks with nothing between them, and the facts feed its text rules.
-export function hostContent(content, { referenceLabels, skillNames } = {}) {
+export function hostContent(content, { referenceLabels, skillNames, time } = {}) {
   const texts = []
   const attachments = []
   const extraBlocks = []
@@ -82,7 +84,11 @@ export function hostContent(content, { referenceLabels, skillNames } = {}) {
     text: texts.join(''),
     attachments,
     extraBlocks,
-    facts: { ...(referenceLabels === undefined ? {} : { sessionLabels: referenceLabels }), ...(skillNames === undefined ? {} : { skillNames }) },
+    facts: {
+      ...(referenceLabels === undefined ? {} : { sessionLabels: referenceLabels }),
+      ...(skillNames === undefined ? {} : { skillNames }),
+      ...(time === undefined ? {} : { botMentionTime: time }),
+    },
   }
 }
 
@@ -152,8 +158,24 @@ function CopyButton({ text }) {
 const clock = time => (typeof time === 'number' ? new Date(time).toLocaleTimeString(dateLocale(), { hour: 'numeric', minute: '2-digit' }) : undefined)
 
 // A message that came in over IM names its platform: "via Telegram" by the time.
-export const viaOf = source => (typeof source?.rpcId === 'string' && source.rpcId.startsWith('im:') ? source.rpcId.split(':')[1] : undefined)
-export const ViaTag = ({ via }) => h('span', { className: 'bt-uvia' }, t('via {platform}', { platform: t(imPlatform(via)?.name ?? via) }))
+export const viaOf = (source, roster) => {
+  const rpcId = source?.rpcId
+  if (typeof rpcId !== 'string') return undefined
+  if (rpcId.startsWith('im:')) return rpcId.split(':')[1]
+  if (rpcId.startsWith('api:')) {
+    const keyId = rpcId.split(':')[1]
+    const tokenName = roster?.api?.tokens?.find(item => item.keyId === keyId)?.name
+    return tokenName ? `api:${tokenName}` : 'api'
+  }
+  return undefined
+}
+export const ViaTag = ({ via }) => {
+  if (via === 'api') return h('span', { className: 'bt-uvia' }, t('via {platform}', { platform: 'API' }))
+  if (typeof via === 'string' && via.startsWith('api:')) {
+    return h('span', { className: 'bt-uvia' }, t('via API · {name}', { name: via.slice(4) }))
+  }
+  return h('span', { className: 'bt-uvia' }, t('via {platform}', { platform: t(imPlatform(via)?.name ?? via) }))
+}
 
 // Before DSH 0.2.1-alpha.3: DS Bot draws the attachments, the text and the other blocks.
 function ProjectedContent({ data, text, shown, folded, control, quote, roster, sessionId, actions, renderMessageImages, openFile, openSkill, onClick }) {
@@ -192,15 +214,123 @@ function HostContent({ data, prepared, shown, folded, control, quote, roster, lo
     referenceLabels.length > 0 ? h('div', { className: 'bt-urefs' }, t('Referenced {labels}', { labels: referenceLabels.join(t(', ')) })) : null)
 }
 
+const MAX_EARLIER_IMAGES = 64
+const earlierImageCache = new Map()
+const earlierImageInflight = new Map()
+
+function loadEarlierImage(sessionId, attachmentId, preview = true) {
+  const key = `${sessionId}:${attachmentId}:${preview ? 'p' : 'f'}`
+  if (preview) {
+    const cached = earlierImageCache.get(key)
+    if (cached !== undefined) return Promise.resolve(cached)
+    const inflight = earlierImageInflight.get(key)
+    if (inflight !== undefined) return inflight
+  }
+  const promise = Promise.resolve(call('image', { sessionId, attachmentId, preview }))
+    .then((res) => {
+      if (!res?.mime || !res?.data) return null
+      const url = `data:${res.mime};base64,${res.data}`
+      if (preview) {
+        earlierImageCache.set(key, url)
+        if (earlierImageCache.size > MAX_EARLIER_IMAGES) earlierImageCache.delete(earlierImageCache.keys().next().value)
+      }
+      return url
+    })
+    .catch(() => null)
+    .finally(() => { if (preview) earlierImageInflight.delete(key) })
+  if (preview) earlierImageInflight.set(key, promise)
+  return promise
+}
+
+function EarlierUserImage({ sessionId, attachment }) {
+  const name = attachment?.name || t('Image')
+  const attachmentId = attachment?.attachmentId
+  const [src, setSrc] = useState(null)
+  useEffect(() => {
+    if (!sessionId || !attachmentId) return undefined
+    let alive = true
+    void loadEarlierImage(sessionId, attachmentId, true).then((url) => {
+      if (alive && url) setSrc(url)
+    })
+    return () => { alive = false }
+  }, [sessionId, attachmentId])
+  return src
+    ? h('img', { className: 'bt-uimg', src, alt: name, loading: 'lazy' })
+    : h('span', { className: 'bt-ufile', title: name },
+      h('span', { className: 'bt-ufile-icon bt-pfile-ico', 'aria-hidden': true }, h(ImageIcon)),
+      h('span', { className: 'bt-ufile-text' }, h('span', { className: 'bt-ufile-name' }, name)))
+}
+
+// Rich attachment cards for user messages in earlier parts, matching live messages.
+export function EarlierUserAttachments({ row, sessionId }) {
+  const imageRefs = Array.isArray(row?.imageRefs) ? row.imageRefs : []
+  const fileRefs = Array.isArray(row?.fileRefs) ? row.fileRefs : []
+  if (imageRefs.length === 0 && fileRefs.length === 0) return null
+  const ownerSessionId = row?.sessionId ?? sessionId
+  return h('div', { className: 'bt-uattach' },
+    imageRefs.map((ref, index) => h(EarlierUserImage, {
+      key: ref?.attachmentId ?? `img:${index}`,
+      sessionId: ownerSessionId,
+      attachment: ref,
+    })),
+    fileRefs.map((file, index) => {
+      const name = file?.name || t('File')
+      const meta = [ui.fileExtension?.(name)?.toUpperCase().slice(0, 8), ui.fileSizeText?.(file?.bytes)].filter(Boolean).join(' · ')
+      return h('span', { key: file?.attachmentId ?? `file:${name}:${index}`, className: 'bt-ufile', title: name },
+        ui.FileTypeIcon
+          ? h(ui.FileTypeIcon, { path: name, className: 'bt-ufile-icon' })
+          : h('span', { className: 'bt-ufile-icon bt-pfile-ico', 'aria-hidden': true }, h(FileIcon)),
+        h('span', { className: 'bt-ufile-text' },
+          h('span', { className: 'bt-ufile-name' }, name),
+          meta ? h('span', { className: 'bt-ufile-meta' }, meta) : null))
+    }))
+}
+
+// Files a Bot presented in a group, as cards under its message.
+export function PresentedFiles({ files, openFile, actions }) {
+  if (!Array.isArray(files) || files.length === 0) return null
+  return h('div', { className: 'bt-pfiles' }, files.map((file) => {
+    const name = file.name || presentedFileName(file.path)
+    const meta = file.description ?? ui.fileExtension?.(name)?.toUpperCase().slice(0, 8)
+    const open = () => {
+      const target = file.sessionId
+        ? { path: file.path, sessionId: file.sessionId }
+        : file.path
+      const attempt = typeof openFile === 'function'
+        ? Promise.resolve().then(() => openFile(file.path))
+        : typeof actions?.openFile === 'function'
+          ? Promise.resolve().then(() => actions.openFile(target))
+          : Promise.resolve()
+      void attempt.catch(() => actions?.notice?.(t('Could not save this file')))
+    }
+    return h('button', {
+      key: file.path,
+      type: 'button',
+      className: 'bt-ufile bt-pfile',
+      title: file.path,
+      'aria-label': t('Open {name}', { name }),
+      onClick: open,
+    },
+    ui.FileTypeIcon
+      ? h(ui.FileTypeIcon, { path: name, className: 'bt-ufile-icon' })
+      : h('span', { className: 'bt-ufile-icon bt-pfile-ico', 'aria-hidden': true }, h(FileIcon)),
+    h('span', { className: 'bt-ufile-text' },
+      h('span', { className: 'bt-ufile-name' }, name),
+      meta ? h('span', { className: 'bt-ufile-meta' }, meta) : null))
+  }))
+}
+
 // A sent message, or one that joined a running turn ("steering").
-export function UserMessageCell({ node, sessionId, useRoster, actions, renderMessageImages, openFile, openSkill, loadImage, renderFactorySlot }) {
-  const roster = useRoster(value => value)
+export function UserMessageCell({ node, sessionId, useRoster, actions, renderMessageImages, openFile, openSkill, loadImage, renderFactorySlot }) {  const roster = useRoster(value => value)
   const data = node.data ?? {}
   const prepared = projects ? undefined : hostContent(data.content, data)
   const text = prepared?.text ?? contentParts(data.content).text
   const steering = node.kind === 'steering'
   const sentAt = Number.isFinite(data.time) ? messageClock(data.time) : undefined
-  const via = viaOf(data.source) ?? roster.imVia?.[sessionId]?.[data.seq]
+  const via = useRoster(value => {
+    const apiName = value.apiVia?.[sessionId]?.[data.seq]
+    return (apiName ? `api:${apiName}` : undefined) ?? viaOf(data.source, value) ?? value.imVia?.[sessionId]?.[data.seq]
+  })
   // A quote-aware fold: the fork folds the words, not the raw text, so a quoted block is
   // measured the way it is drawn.
   const quoted = splitQuote(text)
