@@ -274,7 +274,7 @@ function AgentRow({ agent, actions, useSessions, useSessionStatus, useUi, wide, 
       id,
       // A blank Session's title is the workspace folder name; show the label instead.
       title: row?.blank === true ? '' : (row?.displayTitle ?? row?.title ?? ''),
-      at: row?.updatedAt ?? 0,
+      at: Number.isFinite(row?.updatedAt) && row.updatedAt > 0 ? row.updatedAt : 0,
       running: row?.running === true,
       active: (row?.retainedBy?.mainView ?? 0) > 0,
     }

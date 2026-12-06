@@ -33833,6 +33833,7 @@ function startComputerBridge({
 // src/client/team-actions.js
 function teamActions2({ call: call2, after, partFor, roster, ui, live, cards, heldCards, turnClock, panelFolded, foldWrites }) {
   const memoryOf = (id) => roster.getSnapshot().roomsById[id] ? { roomId: id } : { botId: id };
+  const subjectOf = (snap, id) => snap.byId?.[id]?.id ?? snap.roomsById?.[id]?.id ?? id;
   const sectionSaves = /* @__PURE__ */ new Map();
   const foldState = foldWrites ?? sectionFoldWrites();
   const saveSection = async (payload) => {
@@ -33923,24 +33924,36 @@ function teamActions2({ call: call2, after, partFor, roster, ui, live, cards, he
     },
     toggleDetails: (id, force) => {
       ui.set((state) => {
-        const details = force || state.details !== id || state.view !== "details" ? id : null;
+        const snap = roster.getSnapshot();
+        const sameSubject = state.details !== null && subjectOf(snap, state.details) === subjectOf(snap, id);
+        const details = force || !sameSubject || state.view !== "details" ? id : null;
         if (details === null && panelFolded?.("details") === true) return { ...state, renaming: false, tab: null, details: id, view: "details", panelYield: true };
-        return { ...state, renaming: false, tab: null, details, view: "details" };
+        return { ...state, renaming: false, tab: null, details, view: "details", ...details !== null ? { panelYield: yieldTo(state, "details") } : {}, ...details === null && state.rightPanel !== void 0 ? { rightPanel: null } : {} };
       });
     },
     // The open panel follows the main view; a subject with no browser (a group
     // chat, an outside Session) settles on the details view. So does one that
-    // does not own the open side chat.
+    // does not own the open side chat. Moving between parts of the same Bot or
+    // group keeps the panel's current view, settings/rename state, and tab intact.
+    // Workspace tabs persist across sessions; a non-team session (e.g. Classic Agent)
+    // keeps workspace when tabs exist and closes the panel otherwise.
     followPanel: (id) => {
       ui.set((state) => {
         if (!state.details || state.details === id) return state;
         const snap = roster.getSnapshot();
-        const view = state.view === "browser" && snap.byId[id] === void 0 ? "details" : state.view === "side" && !(snap.sideChats?.[snap.byId[id]?.id] ?? []).some((chat) => chat?.id === state.side) ? "details" : state.view === "task" ? "details" : state.view;
+        const hasSubject = snap.byId[id] !== void 0 || snap.roomsById?.[id] !== void 0;
+        const hasWorkspace = (state.rightPanel?.tabs?.length ?? 0) > 0;
+        if (!hasSubject) {
+          if (hasWorkspace) return { ...state, details: id, view: "workspace", task: null, renaming: false, tab: null, side: null };
+          if (state.rightPanel !== void 0) return { ...state, details: null, view: "details", task: null, renaming: false, tab: null, side: null };
+        }
+        if (subjectOf(snap, state.details) === subjectOf(snap, id)) return { ...state, details: id };
+        const view = state.view === "workspace" ? state.rightPanel !== void 0 && !hasWorkspace ? "details" : "workspace" : state.view === "browser" && snap.byId[id] === void 0 ? "details" : state.view === "side" && !(snap.sideChats?.[snap.byId[id]?.id] ?? []).some((chat) => chat?.id === state.side) ? "details" : state.view === "task" ? "details" : state.view;
         return { ...state, details: id, view, task: null, renaming: false, tab: null };
       });
     },
     showDetails: (id, tab = null) => {
-      ui.set((state) => ({ ...state, details: id, view: "details", renaming: false, tab, panelYield: yieldTo(state, "details") }));
+      ui.set((state) => ({ ...state, inbox: false, details: id, view: "details", renaming: false, tab, panelYield: yieldTo(state, "details") }));
     },
     // Opening the conversation would move focus to its composer and blur the name field.
     renameBot: (id) => {
@@ -33962,7 +33975,7 @@ function teamActions2({ call: call2, after, partFor, roster, ui, live, cards, he
       ui.set((state) => ({ ...state, settings: { page: "connectors", id: null }, menu: null, palette: null, newChat: null }));
     },
     setPanelView: (view) => {
-      if (view !== "details" && view !== "browser" && view !== "side" && view !== "task") return;
+      if (view !== "details" && view !== "browser" && view !== "side" && view !== "task" && view !== "workspace") return;
       ui.set((state) => state.details && state.view !== view ? { ...state, view, ...view === "details" ? { tab: null } : {}, panelYield: yieldTo(state, view) } : state);
     },
     openTaskDeck: (targetId, taskId = null) => {
@@ -34004,7 +34017,7 @@ function teamActions2({ call: call2, after, partFor, roster, ui, live, cards, he
       return after(call2("side-close", { chatId }));
     },
     closePanel: () => {
-      ui.set((state) => state.details ? { ...state, details: null, view: "details", renaming: false, tab: null, side: null, task: null } : state);
+      ui.set((state) => state.details || state.rightPanel ? { ...state, details: null, ...state.rightPanel !== void 0 ? { rightPanel: null } : {}, view: "details", renaming: false, tab: null, side: null, task: null } : state);
     },
     quote: (sessionId, text) => ui.set((state) => ({ ...state, quote: { sessionId, text, token: Date.now() } })),
     // A long paste becomes a card; its text stays here until it goes back into the box.
@@ -34063,7 +34076,18 @@ function teamActions2({ call: call2, after, partFor, roster, ui, live, cards, he
       ui.set((state) => state.exchange ? { ...state, exchange: null } : state);
     },
     closeOverlay: () => {
-      ui.set((state) => ({ ...state, newChat: null, newChatSection: null, exchange: null, details: state.newChat || state.exchange ? state.details : null }));
+      ui.set((state) => {
+        const keepPanel = Boolean(state.newChat || state.exchange || state.inbox);
+        return {
+          ...state,
+          newChat: null,
+          newChatSection: null,
+          exchange: null,
+          inbox: false,
+          details: keepPanel ? state.details : null,
+          ...keepPanel || state.rightPanel === void 0 ? {} : { rightPanel: null }
+        };
+      });
     },
     createBot: (payload) => after(call2("create-bot", payload)),
     // The avatar library: photos the user imported once, kept by the host.
@@ -35707,7 +35731,7 @@ html[data-windows-titlebar] .bt-leftcol,html[data-platform=darwin] .bt-leftcol{b
 /* The width settings: the share of the column a bubble may take, and the flat text. */
 body{--bt-msg-w:.8;--bt-flat-w:1}
 .bt-astack{display:flex;flex-direction:column;align-items:flex-start;gap:4px;margin:0}
-.bt-bubble{max-width:min(calc(var(--bt-msg-w) * 100%),calc(100% - 82px));background:var(--bt-bubble);color:var(--bt-ink);border-radius:18px;padding:7px 12px;font-size:var(--dsh-content-font-size,14px);line-height:calc(var(--dsh-content-font-size,14px) + 10px);box-sizing:border-box;overflow-wrap:anywhere;text-wrap:pretty;text-autospace:normal}
+.bt-bubble{max-width:min(calc(var(--bt-msg-w) * 100%),calc(100% - 82px));background:var(--bt-bubble);color:var(--bt-ink);border-radius:18px;padding:7px 12px;font-size:var(--bt-content-fs,14px);line-height:var(--bt-line-height,calc(var(--bt-content-fs,14px) + 10px));box-sizing:border-box;overflow-wrap:anywhere;text-wrap:pretty;text-autospace:normal}
 .bt-msg:not(:first-child)>.bt-msg-line>.bt-bubble{border-start-start-radius:6px}
 .bt-msg:not(:last-child)>.bt-msg-line>.bt-bubble{border-end-start-radius:6px}
 .bt-bubble [class*="_markdown"]>*+*{margin-top:10px}
@@ -36275,7 +36299,7 @@ body[data-ds-dark-theme] .bt-set-palette-scrim{background:rgba(0,0,0,.5)}
 .bt-look-row{display:flex;align-items:center;gap:8px;padding:5px 6px;border-radius:8px;font-size:12px;line-height:16px;color:var(--bt-ink-2)}
 .bt-look-row[data-on]{background:var(--bt-hover);color:var(--bt-ink);font-weight:500}
 .bt-look-name{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.bt-look-chat{flex:1;min-width:0;display:flex;flex-direction:column;gap:10px;padding:16px 18px 12px;box-sizing:border-box;font-size:var(--dsh-content-font-size,14px);line-height:1.57}
+.bt-look-chat{flex:1;min-width:0;display:flex;flex-direction:column;gap:10px;padding:16px 18px 12px;box-sizing:border-box;font-size:var(--bt-content-fs,14px);line-height:var(--bt-line-height,1.57)}
 .bt-look-user{align-self:flex-end;padding:8px 14px;border-radius:16px;background:var(--bt-user);color:var(--bt-user-ink);box-sizing:border-box;transition:max-width .3s ease}
 .bt-look-think{display:flex;align-items:center;gap:6px;font-size:12px;line-height:16px;color:var(--bt-ink-3)}
 .bt-look-think svg{width:13px;height:13px}
@@ -37115,7 +37139,7 @@ body[data-ds-dark-theme] .bt-select{color-scheme:dark}
 body[data-bt-effects=reduced],body[data-bt-effects=off],body[data-bt-os=windows]{--dsw-menu-backdrop-filter:none;--dsw-mask-blur:none;--dsw-specific-menu:var(--bt-main);--dsw-menu-surface-fill:var(--bt-main);--bt-glass-bg:var(--bt-card);--bt-fx-blur-2:none;--bt-fx-blur-3:none;--bt-fx-blur-4:none;--bt-fx-blur-5:none;--bt-fx-blur-6:none}
 body:is([data-bt-effects=reduced],[data-bt-effects=off],[data-bt-os=windows]) :is(.bt-pill,.bt-island,.bt-drop,.bt-avedit,.bt-scrim,.bt-react-strip,.bt-menu,.bt-palette,.bt-import-menu,.bt-cbar,.bt-pmenu-pop,.bt-update-pop,.bt-bcard-x,.bt-us-tip,.bt-reading){-webkit-backdrop-filter:none!important;backdrop-filter:none!important}
 /* Windows: one backdrop-filter on the page turns all of its ClearType text to grayscale, which reads as blurry. */
-body[data-bt-os=windows] :is([data-composer-card],[class*="_toBottomSlot"]>button){-webkit-backdrop-filter:none!important;backdrop-filter:none!important}
+body[data-bt-os=windows] :is([data-bt-composer],[data-composer-card],[class*="_toBottomSlot"]>button){-webkit-backdrop-filter:none!important;backdrop-filter:none!important}
 body:is([data-bt-effects=reduced],[data-bt-effects=off],[data-bt-os=windows]) .bt-bcard-x{background:var(--bt-main)}
 body:is([data-bt-effects=reduced],[data-bt-effects=off],[data-bt-os=windows]) .bt-us-tip{background:var(--bt-card)}
 body:is([data-bt-effects=reduced],[data-bt-effects=off]) :is(.bt-pill-mem-in,.bt-pill-go,.bt-pill-swap>*,.bt-toast[data-leaving]){filter:none!important}
@@ -37495,7 +37519,7 @@ div:has(> nav [class*="_marks"]){display:none!important}
 .bt-news-x:hover{opacity:1;background:color-mix(in srgb,currentColor 18%,transparent)}
 @media (prefers-reduced-motion:reduce){.bt-news,[class*="_toBottomSlot"]>button{animation:none}}
 /* The pill over a long reply whose start has scrolled away (reading.js). */
-.bt-reading{position:fixed;z-index:29;display:inline-flex;align-items:center;max-width:min(360px,calc(100vw - 32px));height:28px;padding:0 2px;box-sizing:border-box;border-radius:999px;background:var(--bt-glass-bg);-webkit-backdrop-filter:blur(24px) saturate(180%);backdrop-filter:blur(24px) saturate(180%);box-shadow:inset 0 0 0 .5px var(--bt-glass-rim),var(--bt-glass-shadow);font-family:var(--bt-font);transform-origin:top left;animation:bt-pop-drop ${SPRING_TAP.duration}ms ${SPRING_TAP.easing},bt-veil-in .16s ease-out}
+.bt-reading{position:fixed;z-index:24;display:inline-flex;align-items:center;--bt-reading-max-w:min(360px,calc(100vw - 32px));max-width:var(--bt-reading-max-w);height:28px;padding:0 2px;box-sizing:border-box;border-radius:999px;background:var(--bt-glass-bg);-webkit-backdrop-filter:blur(24px) saturate(180%);backdrop-filter:blur(24px) saturate(180%);box-shadow:inset 0 0 0 .5px var(--bt-glass-rim),var(--bt-glass-shadow);font-family:var(--bt-font);transform-origin:top left;animation:bt-pop-drop ${SPRING_TAP.duration}ms ${SPRING_TAP.easing},bt-veil-in .16s ease-out}
 .bt-reading[data-leaving]{pointer-events:none;animation:bt-pop-out .12s cubic-bezier(.4,0,1,1) forwards}
 .bt-reading>button{display:inline-flex;align-items:center;gap:4px;min-width:0;height:24px;margin:0;padding:0 8px;border:0;border-radius:999px;background:none;color:var(--bt-ink-2);font:inherit;font-size:12px;line-height:16px;white-space:nowrap;cursor:pointer;transition:background-color .12s ease,color .12s ease}
 .bt-reading>button:hover,.bt-reading>button[aria-expanded=true]{background:var(--bt-hover);color:var(--bt-ink)}
@@ -37503,7 +37527,7 @@ div:has(> nav [class*="_marks"]){display:none!important}
 .bt-reading>button svg{flex:none;width:14px;height:14px}
 .bt-reading>.bt-reading-up{flex:none;justify-content:center;width:24px;padding:0}
 .bt-reading-label{min-width:0;overflow:hidden;text-overflow:ellipsis}
-.bt-reading>.bt-reading-menu{position:absolute;top:calc(100% + 4px);left:0;max-width:min(360px,calc(100vw - 32px));max-height:min(420px,60vh);overflow-y:auto}
+.bt-reading>.bt-reading-menu{position:absolute;top:calc(100% + 4px);left:0;min-width:min(200px,var(--bt-reading-max-w));max-width:var(--bt-reading-max-w);max-height:min(420px,60vh);overflow-y:auto}
 .bt-reading-menu>button[data-depth="1"]{padding-left:20px}
 .bt-reading-menu>button[data-depth="2"]{padding-left:32px}
 .bt-reading-menu>button[aria-current=true]{color:var(--bt-accent);font-weight:500}
@@ -37518,7 +37542,7 @@ div:has(> nav [class*="_marks"]){display:none!important}
 .bt-earlier-top:empty{display:none}
 .bt-earlier-top .bt-soft{height:28px;font-size:12px;padding:0 12px}
 .bt-urow{display:flex;flex-direction:column;align-items:flex-end;gap:6px;margin:6px 0}
-.bt-ububble{max-width:calc(var(--bt-msg-w) * 100%);background:var(--bt-user);color:var(--bt-user-ink);border-radius:18px;padding:7px 12px;font-size:var(--dsh-content-font-size,14px);line-height:calc(var(--dsh-content-font-size,14px) + 10px);box-sizing:border-box;overflow-wrap:anywhere;text-wrap:pretty;text-autospace:normal}
+.bt-ububble{max-width:calc(var(--bt-msg-w) * 100%);background:var(--bt-user);color:var(--bt-user-ink);border-radius:18px;padding:7px 12px;font-size:var(--bt-content-fs,14px);line-height:var(--bt-line-height,calc(var(--bt-content-fs,14px) + 10px));box-sizing:border-box;overflow-wrap:anywhere;text-wrap:pretty;text-autospace:normal}
 .bt-ububble [class*="_markdown"],.bt-ububble a{color:inherit!important}
 .bt-ububble p{margin:0;line-height:inherit}
 .bt-uimages{display:block;font-size:12px;opacity:.7}
@@ -47328,6 +47352,102 @@ var presentedFiles = (value) => (Array.isArray(value) ? value : []).filter((file
   ...Number.isInteger(file.index) ? { index: file.index } : {}
 }));
 
+// src/client/message-jump.js
+var HIGHLIGHT_MS = 1800;
+var HIGHLIGHT_CLASS = "bt-message-jump";
+var hasMessageId = (target) => typeof target?.messageId === "string" && target.messageId !== "";
+var messageJumpTarget = (sessionId, target) => (Number.isInteger(target?.turn) || hasMessageId(target)) && !(target.group && target.synthetic && !hasMessageId(target)) ? {
+  sessionId,
+  ...Array.isArray(target?.sessionIds) && target.sessionIds.length > 0 ? { sessionIds: target.sessionIds } : {},
+  ...Number.isInteger(target?.turn) ? { turn: target.turn } : {},
+  snippet: target.snippet,
+  synthetic: target.synthetic === true,
+  role: target.role,
+  ...target.group ? { group: true } : {},
+  ...hasMessageId(target) ? { messageId: target.messageId } : {}
+} : null;
+var messageAnchor = (sessionId, turn, role, messageId, messageIds) => sessionId !== void 0 ? {
+  "data-bt-message-session": sessionId,
+  "data-bt-message-turn": Number.isInteger(turn) ? turn : void 0,
+  "data-bt-message-role": role,
+  "data-bt-message-id": messageId,
+  ...Array.isArray(messageIds) && messageIds.length > 1 ? { "data-bt-message-ids": messageIds.join(" ") } : {}
+} : void 0;
+var sessionEventMessageId = (seq) => Number.isInteger(seq) ? `event:${seq}` : void 0;
+var normalized = (text) => String(text ?? "").replace(/\s+/g, "").toLowerCase();
+var rowMatchesMessageId = (row, messageId) => row.getAttribute("data-bt-message-id") === messageId || (row.getAttribute("data-bt-message-ids")?.split(" ").includes(messageId) ?? false);
+function findMessageRow(root, { sessionId, sessionIds, turn, snippet, synthetic, role, group, messageId }, allowFallback = true) {
+  const selector = messageId ? "[data-bt-message-id]" : synthetic ? "[data-bt-message-session]" : `[data-bt-message-turn="${turn}"]`;
+  const allowedSessions = Array.isArray(sessionIds) && sessionIds.length > 0 ? /* @__PURE__ */ new Set([sessionId, ...sessionIds]) : null;
+  const rows2 = [...root?.querySelectorAll(selector) ?? []].filter((row) => {
+    const rowSession = row.getAttribute("data-bt-message-session");
+    return allowedSessions ? allowedSessions.has(rowSession) : rowSession === sessionId;
+  });
+  const preferred = role === void 0 ? rows2 : rows2.filter((row) => row.getAttribute("data-bt-message-role") === role);
+  if (messageId) return preferred.find((row) => rowMatchesMessageId(row, messageId));
+  if (group) return synthetic ? void 0 : preferred[0];
+  const match = normalized(snippet).replace(/^…/, "");
+  const matches3 = match ? preferred.filter((row) => normalized(row.textContent).includes(match)) : [];
+  if (synthetic) return matches3.length === 1 ? matches3[0] : void 0;
+  return matches3[0] ?? (allowFallback ? preferred[0] ?? rows2[0] : void 0);
+}
+var highlights = /* @__PURE__ */ new WeakMap();
+function highlightMessage(row, onClear) {
+  highlights.get(row)?.();
+  row.scrollIntoView({ block: "center", behavior: "instant" });
+  row.classList.add(HIGHLIGHT_CLASS);
+  const clear = () => {
+    clearTimeout(timer2);
+    row.classList.remove(HIGHLIGHT_CLASS);
+    highlights.delete(row);
+    onClear?.();
+  };
+  const timer2 = setTimeout(clear, HIGHLIGHT_MS);
+  highlights.set(row, clear);
+}
+var jumps = /* @__PURE__ */ new WeakMap();
+function cancelJumpToMountedMessage(root) {
+  jumps.get(root)?.();
+}
+function jumpToMountedMessage(root, target, currentSession, isCurrent) {
+  if (root !== null && typeof root === "object") cancelJumpToMountedMessage(root);
+  const started = Date.now();
+  let timer2 = 0;
+  let cancelled = false;
+  const cancel = () => {
+    if (cancelled) return;
+    cancelled = true;
+    clearTimeout(timer2);
+    if (root !== null && typeof root === "object" && jumps.get(root) === cancel) jumps.delete(root);
+  };
+  const finish = () => {
+    if (root !== null && typeof root === "object" && jumps.get(root) === cancel) jumps.delete(root);
+  };
+  const find = () => {
+    if (cancelled) return;
+    if (!isCurrent() || Date.now() - started >= 2e3) {
+      finish();
+      return;
+    }
+    const row = currentSession() === target.sessionId ? findMessageRow(root, target) : void 0;
+    if (row) {
+      highlightMessage(row);
+      finish();
+      return;
+    }
+    if (!cancelled) timer2 = setTimeout(find, 50);
+  };
+  if (root !== null && typeof root === "object") jumps.set(root, cancel);
+  timer2 = setTimeout(find, 0);
+  return cancel;
+}
+function messageJumpStep({ row, waiting: waiting2, failed, cursor }, triedCursors) {
+  if (row) return "found";
+  if (waiting2) return "wait";
+  if (failed || cursor == null || triedCursors.has(cursor)) return "stop";
+  return "load";
+}
+
 // src/client/fold.js
 var import_react34 = require("react");
 var FOLD_AT = { chars: 1500, lines: 25 };
@@ -49490,7 +49610,7 @@ function claimLines(claims) {
   for (const path2 of claims.missingFiles ?? []) lines.push({ kind: "file", text: t("File not found: {path}", { path: path2 }) });
   return lines;
 }
-function GroupMessage({ bot, text, texts: texts2 = [text], files = [], openFile, room: room2, sessionId, roster, actions, msgKey, legacyMsgKeys, useUi, whole: whole2, time, duration, claims, changes, mentionRefsByText, mentionTimesByText }) {
+function GroupMessage({ bot, text, texts: texts2 = [text], files = [], openFile, room: room2, sessionId, roster, actions, msgKey, legacyMsgKeys, useUi, whole: whole2, time, duration, claims, changes, mentionRefsByText, mentionTimesByText, anchorSessionId, turn, messageId, messageIds }) {
   const ref = (0, import_react38.useRef)(null);
   (0, import_react38.useLayoutEffect)(() => {
     const el = ref.current;
@@ -49516,7 +49636,7 @@ function GroupMessage({ bot, text, texts: texts2 = [text], files = [], openFile,
   const fileCards = fileList.length > 0 ? (0, import_react38.createElement)(PresentedFiles, { files: fileList, openFile, actions }) : null;
   return (0, import_react38.createElement)(
     "div",
-    { ref, className: "bt-group-msg", "data-bot-id": bot.id },
+    { ref, className: "bt-group-msg", "data-bot-id": bot.id, ...messageAnchor(anchorSessionId, turn, "response", messageId, messageIds) },
     (0, import_react38.createElement)(
       "span",
       { className: "bt-group-name", style: flat ? void 0 : { color: inkText(colorOf(bot)) } },
@@ -60235,7 +60355,7 @@ function AgentRow({ agent, actions, useSessions, useSessionStatus, useUi, wide, 
       id,
       // A blank Session's title is the workspace folder name; show the label instead.
       title: row?.blank === true ? "" : row?.displayTitle ?? row?.title ?? "",
-      at: row?.updatedAt ?? 0,
+      at: Number.isFinite(row?.updatedAt) && row.updatedAt > 0 ? row.updatedAt : 0,
       running: row?.running === true,
       active: (row?.retainedBy?.mainView ?? 0) > 0
     };
@@ -86322,102 +86442,6 @@ var TURN_ERROR_CSS = `
 .bt-event.bt-fail-row .bt-fail-copy{height:24px;padding:0 8px;border-radius:6px;background:var(--bt-hover);color:var(--bt-ink-2);font-size:11.5px}
 .bt-event.bt-fail-row .bt-fail-copy:hover{background:var(--bt-active);color:var(--bt-ink)}
 `;
-
-// src/client/message-jump.js
-var HIGHLIGHT_MS = 1800;
-var HIGHLIGHT_CLASS = "bt-message-jump";
-var hasMessageId = (target) => typeof target?.messageId === "string" && target.messageId !== "";
-var messageJumpTarget = (sessionId, target) => (Number.isInteger(target?.turn) || hasMessageId(target)) && !(target.group && target.synthetic && !hasMessageId(target)) ? {
-  sessionId,
-  ...Array.isArray(target?.sessionIds) && target.sessionIds.length > 0 ? { sessionIds: target.sessionIds } : {},
-  ...Number.isInteger(target?.turn) ? { turn: target.turn } : {},
-  snippet: target.snippet,
-  synthetic: target.synthetic === true,
-  role: target.role,
-  ...target.group ? { group: true } : {},
-  ...hasMessageId(target) ? { messageId: target.messageId } : {}
-} : null;
-var messageAnchor = (sessionId, turn, role, messageId, messageIds) => sessionId !== void 0 ? {
-  "data-bt-message-session": sessionId,
-  "data-bt-message-turn": Number.isInteger(turn) ? turn : void 0,
-  "data-bt-message-role": role,
-  "data-bt-message-id": messageId,
-  ...Array.isArray(messageIds) && messageIds.length > 1 ? { "data-bt-message-ids": messageIds.join(" ") } : {}
-} : void 0;
-var sessionEventMessageId = (seq) => Number.isInteger(seq) ? `event:${seq}` : void 0;
-var normalized = (text) => String(text ?? "").replace(/\s+/g, "").toLowerCase();
-var rowMatchesMessageId = (row, messageId) => row.getAttribute("data-bt-message-id") === messageId || (row.getAttribute("data-bt-message-ids")?.split(" ").includes(messageId) ?? false);
-function findMessageRow(root, { sessionId, sessionIds, turn, snippet, synthetic, role, group, messageId }, allowFallback = true) {
-  const selector = messageId ? "[data-bt-message-id]" : synthetic ? "[data-bt-message-session]" : `[data-bt-message-turn="${turn}"]`;
-  const allowedSessions = Array.isArray(sessionIds) && sessionIds.length > 0 ? /* @__PURE__ */ new Set([sessionId, ...sessionIds]) : null;
-  const rows2 = [...root?.querySelectorAll(selector) ?? []].filter((row) => {
-    const rowSession = row.getAttribute("data-bt-message-session");
-    return allowedSessions ? allowedSessions.has(rowSession) : rowSession === sessionId;
-  });
-  const preferred = role === void 0 ? rows2 : rows2.filter((row) => row.getAttribute("data-bt-message-role") === role);
-  if (messageId) return preferred.find((row) => rowMatchesMessageId(row, messageId));
-  if (group) return synthetic ? void 0 : preferred[0];
-  const match = normalized(snippet).replace(/^…/, "");
-  const matches3 = match ? preferred.filter((row) => normalized(row.textContent).includes(match)) : [];
-  if (synthetic) return matches3.length === 1 ? matches3[0] : void 0;
-  return matches3[0] ?? (allowFallback ? preferred[0] ?? rows2[0] : void 0);
-}
-var highlights = /* @__PURE__ */ new WeakMap();
-function highlightMessage(row, onClear) {
-  highlights.get(row)?.();
-  row.scrollIntoView({ block: "center", behavior: "instant" });
-  row.classList.add(HIGHLIGHT_CLASS);
-  const clear = () => {
-    clearTimeout(timer2);
-    row.classList.remove(HIGHLIGHT_CLASS);
-    highlights.delete(row);
-    onClear?.();
-  };
-  const timer2 = setTimeout(clear, HIGHLIGHT_MS);
-  highlights.set(row, clear);
-}
-var jumps = /* @__PURE__ */ new WeakMap();
-function cancelJumpToMountedMessage(root) {
-  jumps.get(root)?.();
-}
-function jumpToMountedMessage(root, target, currentSession, isCurrent) {
-  if (root !== null && typeof root === "object") cancelJumpToMountedMessage(root);
-  const started = Date.now();
-  let timer2 = 0;
-  let cancelled = false;
-  const cancel = () => {
-    if (cancelled) return;
-    cancelled = true;
-    clearTimeout(timer2);
-    if (root !== null && typeof root === "object" && jumps.get(root) === cancel) jumps.delete(root);
-  };
-  const finish = () => {
-    if (root !== null && typeof root === "object" && jumps.get(root) === cancel) jumps.delete(root);
-  };
-  const find = () => {
-    if (cancelled) return;
-    if (!isCurrent() || Date.now() - started >= 2e3) {
-      finish();
-      return;
-    }
-    const row = currentSession() === target.sessionId ? findMessageRow(root, target) : void 0;
-    if (row) {
-      highlightMessage(row);
-      finish();
-      return;
-    }
-    if (!cancelled) timer2 = setTimeout(find, 50);
-  };
-  if (root !== null && typeof root === "object") jumps.set(root, cancel);
-  timer2 = setTimeout(find, 0);
-  return cancel;
-}
-function messageJumpStep({ row, waiting: waiting2, failed, cursor }, triedCursors) {
-  if (row) return "found";
-  if (waiting2) return "wait";
-  if (failed || cursor == null || triedCursors.has(cursor)) return "stop";
-  return "load";
-}
 
 // src/client/palette.js
 var import_react107 = require("react");
