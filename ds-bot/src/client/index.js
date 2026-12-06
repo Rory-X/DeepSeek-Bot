@@ -1591,7 +1591,8 @@ export function apply(ctx) {
   // so a surface change withdraws the whole group and the outlets re-render.
   // The shell group's sheets. Strip and panel styles also serve the side-chat tabs, which need no bridge.
   const SHELL_SHEETS = [
-    [UI_CSS + SHELL_CSS + APP_TILE_CSS, 'shell'],
+    [UI_CSS, 'ui'],
+    [SHELL_CSS + APP_TILE_CSS, 'shell'],
     [DSH_SHELL_CSS, 'dsh-shell'],
     [SIDEBAR_CSS, 'sidebar'],
     [BOARD_CSS, 'project-board'],

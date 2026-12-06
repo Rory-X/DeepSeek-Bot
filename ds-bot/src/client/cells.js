@@ -1,6 +1,7 @@
 import { createElement as h, Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { MarkdownText, writeClipboard } from './dsh-primitives.js'
+import { syncHostAncestors } from './chat-room.js'
 import { deferContent } from './progressive-content.js'
 import { inkText } from './inks.js'
 import { linkMentions, normalizeFileLinks, mentionTarget, dayLabel, contentText, stripHeader, stripToolCallTags, isHiddenTurn, isRelayContext, relaysBefore, relayPart, commRunOf, toolName, toolArgs, reminderPrompts, elapsedLabel, clockLabel, messageClock } from './text.js'
@@ -19,7 +20,7 @@ import { AppAccessCall, ComputerCallRow, ComputerHandoffCall } from './computer.
 import { mdLabels, t } from './i18n.js'
 import { call } from './api.js'
 import { failureLabel } from './diagnostics.js'
-import { turnReasoning, thinkingStep, opensReply, stepActivity } from './turn-reasoning.js'
+import { turnReasoning, turnActivity, thinkingStep, opensReply, stepLiveActivity } from './turn-reasoning.js'
 import { compressedRelayPreview, parseReplies, relayRange, stackReplies } from '../shared/group-replies.js'
 import { FOLD_AT, FOLD_HUGE, stripLongNote, useFold } from './fold.js'
 import { ReplyGuide } from './reading.js'
@@ -32,6 +33,8 @@ import { ViaTag } from './user-message.js'
 import { layoutOf, thinkingShown } from './themes.js'
 
 export { clockLabel }
+
+export const TOOL_ROSTER_FIELDS = ['bots', 'byId', 'rooms', 'roomsById', 'exchangeTurns', 'prefs', 'closedCards', 'questions', 'views', 'secrets', 'secretRequests', 'connectors', 'connectorRequests', 'mailRequests', 'browser', 'computer']
 
 // -------------------------------------------------------------------------
 // Chat cells
@@ -284,8 +287,14 @@ function MessageTools({ text, name, bot, sessionId, react, actions, open: tapped
       ? { left: Math.min(Math.max(rect.left + rect.width / 2, STRIP_HALF), window.innerWidth - STRIP_HALF), top: rect.top - 6, '--bt-origin': 'bottom center' }
       : { left: Math.min(rect.left, window.innerWidth - 208), ...(below ? { top: rect.bottom + 4 } : { bottom: viewBottom() - rect.top + 4, '--bt-origin': 'bottom left' }) }
   }, [panel, tick])
-  const copy = () => {
-    void navigator.clipboard?.writeText(text).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1000) })
+  const copy = async () => {
+    try {
+      if (!await writeClipboard(text)) throw new Error(t('Could not copy the message'))
+      setCopied(true)
+      setTimeout(() => setCopied(false), 1000)
+    } catch (error) {
+      actions?.reportError?.(error, 'copy')
+    }
   }
   const download = () => {
     const url = URL.createObjectURL(new Blob([text], { type: 'text/markdown' }))
@@ -350,6 +359,19 @@ function useThinkingMs({ sessionId, turn, settledSteps, skip }) {
 // the settled steps too); settled, it shows the turn's exact thinking time if known.
 // A live turn's row moves to the step that reasons now, so whether the reader opened it
 // and where they scrolled is kept per turn (`viewKey`), not per row.
+// Extracts the first visible line of the latest reasoning paragraph for the collapsed summary preview.
+export function thinkingPreviewLine(text) {
+  if (typeof text !== 'string' || text.trim() === '') return ''
+  const paragraphs = text.split(/\r?\n[ \t]*\r?\n/).map(part => part.trim()).filter(Boolean)
+  const latest = paragraphs.at(-1) ?? ''
+  const firstLine = latest.split(/\r?\n/).map(line => line.trim()).find(Boolean) ?? ''
+  return firstLine
+    .replace(/^(?:#{1,6}\s+|>\s*|[-*+]\s+|\d+[.)]\s+)/, '')
+    .replace(/\*\*|__|~~|`/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
 const rowViews = new Map()
 export function ThinkingRow({ text, live, at, ms, viewKey, textInteractionSource }) {
   const box = useRef(null)
@@ -381,11 +403,58 @@ export function ThinkingRow({ text, live, at, ms, viewKey, textInteractionSource
     measure()
   }, [text, open])
   const title = live ? t('Thinking') : t('Thought it through')
+  const preview = useMemo(() => (open ? '' : thinkingPreviewLine(text)), [open, text])
+  const safeText = typeof text === 'string' ? text : ''
   return h('details', { className: 'bt-think', open, onToggle: toggle },
     h('summary', null, title,
       live && at !== undefined ? h(Elapsed, { at, className: 'bt-think-time' }) : null,
-      !live && ms !== undefined ? h('span', { className: 'bt-think-time' }, `· ${elapsedLabel(Math.max(1000, ms))}`) : null),
-    h('div', { ref: box, className: 'bt-think-text', role: 'region', 'aria-label': title, tabIndex: 0, 'data-fade': fade, 'data-text-interaction-source': textInteractionSource && !live ? '' : undefined, onScroll: measure }, text))
+      !live && ms !== undefined ? h('span', { className: 'bt-think-time' }, `· ${elapsedLabel(Math.max(1000, ms))}`) : null,
+      !open && preview !== '' ? h('span', { className: 'bt-think-preview', title: preview }, preview) : null),
+    h('div', { ref: box, className: 'bt-think-text', role: 'region', 'aria-label': title, tabIndex: 0, 'data-fade': fade, 'data-text-interaction-source': textInteractionSource && !live ? '' : undefined, onScroll: measure },
+      open && safeText !== '' ? h(MarkdownText, { text: safeText, streaming: live, labels: mdLabels(), variant: 'compact' }) : null))
+}
+
+// The aggregated action lines of a Turn draw as one collapsed disclosure row:
+// the count in the summary, the lines hidden inside until it opens.
+export function AgentActivityRow({ lines, viewKey }) {
+  const box = useRef(null)
+  const view = useRef(rowViews.get(viewKey))
+  const atEnd = useRef(view.current?.atEnd ?? true)
+  const [open, setOpen] = useState(view.current?.open ?? false)
+  const [fade, setFade] = useState(undefined)
+  const remember = patch => { if (viewKey !== undefined) rowViews.set(viewKey, { ...rowViews.get(viewKey), ...patch }) }
+  const measure = () => {
+    const el = box.current
+    if (!el) return
+    atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 2
+    remember({ atEnd: atEnd.current, top: el.scrollTop })
+    const above = el.scrollTop > 0
+    setFade(above && !atEnd.current ? 'both' : above ? 'top' : !atEnd.current ? 'bottom' : undefined)
+  }
+  const toggle = event => {
+    const next = event.currentTarget.open
+    if (next) atEnd.current = true
+    remember({ open: next })
+    setOpen(next)
+  }
+  const signature = lines.join('\n')
+  useLayoutEffect(() => {
+    if (!open) return
+    const el = box.current
+    if (!el) return
+    const restore = view.current
+    view.current = undefined
+    if (atEnd.current) el.scrollTop = el.scrollHeight
+    else if (restore?.top !== undefined) el.scrollTop = restore.top
+    measure()
+  }, [signature, open])
+  const title = lines.length === 1 ? t('1 action') : t('{count} actions', { count: lines.length })
+  return h('details', { className: 'bt-think bt-agent-acts', open, onToggle: toggle },
+    h('summary', null, title),
+    h('div', { ref: box, className: 'bt-think-text bt-agent-activity', role: 'region', 'aria-label': title, tabIndex: 0, 'data-fade': fade, onScroll: measure },
+      lines.map((line, index) => h('div', { key: index, className: 'bt-agent-act', title: line },
+        h('span', { className: 'bt-agent-act-mark', 'aria-hidden': true }),
+        h('span', { className: 'bt-agent-act-text' }, activityParts(line))))))
 }
 
 // The files a finished turn changed or delivered, linked from inline code in its
@@ -417,25 +486,31 @@ export function AssistantCell({ node, groupPart, sessionId, openFile, fileMentio
   const members = steps.length ? steps : [data]
   const shown = thinkingShown(roster.prefs)
   const reasoning = groupPart === 'response' || !shown ? '' : turnReasoning(steps, data)
+  const activity = groupPart === 'response' || !shown ? [] : turnActivity(steps, data)
+  const liveActivity = groupPart === 'response' || !running ? undefined : stepLiveActivity(data)
   // A live step of the same Turn keeps the row ticking even when it sits on an
   // earlier step's cell.
   const thinking = groupPart === 'response' || !shown ? undefined : thinkingStep(members)
   const ms = useThinkingMs({ sessionId, turn: data.turn, settledSteps: members.filter(step => step.status !== 'running').length, skip: hidden || reasoning === '' })
-  // A streaming reply stands in for the activity row.
-  useLiveNote(actions, sessionId, `text:${node.key ?? data.seq}`, !hidden && running && texts.length > 0 ? { text: true } : null)
+  // A streaming reply stands in for the activity row; an in-flight local-agent
+  // action feeds it a quiet status phrase while the transcript stays clean.
+  const hasSubagent = running && data.blocks.some(block => block.kind === 'reasoning' && String(block.text ?? '').includes('▸ Subagent'))
+  const textLen = hasSubagent ? texts.reduce((sum, text) => sum + text.length, 0) : 0
+  useLiveNote(actions, sessionId, `text:${node.key ?? data.seq}`, !hidden && running && texts.length > 0 ? (hasSubagent ? { text: true, len: textLen } : { text: true }) : null)
+  useLiveNote(actions, sessionId, `agent:${node.key ?? data.seq}`, !hidden && liveActivity !== undefined ? localActivityNote(liveActivity) : null)
   if (hidden) return h(CellEmpty)
   // A relay spliced mid-turn is a 'context' node, hidden from the chat flow on
   // DSH 0.2; the step that answers it shows the event line where it was read,
   // once, in the step's first cell.
   const relays = relayPart(data, groupPart) ? relaysBefore(contexts, steps, data) : []
-  const activity = groupPart === 'response' ? [] : stepActivity(data)
   if (texts.length === 0 && !reasoning && relays.length === 0 && activity.length === 0) return h(CellEmpty)
   const selfId = roster.byId[sessionId]?.id ?? sessionId
   // The flat layout heads a reply with who speaks, once per Turn: in the step that opens
-  // it, in that step's reasoning part when the reasoning shows there.
+  // it, in that step's reasoning part when the reasoning or collapsed actions show there.
   const speaker = layoutOf(roster.prefs) === 'flat' ? roster.byId[sessionId] : undefined
+  const hasLeadingThought = shown && (turnReasoning(steps, data) !== '' || turnActivity(steps, data).length > 0)
   const head = speaker !== undefined && opensReply(steps, data, shown)
-    && (reasoning !== '' || (texts.length > 0 && !(groupPart === 'response' && shown && turnReasoning(steps, data) !== '')))
+    && (reasoning !== '' || activity.length > 0 || (texts.length > 0 && !(groupPart === 'response' && hasLeadingThought)))
   return h(Fragment, null,
     relays.map(relay => {
       const source = relay.source
@@ -449,7 +524,7 @@ export function AssistantCell({ node, groupPart, sessionId, openFile, fileMentio
       })
     }),
     head ? h(SpeakerHead, { bot: speaker, time: data.time }) : null,
-    activity.length ? h('div', { className: 'bt-agent-activity' }, activity.map((line, index) => h('div', { key: index, className: 'bt-agent-act', title: line }, h('span', { className: 'bt-agent-act-mark', 'aria-hidden': true }), h('span', { className: 'bt-agent-act-text' }, activityParts(line))))) : null,
+    activity.length ? h(AgentActivityRow, { lines: activity, viewKey: `act:${sessionId}:${data.turn}` }) : null,
     reasoning ? h(ThinkingRow, {
       text: reasoning, live: thinking !== undefined, viewKey: `${sessionId}:${data.turn}`, textInteractionSource,
       // The live clock counts the settled steps too: backing `at` by the settled
@@ -485,7 +560,7 @@ function SpeakerHead({ bot, time }) {
     Number.isFinite(time) ? h('span', { className: 'bt-group-time', title: clockLabel(time) }, messageClock(time)) : null)
 }
 
-const CHAIN_BREAK_SEL = '.bt-group-msg, .bt-umsg, .bt-urow, [data-chat-flow-kind=user], [data-chat-flow-kind=command-input], .bt-q-inline, .bt-event, .bt-time-sep, .bt-new-sep, .bt-part-line, .bt-btw-card, .bt-learn-card'
+const CHAIN_BREAK_SEL = '.bt-group-msg, .bt-umsg, .bt-urow, [data-chat-flow-kind=user], [data-chat-flow-kind=command-input], [data-bt-flow-kind=user], [data-bt-flow-kind=command-input], .bt-q-inline, .bt-event, .bt-time-sep, .bt-new-sep, .bt-part-line, .bt-btw-card, .bt-learn-card'
 export function syncGroupChains(flow) {
   const items = [...flow.querySelectorAll(CHAIN_BREAK_SEL)]
   for (let i = 0; i < items.length; i += 1) {
@@ -498,7 +573,7 @@ export function syncGroupChains(flow) {
     const chainNext = Boolean(botId && next?.classList.contains('bt-group-msg') && next.dataset.botId === botId)
     if (chainPrev) curr.dataset.chainPrev = ''; else delete curr.dataset.chainPrev
     if (chainNext) curr.dataset.chainNext = ''; else delete curr.dataset.chainNext
-    const turn = curr.closest('[data-chat-group-key]')
+    const turn = curr.closest('[data-bt-group-key]') ?? curr.closest('[data-chat-group-key]')
     if (turn) {
       if (chainPrev) turn.dataset.btChainPrev = ''; else delete turn.dataset.btChainPrev
       if (chainNext) turn.dataset.btChainNext = ''; else delete turn.dataset.btChainNext
@@ -540,7 +615,8 @@ export function GroupMessage({ bot, text, texts = [text], room, sessionId, roste
   useLayoutEffect(() => {
     const el = ref.current
     if (!el?.closest) return undefined
-    const flow = el.closest('[data-chat-flow]')
+    syncHostAncestors(el)
+    const flow = el.closest('[data-bt-flow]') ?? el.closest('[data-chat-flow]')
     if (!flow) return undefined
     scheduleGroupChains(flow)
     return () => scheduleGroupChains(flow)
@@ -635,7 +711,7 @@ function MemoryEvent({ sessionId, scope, tool, result, failed, code, roster, act
     panel === undefined ? null : h('button', { type: 'button', className: 'bt-soft bt-soft-sm', onClick: () => actions.openMemory(panel) }, t('Manage')))
 }
 
-function PartLine({ time }) {
+export function PartLine({ time }) {
   return h('div', { className: 'bt-part-line', role: 'separator' }, Number.isFinite(time) ? h('span', null, dayLabel(time)) : null)
 }
 
@@ -659,10 +735,44 @@ function EarlierUser({ row, roster, actions }) {
     row.via ? h('div', { className: 'bt-utime' }, h(ViaTag, { via: row.via }), Number.isFinite(row.time) ? messageClock(row.time) : null) : null)
 }
 
+// Pure helpers for EarlierParts: merging skipped/multi-page earlier responses,
+// keeping the closed-card reload key stable across later part switches, and trimming
+// orphan part dividers.
+export function earlierClosedKey(botParts, sessionId, closedCards) {
+  const parts = Array.isArray(botParts) ? botParts : []
+  const earlierParts = parts.includes(sessionId) ? parts.slice(0, parts.indexOf(sessionId)) : parts
+  return JSON.stringify(earlierParts.map(part => [part, closedCards?.[part] ?? null]).filter(([, value]) => value !== null))
+}
+
+export function mergeEarlierPage(pages, page, fallbackPartIndex) {
+  const incoming = Array.isArray(page.items) ? page.items : []
+  const actualPartIndex = Number.isInteger(page.partIndex) ? page.partIndex : fallbackPartIndex
+  const next = pages.slice()
+  const at = next.findIndex(entry => entry.partIndex === actualPartIndex)
+  // The host sends a part's aside cards on every page of that part.
+  const btw = Array.isArray(page.btw) ? page.btw : (at >= 0 ? next[at].btw : [])
+  if (at >= 0) next[at] = { partIndex: actualPartIndex, items: [...incoming, ...next[at].items], btw }
+  else next.push({ partIndex: actualPartIndex, items: incoming, btw })
+  next.sort((a, b) => a.partIndex - b.partIndex)
+  return next
+}
+
+export function earlierItems(pages, { cursor, loading } = {}) {
+  const items = []
+  for (const page of pages) items.push(...withBtwRows(page.items, page.btw))
+  // Drop trailing dividers from empty earlier parts right above the current part's own
+  // divider, and drop leading dividers once all earlier history is loaded with nothing above.
+  while (items.at(-1)?.kind === 'divider') items.pop()
+  if (!cursor && !loading) {
+    while (items[0]?.kind === 'divider') items.shift()
+  }
+  return { items, hasContent: items.some(item => item.kind !== 'divider') }
+}
+
 // The earlier parts of a Bot's own chat, above its current part as one conversation.
 // Pages load from the host as the user scrolls up; a thin line marks where each
 // part begins, the last one where the current part begins.
-function EarlierParts({ sessionId, roster, actions }) {
+export function EarlierParts({ sessionId, roster, actions }) {
   const [view, setView] = useState({ pages: [], cursor: undefined, loading: true, failed: false, startedAt: null })
   const top = useRef(null)
   const busy = useRef(false)
@@ -685,24 +795,17 @@ function EarlierParts({ sessionId, roster, actions }) {
       // so the page keeps its distance from the end by hand.
       const scroller = top.current && scrollParent(top.current)
       if (scroller) restore.current = { scroller, fromEnd: scroller.scrollHeight - scroller.scrollTop }
-      const incoming = Array.isArray(page.items) ? page.items : []
-      setView(current => {
-        const pages = current.pages.slice()
-        const at = pages.findIndex(entry => entry.partIndex === partIndex)
-        // The host sends a part's aside cards on every page of that part.
-        const btw = Array.isArray(page.btw) ? page.btw : (at >= 0 ? pages[at].btw : [])
-        if (at >= 0) pages[at] = { partIndex, items: [...incoming, ...pages[at].items], btw }
-        else pages.push({ partIndex, items: incoming, btw })
-        pages.sort((a, b) => a.partIndex - b.partIndex)
-        return { pages, cursor: page.cursor, loading: false, failed: false, startedAt: page.startedAt ?? current.startedAt }
-      })
+      setView(current => ({
+        pages: mergeEarlierPage(current.pages, page, partIndex),
+        cursor: page.cursor, loading: false, failed: false, startedAt: page.startedAt ?? current.startedAt,
+      }))
     }, () => {
       if (mine !== generation.current) return
       busy.current = false
       setView(current => ({ ...current, loading: false, failed: true }))
     })
   }
-  const closedEarlier = JSON.stringify((roster.byId[sessionId]?.parts ?? []).map(part => roster.closedCards?.[part] ?? null))
+  const closedEarlier = earlierClosedKey(roster.byId[sessionId]?.parts, sessionId, roster.closedCards)
   useEffect(() => {
     generation.current += 1
     busy.current = false
@@ -728,8 +831,7 @@ function EarlierParts({ sessionId, roster, actions }) {
     ...current,
     pages: current.pages.map(page => ({ ...page, btw: page.btw.filter(card => card?.id !== cardId) })),
   }))
-  const items = []
-  for (const page of view.pages) items.push(...withBtwRows(page.items, page.btw))
+  const { items } = earlierItems(view.pages, { cursor: view.cursor, loading: view.loading })
   return h('div', { className: 'bt-earlier', role: 'feed', 'aria-label': t('Earlier messages'), 'aria-busy': view.loading },
     h('div', { ref: top, className: 'bt-earlier-top' },
       view.loading ? h(Shimmer, null, t('Loading earlier messages…'))
@@ -747,7 +849,10 @@ export function ChatRows({ items, sessionId, roster, actions, useUi, clock = fal
   const rows = []
   for (const item of items) {
     const last = rows.at(-1)
-    if (item.kind === 'bot' && last?.kind === 'bot') {
+    if (item.kind === 'divider' && last?.kind === 'divider') {
+      // Consecutive dividers from empty parts collapse into one, keeping the latest start time.
+      rows[rows.length - 1] = item
+    } else if (item.kind === 'bot' && last?.kind === 'bot') {
       last.texts.push(item.text)
       last.end = item.time
     } else rows.push(item.kind === 'bot' ? { kind: 'bot', texts: [item.text], time: item.time, end: item.time } : item)
@@ -765,6 +870,16 @@ export function ChatRows({ items, sessionId, roster, actions, useUi, clock = fal
     const pause = clock && Number.isFinite(row.time) && (before === undefined || row.time - before >= SEPARATOR_GAP_MS)
     if (Number.isFinite(row.end ?? row.time)) before = row.end ?? row.time
     return pause ? [h('div', { key: `${key}:clock`, className: 'bt-time-sep', role: 'separator' }, clockLabel(row.time)), shown] : [shown]
+  })
+}
+
+// A member's message in a group's earlier part, as the live row shows it.
+function GroupPostRow({ row, sessionId, roster, actions, useUi, onBtwDelete }) {
+  const poster = roster.byId[row.botId] ?? { id: row.botId, name: row.name ?? t('a Bot'), color: row.color ?? 'gray' }
+  return h(GroupMessage, {
+    bot: poster, text: row.file ? stripLongNote(row.text) : row.text, texts: row.texts, room: roster.roomsById[sessionId], sessionId, roster, actions,
+    msgKey: `${sessionId}:post:${row.seq ?? row.time}`, time: row.time, duration: row.duration, claims: row.claims, changes: row.changes, useUi, onBtwDelete,
+    whole: row.file ? { length: row.length, load: () => actions.fileText(row.file) } : undefined,
   })
 }
 
@@ -786,15 +901,7 @@ function chatRow(row, key, { sessionId, selfId, roster, actions, useUi, onBtwDel
       return speaker ? h(Fragment, { key }, h(SpeakerHead, { bot: speaker, time: row.time }), bubbles) : bubbles
     }
     case 'btw': return h(BtwCardView, { key, card: row.card, sessionId, actions, onDeleted: onBtwDelete })
-    case 'post': {
-      // A member's message in a group's earlier part, as the live row shows it.
-      const poster = roster.byId[row.botId] ?? { id: row.botId, name: row.name ?? t('a Bot'), color: row.color ?? 'gray' }
-      return h(GroupMessage, {
-        key, bot: poster, text: row.file ? stripLongNote(row.text) : row.text, texts: row.texts, room: roster.roomsById[sessionId], sessionId, roster, actions,
-        msgKey: `${sessionId}:post:${row.seq ?? row.time}`, time: row.time, duration: row.duration, claims: row.claims, changes: row.changes, useUi,
-        whole: row.file ? { length: row.length, load: () => actions.fileText(row.file) } : undefined,
-      })
-    }
+    case 'post': return h(GroupPostRow, { key, row, sessionId, roster, actions, useUi, onBtwDelete })
     case 'relay': {
       // A round notice from a group_relay result on an earlier part, the row the
       // live chat draws for it.
@@ -1105,7 +1212,8 @@ function toolActivity(name, arg, findBot, self) {
 export function workPhrase(doing) {
   const { tool, said, note, target, switching, folder } = typeof doing === 'string' ? { tool: doing } : doing ?? {}
   if (switching) return folder === true ? t('Switching working folder') : t('Moving to a fresh conversation')
-  const own = (said || note)?.replace(/[\s.。…]+$/u, '')
+  const safeNote = typeof note === 'string' && metaToolTextName(note.trim()) !== undefined ? undefined : note
+  const own = (said || safeNote)?.replace(/[\s.。…]+$/u, '')
   if (own) return own
   if (!tool) return t('Thinking about it')
   const label = toolActivity(tool, () => undefined, () => undefined)?.label ?? t('On it')
@@ -1310,6 +1418,7 @@ function GroupReplies({ sessionId, callId, done, content, roster, actions, useUi
 // its sub-calls, so a call draws by its own name wherever it sits in the tree.
 const isComputerCall = name => name === 'cua' || name?.startsWith('cua_driver_native__') === true
 const DRAWN = new Set(['message_bot', 'stop_bot', 'create_bot', 'update_bot', 'group_relay', 'create_group', 'update_group', 'delete_group', 'post_to_group', 'ask_user', 'request_secret', 'request_connector', 'mail_send', 'ask_user_question', 'show_view', 'browser_handoff', 'read_group_chat', 'bot_remember', 'bot_forget', 'remember', 'forget'])
+export const isBotTool = name => DRAWN.has(name) || isComputerCall(name)
 // Calls whose card a dock above the composer carries when the call is not drawn.
 const CARDS = new Set(['ask_user', 'request_secret', 'show_view', 'browser_handoff', 'computer_handoff'])
 

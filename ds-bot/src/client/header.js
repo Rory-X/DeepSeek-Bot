@@ -224,20 +224,21 @@ export function PlainBack({ useMobileNav = pick => pick(false), useSurface, useN
   }, h(ChevronLeftIcon))
 }
 
-// The shell's Back to bottom slot comes after the transcript, so a query for it walks
-// the whole transcript, every frame, while it is absent (the user is pinned). DSH marks
-// the chat root with data-chat-following-tail exactly when it leaves the slot out, and
-// that root comes before the transcript; keeping both elements answers without a walk.
+// Checks whether the scroller is currently unpinned from the bottom using DS Bot's
+// explicit `data-bt-following-tail` attribute on `[data-bt-scroll]` (set directly by
+// desktop `Chat` and mirrored from DSH by `adapter-dsh.js`), falling back to a cached
+// `[data-bt-to-bottom]` button lookup so measuring never walks the whole transcript.
 export function pinWatch() {
-  let slot = null
-  let tail = null
+  let button = null
   return (scroller) => {
-    if (slot?.isConnected && scroller.contains(slot)) return [...slot.children].some(child => child.tagName === 'BUTTON')
-    if (tail?.isConnected && scroller.contains(tail) && tail.hasAttribute('data-chat-following-tail')) return false
-    tail = scroller.querySelector('[data-chat-following-tail]')
-    if (tail) return false
-    slot = scroller.querySelector('[class*="_toBottomSlot"]')
-    return slot?.querySelector(':scope>button') != null
+    const following = scroller.getAttribute?.('data-bt-following-tail')
+    if (following === 'true') return false
+    if (following === 'false') return true
+    if (button?.isConnected && (scroller.contains(button) || scroller.parentElement?.contains(button))) return true
+    button = scroller.querySelector?.('[data-bt-to-bottom]')
+      ?? scroller.parentElement?.querySelector?.('[data-bt-to-bottom]')
+      ?? null
+    return button !== null
   }
 }
 
@@ -245,42 +246,61 @@ export function pinWatch() {
 // replies land while the user is scrolled up; "N new messages ↑" points at an unread
 // divider above the viewport until it has been seen. The shell shows Back to bottom
 // only while unpinned, so its presence is the pinned signal.
-function useTranscriptView() {
+export function useTranscriptView(headRef) {
   const [view, setView] = useState(null)
   useEffect(() => {
     let frame = 0
     let watched = null
     const unpinned = pinWatch()
-    const observer = new MutationObserver(() => schedule())
+    const inComposer = (record) => {
+      const target = record.target
+      const el = target?.nodeType === 1 ? target : target?.parentElement
+      return typeof el?.closest === 'function' && el.closest('[data-bt-composer]') !== null
+    }
+    const observer = new MutationObserver((records) => {
+      if (records.length > 0 && records.every(inComposer)) return
+      schedule()
+    })
+    const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(() => schedule()) : null
     const measure = () => {
       frame = 0
-      const scroller = document.querySelector('[data-conversation-scroll]')
+      const scroller = watched?.isConnected ? watched : (document.querySelector('[data-bt-scroll]') ?? document.querySelector('[data-conversation-scroll]'))
       if (scroller !== watched) {
         observer.disconnect()
+        ro?.disconnect()
         watched = scroller
-        if (scroller) observer.observe(scroller, { childList: true, subtree: true })
+        if (scroller) {
+          observer.observe(scroller, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-bt-following-tail'] })
+          ro?.observe(scroller)
+        }
       }
       if (!scroller) { setView(null); return }
       const box = scroller.getBoundingClientRect()
-      const headerBottom = document.querySelector('header[class*="_header"]')?.getBoundingClientRect().bottom ?? box.top + 50
+      const headNode = headRef?.current?.isConnected ? headRef.current : null
+      const headerBottom = headNode?.getBoundingClientRect?.().bottom ?? document.querySelector('header[class*="_header"]')?.getBoundingClientRect().bottom ?? box.top + 50
       const sep = newDividerIn(scroller)
       let divider = null
       if (sep) {
         const at = sep.getBoundingClientRect()
         divider = at.bottom <= headerBottom ? 'above' : at.top >= box.bottom ? 'below' : 'in-view'
       }
-      const composer = parseFloat(getComputedStyle(scroller).getPropertyValue('--dsh-composer-height')) || 152
+      const style = getComputedStyle(scroller)
+      const composerInset = parseFloat(style.getPropertyValue('--bt-composer-inset')) || parseFloat(style.getPropertyValue('--dsh-composer-height')) || 0
       const next = {
         unpinned: unpinned(scroller),
         divider,
         center: Math.round(box.left + box.width / 2),
         top: Math.round(headerBottom + 8),
-        bottom: Math.round(viewBottom() - box.bottom + composer + 8),
+        bottom: Math.round(viewBottom() - box.bottom + composerInset + 8),
       }
       setView(prev => (prev && Object.keys(next).every(key => prev[key] === next[key]) ? prev : next))
     }
     const schedule = () => { if (!frame) frame = requestAnimationFrame(measure) }
-    document.addEventListener('scroll', schedule, true)
+    const onScroll = (event) => {
+      if (watched?.isConnected && event.target !== watched) return
+      schedule()
+    }
+    document.addEventListener('scroll', onScroll, true)
     window.addEventListener('resize', schedule)
     window.visualViewport?.addEventListener('resize', schedule)
     window.visualViewport?.addEventListener('scroll', schedule)
@@ -288,7 +308,8 @@ function useTranscriptView() {
     return () => {
       cancelAnimationFrame(frame)
       observer.disconnect()
-      document.removeEventListener('scroll', schedule, true)
+      ro?.disconnect()
+      document.removeEventListener('scroll', onScroll, true)
       window.removeEventListener('resize', schedule)
       window.visualViewport?.removeEventListener('resize', schedule)
       window.visualViewport?.removeEventListener('scroll', schedule)

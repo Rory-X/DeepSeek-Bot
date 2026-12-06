@@ -26948,7 +26948,7 @@ function teamActions({ call: call2, after, partFor, roster, ui, live, cards, hel
       ui.set((state) => ({ ...state, details: sessionId, view: "task", task: { botId, taskId }, renaming: false, tab: null, panelYield: yieldTo(state, "details") }));
     },
     closeTask: () => {
-      ui.set((state) => state.details && state.view === "task" ? { ...state, view: "details", task: null, tab: "tasks" } : { ...state, task: null });
+      ui.set((state) => state.details && state.view === "task" ? { ...state, view: "details", task: null, tab: null } : { ...state, task: null });
     },
     stopTask: (botId, taskId) => after(call2("bot-stop-task", { botId, taskId })),
     sendTask: (botId, taskId, text) => after(call2("bot-task-send", { botId, taskId, text })),
@@ -30817,17 +30817,44 @@ body[data-bt-goal="2"] [class*="_scroll"]:has(> [class*="_column"]){padding-top:
 [data-chat-running]{display:block!important;width:100%;min-height:0!important;margin:0!important;padding:0!important}
 [data-chat-running]>span:not([role=status]){display:none!important}
 [data-chat-flow]>.bt-typing{margin-top:var(--dsh-chat-flow-gap,12px)!important}
-.bt-typing{display:flex;align-items:center;gap:12px;height:36px;min-width:0;padding-inline-start:8px;transform-origin:0 50%;animation:bt-typing-in ${SPRING_TAP.duration}ms ${SPRING_TAP.easing} backwards}
+.bt-typing{display:flex;align-items:center;gap:12px;width:fit-content;max-width:100%;height:36px;min-width:0;box-sizing:border-box;padding-inline:8px 4px;transform-origin:0 50%;animation:bt-typing-in ${SPRING_TAP.duration}ms ${SPRING_TAP.easing} backwards}
 .bt-typing[data-exiting]{animation:bt-typing-out .14s cubic-bezier(.22,1,.36,1) forwards}
-.bt-typing>.bt-mark,.bt-typing>.bt-cluster{flex-shrink:0}
-.bt-typing>.bt-mark{cursor:pointer;transition:filter .16s ease-out}
-.bt-typing>.bt-mark:hover{filter:drop-shadow(0 2px 4px rgba(0,0,0,.18))}
+.bt-typing>.bt-typing-mark{display:inline-flex;flex-shrink:0}
+.bt-typing>.bt-mark,.bt-typing>.bt-cluster,.bt-typing>.bt-typing-mark>.bt-mark,.bt-typing>.bt-typing-mark>.bt-cluster{flex-shrink:0}
+.bt-typing .bt-mark{cursor:pointer;transition:filter .16s ease-out}
+.bt-typing .bt-mark:hover{filter:drop-shadow(0 2px 4px rgba(0,0,0,.18))}
 .bt-typing>.bt-mark .bt-eyes{transition:scale .28s cubic-bezier(.4,.06,.18,1)}
 .bt-typing>.bt-mark:hover .bt-eyes{scale:1.18}
-.bt-typing-text{display:flex;align-items:center;flex:1 1 auto;min-width:0;animation:bt-typing-label .22s ease-out .2s backwards}
+.bt-typing-text{display:flex;align-items:center;flex:0 1 auto;min-width:0;animation:bt-typing-label .22s ease-out .2s backwards}
 .bt-typing-label{display:inline-flex;align-items:center;gap:6px;min-width:0;animation:bt-typing-label .22s ease-out backwards}
 .bt-typing-label>.bt-shimmer{font-size:14px;line-height:22px;font-weight:400;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .bt-typing-time{flex-shrink:0;margin-left:6px;font-size:12px;line-height:22px;color:var(--bt-ink-3);font-variant-numeric:tabular-nums;white-space:nowrap}
+.bt-typing-task{height:28px;margin-left:-8px;padding:0 8px;border:0;border-radius:8px;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer;transition:background-color .12s ease,${spring(SPRING_TAP, "scale")}}
+.bt-typing-task:hover:not(:disabled){background:var(--bt-hover)}
+.bt-typing-task:active:not(:disabled){background:var(--bt-active);scale:.98}
+.bt-typing-task:disabled{cursor:default}
+.bt-typing-task:focus-visible{outline:2px solid var(--bt-accent);outline-offset:2px}
+.bt-typing-dot{flex:none;width:6px;height:6px;margin-right:8px;border-radius:50%;background:var(--bt-star)}
+.bt-typing-bg-wrap{flex:none;display:inline-grid;grid-template-columns:0fr;margin-left:-12px;transition:grid-template-columns ${SPRING_SHAPE.duration}ms ${SPRING_SHAPE.easing} .06s,margin-left ${SPRING_SHAPE.duration}ms ${SPRING_SHAPE.easing} .06s}
+.bt-typing-bg-in{min-width:0;overflow:hidden;display:inline-flex;align-items:center;padding:4px 0;margin:-4px 0}
+.bt-typing-bg{flex:none;display:inline-flex;align-items:center;gap:4px;height:24px;padding:0 7px;border:0;border-radius:6px;background:transparent;color:var(--bt-ink-2);font:inherit;font-size:12px;line-height:16px;font-weight:400;white-space:nowrap;cursor:pointer;opacity:0;filter:var(--bt-fx-blur-5,blur(5px));transform:translate(-10px,4px) scale(.92);transform-origin:0 50%;pointer-events:none;transition:opacity .16s ease,filter .16s ease,transform .18s ease,background-color .12s ease,color .12s ease,${spring(SPRING_TAP, "scale")}}
+.bt-typing:is(:focus-within,[data-bg-open],[data-bg-busy]):not([data-exiting])>.bt-typing-bg-wrap{grid-template-columns:1fr;margin-left:-4px;transition:grid-template-columns ${SPRING_SHAPE.duration}ms ${SPRING_SHAPE.easing},margin-left ${SPRING_SHAPE.duration}ms ${SPRING_SHAPE.easing}}
+.bt-typing:is(:focus-within,[data-bg-open],[data-bg-busy]):not([data-exiting]) .bt-typing-bg{opacity:1;filter:none;transform:none;pointer-events:auto;transition:opacity .26s ease-out .04s,filter .28s ease-out .04s,transform ${SPRING_SHAPE.duration}ms ${SPRING_SHAPE.easing} .03s,background-color .12s ease,color .12s ease,${spring(SPRING_TAP, "scale")}}
+.bt-typing:is(:focus-within,[data-bg-open],[data-bg-busy]):not([data-exiting]) .bt-typing-bg:disabled{opacity:.55;cursor:default}
+.bt-typing:focus-within .bt-typing-bg-in{overflow:visible}
+.bt-typing-bg:hover:not(:disabled){background:var(--bt-hover);color:var(--bt-ink)}
+.bt-typing-bg:active:not(:disabled){background:var(--bt-active);scale:.96}
+.bt-typing-bg:focus-visible{outline:2px solid var(--bt-accent);outline-offset:2px}
+.bt-typing-bg-ico{display:inline-flex;align-items:center;justify-content:center;width:13px;height:13px;opacity:.75;transform:translateX(-3px);transition:opacity .14s ease,transform ${SPRING_POP.duration}ms ${SPRING_POP.easing} .05s}
+.bt-typing:is(:focus-within,[data-bg-open],[data-bg-busy]):not([data-exiting]) .bt-typing-bg-ico{transform:none}
+@media (hover:hover){
+.bt-typing:hover:not([data-exiting])>.bt-typing-bg-wrap{grid-template-columns:1fr;margin-left:-4px;transition:grid-template-columns ${SPRING_SHAPE.duration}ms ${SPRING_SHAPE.easing},margin-left ${SPRING_SHAPE.duration}ms ${SPRING_SHAPE.easing}}
+.bt-typing:hover:not([data-exiting]) .bt-typing-bg{opacity:1;filter:none;transform:none;pointer-events:auto;transition:opacity .26s ease-out .04s,filter .28s ease-out .04s,transform ${SPRING_SHAPE.duration}ms ${SPRING_SHAPE.easing} .03s,background-color .12s ease,color .12s ease,${spring(SPRING_TAP, "scale")}}
+.bt-typing:hover:not([data-exiting]) .bt-typing-bg:disabled{opacity:.55;cursor:default}
+.bt-typing:hover:not([data-exiting]) .bt-typing-bg-ico{transform:none}
+}
+.bt-typing-bg:hover:not(:disabled) .bt-typing-bg-ico{opacity:1;transform:translateX(1.5px);transition:opacity .12s ease,transform ${SPRING_TAP.duration}ms ${SPRING_TAP.easing}}
+.bt-typing-bg-ico>svg{width:13px;height:13px}
 @keyframes bt-typing-in{from{opacity:0;transform:scale(.9)}}
 @keyframes bt-typing-out{from{opacity:1;transform:scale(1)}to{opacity:0;transform:scale(.92);filter:var(--bt-fx-blur-3,blur(3px))}}
 @keyframes bt-typing-label{from{opacity:0;filter:var(--bt-fx-blur-5,blur(5px));transform:translateY(3px)}}
@@ -30843,6 +30870,10 @@ body[data-bt-goal="2"] [class*="_scroll"]:has(> [class*="_column"]){padding-top:
 .bt-typing,.bt-typing[data-exiting]{animation-name:bt-fade-in;animation-duration:.12s;transform:none}
 .bt-typing[data-exiting]{animation-name:bt-fade-out}
 .bt-typing-text,.bt-typing-label{animation-name:bt-fade-in;animation-delay:0s}
+.bt-typing-bg-wrap,.bt-typing-bg,.bt-typing-bg-ico,.bt-typing-task{transition:none!important}
+.bt-typing-bg,.bt-typing-bg-ico,.bt-typing-bg:hover:not(:disabled) .bt-typing-bg-ico{filter:none;transform:none}
+.bt-typing-bg:active:not(:disabled){scale:none}
+.bt-typing-task:active:not(:disabled){scale:none}
 .bt-shimmer{animation:none;background:none;color:var(--bt-ink-2)}
 [data-bt-enter="new"]{animation:none}
 [data-bt-enter="after-collapse"]{animation:bt-fade-in .12s ease-out}
@@ -31096,8 +31127,12 @@ div:has(> nav [class*="_marks"]){display:none!important}
 .bt-btw-fail{margin:0 0 6px;color:var(--bt-danger);font-size:13px;line-height:18px}
 @media (prefers-reduced-motion:reduce){.bt-btw-chevron{transition:none}}
 body:is([data-bt-effects=reduced],[data-bt-effects=off]) :is([data-composer-card],[class*="_toBottomSlot"]>button){-webkit-backdrop-filter:none!important;backdrop-filter:none!important}
-body[data-bt-effects=off] :is([data-composer-card],[data-chat-flow-kind=user] [class*="_actions"],[class*="_toBottomSlot"]>button,.bt-news){transition:none!important}
+body[data-bt-effects=off] :is([data-composer-card],[data-chat-flow-kind=user] [class*="_actions"],[class*="_toBottomSlot"]>button,.bt-news,.bt-typing-bg-wrap,.bt-typing-bg,.bt-typing-bg-ico,.bt-typing-task){transition:none!important}
 body[data-bt-effects=off] :is([data-bt-enter="new"],[data-bt-enter="after-collapse"],[class*="_toBottomSlot"]>button,.bt-news,.bt-typing,.bt-typing-text,.bt-typing-label){animation:none!important}
+body[data-bt-effects=off] .bt-typing-bg:hover:not(:disabled) .bt-typing-bg-ico{transform:none!important}
+body[data-bt-effects=off] .bt-typing-bg:active:not(:disabled){scale:none!important}
+body[data-bt-effects=off] .bt-typing-task{transition:none!important}
+body[data-bt-effects=off] .bt-typing-task:active:not(:disabled){scale:none!important}
 `;
 var PLUGIN_ID = "ds-bot";
 var ROOT_SELECTOR = /^(?:html\s+)?(?:body|:root)(?:\[[^\]]*\])*$/;
@@ -37527,6 +37562,230 @@ function AgentBadge({ engine, size = 15 }) {
   );
 }
 
+// src/client/css-scale.js
+var RADIUS2 = /(border(?:-[a-z]+)*-radius\s*:\s*)([^;}]+)/g;
+var TEXT = /((?:^|[;{\s])(?:font-size|line-height)\s*:\s*)(\d+(?:\.\d+)?)px/g;
+var PX = /(?<![\w.-])(\d+(?:\.\d+)?)px/g;
+var PILL_PX = 100;
+var corners = (value) => value.replace(PX, (whole2, size) => {
+  const px = Number(size);
+  return px > 0 && px < PILL_PX ? `calc(${size}px*var(--bt-r,1))` : whole2;
+});
+function scaleCss(css) {
+  return String(css).replace(RADIUS2, (whole2, head, value) => value.includes("--bt-r") ? whole2 : head + corners(value)).replace(TEXT, (whole2, head, size) => `${head}calc(${size}px*var(--bt-fs,1))`);
+}
+
+// src/client/style-install.js
+var PLUGIN_ID2 = "ds-bot";
+var lastSheet = null;
+function installStyles2(text, tag) {
+  const style = document.createElement("style");
+  style.dataset.dshBot = tag;
+  style.dataset.plugin = PLUGIN_ID2;
+  style.textContent = scaleCss(text);
+  document.head.appendChild(style);
+  if (lastSheet?.isConnected) document.head.appendChild(lastSheet);
+  return style;
+}
+function installLastStyles(tag) {
+  const style = document.createElement("style");
+  style.dataset.dshBot = tag;
+  style.dataset.plugin = PLUGIN_ID2;
+  document.head.appendChild(style);
+  lastSheet = style;
+  return style;
+}
+var FRAGMENT_SELECTOR2 = /\[class\*="(_[\w-]+)"\]/g;
+var CLASS_TOKEN2 = /\.((?:\\.|[\w-])+)/g;
+function sheetClassNames2(sheet) {
+  const names = [];
+  const visit = (rules) => {
+    for (const rule of rules) {
+      if (rule.selectorText) for (const match of rule.selectorText.matchAll(CLASS_TOKEN2)) names.push(match[1]);
+      if (rule.cssRules) visit(rule.cssRules);
+    }
+  };
+  try {
+    visit(sheet.cssRules);
+  } catch {
+  }
+  return names;
+}
+function compileFragmentSelectors2(text, names) {
+  const compiled2 = /* @__PURE__ */ new Map();
+  return text.replace(FRAGMENT_SELECTOR2, (whole2, fragment) => {
+    if (!compiled2.has(fragment)) {
+      const exact = [];
+      for (const name of names) if (name.includes(fragment)) exact.push(`.${name}`);
+      compiled2.set(fragment, exact.length ? `:is(${exact.join(",")})` : whole2);
+    }
+    return compiled2.get(fragment);
+  });
+}
+var compiledEntries2 = /* @__PURE__ */ new Set();
+var sheetCache2 = /* @__PURE__ */ new WeakMap();
+var headObserver2 = null;
+var headTimer2 = 0;
+var headLoadAttached2 = false;
+function collectSheetNames2() {
+  const names = /* @__PURE__ */ new Set();
+  for (const sheet of document.styleSheets) {
+    if (sheet.ownerNode?.dataset?.dshBot) continue;
+    let list = sheetCache2.get(sheet);
+    if (!list) {
+      list = sheetClassNames2(sheet);
+      sheetCache2.set(sheet, list);
+    }
+    for (const name of list) names.add(name);
+  }
+  return names;
+}
+function flushCompiledStyles2(onlyMissing = false) {
+  let names = null;
+  for (const entry of compiledEntries2) {
+    if (entry.disposed) continue;
+    if (!entry.style.isConnected) document.head.appendChild(entry.style);
+    if (onlyMissing || !entry.needsCompile) continue;
+    if (names === null) names = collectSheetNames2();
+    const next = compileFragmentSelectors2(entry.text, names);
+    if (entry.style.textContent !== next) entry.style.textContent = next;
+  }
+}
+var scheduleCompiledFlush2 = () => {
+  clearTimeout(headTimer2);
+  headTimer2 = setTimeout(() => flushCompiledStyles2(false), 120);
+};
+var onStyleLinkLoad2 = (event) => {
+  if (event.target instanceof HTMLLinkElement) scheduleCompiledFlush2();
+};
+function syncHeadWatchers2() {
+  if (compiledEntries2.size === 0) {
+    headObserver2?.disconnect();
+    headObserver2 = null;
+    if (headLoadAttached2) {
+      document.removeEventListener("load", onStyleLinkLoad2, true);
+      headLoadAttached2 = false;
+    }
+    clearTimeout(headTimer2);
+    return;
+  }
+  if (headObserver2 === null) {
+    const shell = (node) => node?.dataset?.dshBot === void 0;
+    headObserver2 = new MutationObserver((records) => {
+      let missing = false;
+      let shellChanged = false;
+      for (const record of records) {
+        for (const removed of record.removedNodes) {
+          for (const entry of compiledEntries2) {
+            if (entry.style === removed) {
+              missing = true;
+              break;
+            }
+          }
+          if (shell(removed)) shellChanged = true;
+        }
+        for (const added of record.addedNodes) {
+          if (shell(added)) shellChanged = true;
+        }
+      }
+      if (missing) flushCompiledStyles2(true);
+      if (shellChanged && [...compiledEntries2].some((entry) => entry.needsCompile)) scheduleCompiledFlush2();
+    });
+    headObserver2.observe(document.head, { childList: true });
+  }
+  const anyCompile = [...compiledEntries2].some((entry) => entry.needsCompile);
+  if (anyCompile && !headLoadAttached2) {
+    document.addEventListener("load", onStyleLinkLoad2, true);
+    headLoadAttached2 = true;
+  } else if (!anyCompile && headLoadAttached2) {
+    document.removeEventListener("load", onStyleLinkLoad2, true);
+    headLoadAttached2 = false;
+  }
+}
+function installCompiledStyles2(source, tag) {
+  const text = scaleCss(source);
+  const needsCompile = /\[class\*="_[\w-]+"\]/.test(text);
+  const style = installStyles2(needsCompile ? "" : text, tag);
+  const entry = { style, text, needsCompile, disposed: false };
+  compiledEntries2.add(entry);
+  if (needsCompile) {
+    const next = compileFragmentSelectors2(text, collectSheetNames2());
+    if (style.textContent !== next) style.textContent = next;
+  }
+  syncHeadWatchers2();
+  return () => {
+    entry.disposed = true;
+    compiledEntries2.delete(entry);
+    syncHeadWatchers2();
+    style.remove();
+  };
+}
+
+// src/client/chat-room.js
+var hostCollapsedReader = null;
+var hostNodeSync = null;
+function registerHostCollapsed(reader) {
+  hostCollapsedReader = typeof reader === "function" ? reader : null;
+  return () => {
+    if (hostCollapsedReader === reader) hostCollapsedReader = null;
+  };
+}
+function dshCollapsed() {
+  return hostCollapsedReader ? hostCollapsedReader() : null;
+}
+function registerHostNodeSync(sync) {
+  hostNodeSync = typeof sync === "function" ? sync : null;
+  return () => {
+    if (hostNodeSync === sync) hostNodeSync = null;
+  };
+}
+function syncHostAncestors(node) {
+  if (hostNodeSync && node) hostNodeSync(node);
+}
+var room = { rule: null };
+var roomRule = () => {
+  const live = room.rule?.parentStyleSheet?.ownerNode?.isConnected;
+  if (live) return room.rule;
+  const declarations2 = room.rule?.style.cssText ?? "";
+  room.rule?.parentStyleSheet?.ownerNode?.remove();
+  const style = installStyles2(`[data-bt-center]{${declarations2}}`, "chat-room");
+  room.rule = style.sheet.cssRules[0];
+  return room.rule;
+};
+var margin = (side2, width, style) => {
+  if (width === null) style.removeProperty(`margin-${side2}`);
+  else style.setProperty(`margin-${side2}`, `${width}px`, "important");
+  if (style.marginLeft || style.marginRight) style.setProperty("width", "auto", "important");
+  else style.removeProperty("width");
+};
+var roomHold = 0;
+var chatRoom = {
+  /** The margin the Bot panel takes on the right, in px, or null for the shell's own. */
+  setRight(width) {
+    margin("right", width, roomRule().style);
+  },
+  /** The margin our own left column takes while the shell sidebar is collapsed. */
+  setLeft(width) {
+    margin("left", width, roomRule().style);
+  },
+  /** While on, a margin change lands at once instead of gliding. */
+  hold(on) {
+    cancelAnimationFrame(roomHold);
+    if (on) {
+      roomRule().style.setProperty("transition", "none", "important");
+      return;
+    }
+    roomHold = requestAnimationFrame(() => {
+      roomHold = requestAnimationFrame(() => roomRule().style.removeProperty("transition"));
+    });
+  },
+  /** The columns themselves, for a drag's per-frame writes. */
+  columns() {
+    roomRule();
+    return [...document.querySelectorAll("[data-bt-center]")];
+  }
+};
+
 // src/client/progressive-content.js
 var import_react13 = require("react");
 var waiting = /* @__PURE__ */ new Map();
@@ -38690,230 +38949,6 @@ body:is([data-bt-effects=reduced],[data-bt-effects=off]) .bt-island::before{disp
 .bt-event .bt-event-ico{display:inline-flex;width:14px;height:14px;color:var(--bt-accent)}
 @media (prefers-reduced-motion:reduce){.bt-island,.bt-pill-swap>*,.bt-goal-segs i,.bt-goal-chev svg{transition:none!important}.bt-goal-panel,.bt-apv-panel{animation:none}}
 `;
-
-// src/client/css-scale.js
-var RADIUS2 = /(border(?:-[a-z]+)*-radius\s*:\s*)([^;}]+)/g;
-var TEXT = /((?:^|[;{\s])(?:font-size|line-height)\s*:\s*)(\d+(?:\.\d+)?)px/g;
-var PX = /(?<![\w.-])(\d+(?:\.\d+)?)px/g;
-var PILL_PX = 100;
-var corners = (value) => value.replace(PX, (whole2, size) => {
-  const px = Number(size);
-  return px > 0 && px < PILL_PX ? `calc(${size}px*var(--bt-r,1))` : whole2;
-});
-function scaleCss(css) {
-  return String(css).replace(RADIUS2, (whole2, head, value) => value.includes("--bt-r") ? whole2 : head + corners(value)).replace(TEXT, (whole2, head, size) => `${head}calc(${size}px*var(--bt-fs,1))`);
-}
-
-// src/client/style-install.js
-var PLUGIN_ID2 = "ds-bot";
-var lastSheet = null;
-function installStyles2(text, tag) {
-  const style = document.createElement("style");
-  style.dataset.dshBot = tag;
-  style.dataset.plugin = PLUGIN_ID2;
-  style.textContent = scaleCss(text);
-  document.head.appendChild(style);
-  if (lastSheet?.isConnected) document.head.appendChild(lastSheet);
-  return style;
-}
-function installLastStyles(tag) {
-  const style = document.createElement("style");
-  style.dataset.dshBot = tag;
-  style.dataset.plugin = PLUGIN_ID2;
-  document.head.appendChild(style);
-  lastSheet = style;
-  return style;
-}
-var FRAGMENT_SELECTOR2 = /\[class\*="(_[\w-]+)"\]/g;
-var CLASS_TOKEN2 = /\.((?:\\.|[\w-])+)/g;
-function sheetClassNames2(sheet) {
-  const names = [];
-  const visit = (rules) => {
-    for (const rule of rules) {
-      if (rule.selectorText) for (const match of rule.selectorText.matchAll(CLASS_TOKEN2)) names.push(match[1]);
-      if (rule.cssRules) visit(rule.cssRules);
-    }
-  };
-  try {
-    visit(sheet.cssRules);
-  } catch {
-  }
-  return names;
-}
-function compileFragmentSelectors2(text, names) {
-  const compiled2 = /* @__PURE__ */ new Map();
-  return text.replace(FRAGMENT_SELECTOR2, (whole2, fragment) => {
-    if (!compiled2.has(fragment)) {
-      const exact = [];
-      for (const name of names) if (name.includes(fragment)) exact.push(`.${name}`);
-      compiled2.set(fragment, exact.length ? `:is(${exact.join(",")})` : whole2);
-    }
-    return compiled2.get(fragment);
-  });
-}
-var compiledEntries2 = /* @__PURE__ */ new Set();
-var sheetCache2 = /* @__PURE__ */ new WeakMap();
-var headObserver2 = null;
-var headTimer2 = 0;
-var headLoadAttached2 = false;
-function collectSheetNames2() {
-  const names = /* @__PURE__ */ new Set();
-  for (const sheet of document.styleSheets) {
-    if (sheet.ownerNode?.dataset?.dshBot) continue;
-    let list = sheetCache2.get(sheet);
-    if (!list) {
-      list = sheetClassNames2(sheet);
-      sheetCache2.set(sheet, list);
-    }
-    for (const name of list) names.add(name);
-  }
-  return names;
-}
-function flushCompiledStyles2(onlyMissing = false) {
-  let names = null;
-  for (const entry of compiledEntries2) {
-    if (entry.disposed) continue;
-    if (!entry.style.isConnected) document.head.appendChild(entry.style);
-    if (onlyMissing || !entry.needsCompile) continue;
-    if (names === null) names = collectSheetNames2();
-    const next = compileFragmentSelectors2(entry.text, names);
-    if (entry.style.textContent !== next) entry.style.textContent = next;
-  }
-}
-var scheduleCompiledFlush2 = () => {
-  clearTimeout(headTimer2);
-  headTimer2 = setTimeout(() => flushCompiledStyles2(false), 120);
-};
-var onStyleLinkLoad2 = (event) => {
-  if (event.target instanceof HTMLLinkElement) scheduleCompiledFlush2();
-};
-function syncHeadWatchers2() {
-  if (compiledEntries2.size === 0) {
-    headObserver2?.disconnect();
-    headObserver2 = null;
-    if (headLoadAttached2) {
-      document.removeEventListener("load", onStyleLinkLoad2, true);
-      headLoadAttached2 = false;
-    }
-    clearTimeout(headTimer2);
-    return;
-  }
-  if (headObserver2 === null) {
-    const shell = (node) => node?.dataset?.dshBot === void 0;
-    headObserver2 = new MutationObserver((records) => {
-      let missing = false;
-      let shellChanged = false;
-      for (const record of records) {
-        for (const removed of record.removedNodes) {
-          for (const entry of compiledEntries2) {
-            if (entry.style === removed) {
-              missing = true;
-              break;
-            }
-          }
-          if (shell(removed)) shellChanged = true;
-        }
-        for (const added of record.addedNodes) {
-          if (shell(added)) shellChanged = true;
-        }
-      }
-      if (missing) flushCompiledStyles2(true);
-      if (shellChanged && [...compiledEntries2].some((entry) => entry.needsCompile)) scheduleCompiledFlush2();
-    });
-    headObserver2.observe(document.head, { childList: true });
-  }
-  const anyCompile = [...compiledEntries2].some((entry) => entry.needsCompile);
-  if (anyCompile && !headLoadAttached2) {
-    document.addEventListener("load", onStyleLinkLoad2, true);
-    headLoadAttached2 = true;
-  } else if (!anyCompile && headLoadAttached2) {
-    document.removeEventListener("load", onStyleLinkLoad2, true);
-    headLoadAttached2 = false;
-  }
-}
-function installCompiledStyles2(source, tag) {
-  const text = scaleCss(source);
-  const needsCompile = /\[class\*="_[\w-]+"\]/.test(text);
-  const style = installStyles2(needsCompile ? "" : text, tag);
-  const entry = { style, text, needsCompile, disposed: false };
-  compiledEntries2.add(entry);
-  if (needsCompile) {
-    const next = compileFragmentSelectors2(text, collectSheetNames2());
-    if (style.textContent !== next) style.textContent = next;
-  }
-  syncHeadWatchers2();
-  return () => {
-    entry.disposed = true;
-    compiledEntries2.delete(entry);
-    syncHeadWatchers2();
-    style.remove();
-  };
-}
-
-// src/client/chat-room.js
-var hostCollapsedReader = null;
-var hostNodeSync = null;
-function registerHostCollapsed(reader) {
-  hostCollapsedReader = typeof reader === "function" ? reader : null;
-  return () => {
-    if (hostCollapsedReader === reader) hostCollapsedReader = null;
-  };
-}
-function dshCollapsed() {
-  return hostCollapsedReader ? hostCollapsedReader() : null;
-}
-function registerHostNodeSync(sync) {
-  hostNodeSync = typeof sync === "function" ? sync : null;
-  return () => {
-    if (hostNodeSync === sync) hostNodeSync = null;
-  };
-}
-function syncHostAncestors(node) {
-  if (hostNodeSync && node) hostNodeSync(node);
-}
-var room = { rule: null };
-var roomRule = () => {
-  const live = room.rule?.parentStyleSheet?.ownerNode?.isConnected;
-  if (live) return room.rule;
-  const declarations2 = room.rule?.style.cssText ?? "";
-  room.rule?.parentStyleSheet?.ownerNode?.remove();
-  const style = installStyles2(`[data-bt-center]{${declarations2}}`, "chat-room");
-  room.rule = style.sheet.cssRules[0];
-  return room.rule;
-};
-var margin = (side2, width, style) => {
-  if (width === null) style.removeProperty(`margin-${side2}`);
-  else style.setProperty(`margin-${side2}`, `${width}px`, "important");
-  if (style.marginLeft || style.marginRight) style.setProperty("width", "auto", "important");
-  else style.removeProperty("width");
-};
-var roomHold = 0;
-var chatRoom = {
-  /** The margin the Bot panel takes on the right, in px, or null for the shell's own. */
-  setRight(width) {
-    margin("right", width, roomRule().style);
-  },
-  /** The margin our own left column takes while the shell sidebar is collapsed. */
-  setLeft(width) {
-    margin("left", width, roomRule().style);
-  },
-  /** While on, a margin change lands at once instead of gliding. */
-  hold(on) {
-    cancelAnimationFrame(roomHold);
-    if (on) {
-      roomRule().style.setProperty("transition", "none", "important");
-      return;
-    }
-    roomHold = requestAnimationFrame(() => {
-      roomHold = requestAnimationFrame(() => roomRule().style.removeProperty("transition"));
-    });
-  },
-  /** The columns themselves, for a drag's per-frame writes. */
-  columns() {
-    roomRule();
-    return [...document.querySelectorAll("[data-bt-center]")];
-  }
-};
 
 // src/client/cell-empty.js
 var import_react18 = require("react");
@@ -46078,6 +46113,7 @@ var USER_MESSAGE_CSS = `
 // src/client/cells.js
 var import_react38 = require("react");
 var import_react_dom6 = require("react-dom");
+var TOOL_ROSTER_FIELDS = ["bots", "byId", "rooms", "roomsById", "exchangeTurns", "prefs", "closedCards", "questions", "views", "secrets", "secretRequests", "connectors", "connectorRequests", "mailRequests", "browser", "computer"];
 var useNullUi = () => null;
 function Bubbles({ texts: texts2, roster, selfId, actions, streaming, sessionId, msgKey, useUi, lead, mentions, fold = FOLD_AT, whole: whole2, time, textInteractionSource }) {
   const onClick = (event) => {
@@ -46328,11 +46364,14 @@ function MessageTools({ text, name, bot, sessionId, react, actions, open: tapped
     const below = rect.bottom + 220 < viewBottom();
     return panel.kind === "react" ? { left: Math.min(Math.max(rect.left + rect.width / 2, STRIP_HALF), window.innerWidth - STRIP_HALF), top: rect.top - 6, "--bt-origin": "bottom center" } : { left: Math.min(rect.left, window.innerWidth - 208), ...below ? { top: rect.bottom + 4 } : { bottom: viewBottom() - rect.top + 4, "--bt-origin": "bottom left" } };
   }, [panel, tick]);
-  const copy2 = () => {
-    void navigator.clipboard?.writeText(text).then(() => {
+  const copy2 = async () => {
+    try {
+      if (!await (0, import_dsh_client_ui_primitives.writeClipboard)(text)) throw new Error(t("Could not copy the message"));
       setCopied(true);
       setTimeout(() => setCopied(false), 1e3);
-    });
+    } catch (error) {
+      actions?.reportError?.(error, "copy");
+    }
   };
   const download3 = () => {
     const url = URL.createObjectURL(new Blob([text], { type: "text/markdown" }));
@@ -46411,6 +46450,13 @@ function useThinkingMs({ sessionId, turn, settledSteps, skip }) {
   }, [key, skip]);
   return ms;
 }
+function thinkingPreviewLine(text) {
+  if (typeof text !== "string" || text.trim() === "") return "";
+  const paragraphs = text.split(/\r?\n[ \t]*\r?\n/).map((part) => part.trim()).filter(Boolean);
+  const latest = paragraphs.at(-1) ?? "";
+  const firstLine = latest.split(/\r?\n/).map((line) => line.trim()).find(Boolean) ?? "";
+  return firstLine.replace(/^(?:#{1,6}\s+|>\s*|[-*+]\s+|\d+[.)]\s+)/, "").replace(/\*\*|__|~~|`/g, "").replace(/\s+/g, " ").trim();
+}
 var rowViews = /* @__PURE__ */ new Map();
 function ThinkingRow({ text, live, at: at2, ms, viewKey, textInteractionSource }) {
   const box = (0, import_react38.useRef)(null);
@@ -46444,6 +46490,8 @@ function ThinkingRow({ text, live, at: at2, ms, viewKey, textInteractionSource }
     measure();
   }, [text, open]);
   const title = live ? t("Thinking") : t("Thought it through");
+  const preview = (0, import_react38.useMemo)(() => open ? "" : thinkingPreviewLine(text), [open, text]);
+  const safeText = typeof text === "string" ? text : "";
   return (0, import_react38.createElement)(
     "details",
     { className: "bt-think", open, onToggle: toggle },
@@ -46452,9 +46500,65 @@ function ThinkingRow({ text, live, at: at2, ms, viewKey, textInteractionSource }
       null,
       title,
       live && at2 !== void 0 ? (0, import_react38.createElement)(Elapsed, { at: at2, className: "bt-think-time" }) : null,
-      !live && ms !== void 0 ? (0, import_react38.createElement)("span", { className: "bt-think-time" }, `· ${elapsedLabel(Math.max(1e3, ms))}`) : null
+      !live && ms !== void 0 ? (0, import_react38.createElement)("span", { className: "bt-think-time" }, `· ${elapsedLabel(Math.max(1e3, ms))}`) : null,
+      !open && preview !== "" ? (0, import_react38.createElement)("span", { className: "bt-think-preview", title: preview }, preview) : null
     ),
-    (0, import_react38.createElement)("div", { ref: box, className: "bt-think-text", role: "region", "aria-label": title, tabIndex: 0, "data-fade": fade, "data-text-interaction-source": textInteractionSource && !live ? "" : void 0, onScroll: measure }, text)
+    (0, import_react38.createElement)(
+      "div",
+      { ref: box, className: "bt-think-text", role: "region", "aria-label": title, tabIndex: 0, "data-fade": fade, "data-text-interaction-source": textInteractionSource && !live ? "" : void 0, onScroll: measure },
+      open && safeText !== "" ? (0, import_react38.createElement)(import_dsh_client_ui_primitives.MarkdownText, { text: safeText, streaming: live, labels: mdLabels(), variant: "compact" }) : null
+    )
+  );
+}
+function AgentActivityRow({ lines, viewKey }) {
+  const box = (0, import_react38.useRef)(null);
+  const view = (0, import_react38.useRef)(rowViews.get(viewKey));
+  const atEnd = (0, import_react38.useRef)(view.current?.atEnd ?? true);
+  const [open, setOpen] = (0, import_react38.useState)(view.current?.open ?? false);
+  const [fade, setFade] = (0, import_react38.useState)(void 0);
+  const remember2 = (patch) => {
+    if (viewKey !== void 0) rowViews.set(viewKey, { ...rowViews.get(viewKey), ...patch });
+  };
+  const measure = () => {
+    const el = box.current;
+    if (!el) return;
+    atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 2;
+    remember2({ atEnd: atEnd.current, top: el.scrollTop });
+    const above = el.scrollTop > 0;
+    setFade(above && !atEnd.current ? "both" : above ? "top" : !atEnd.current ? "bottom" : void 0);
+  };
+  const toggle = (event) => {
+    const next = event.currentTarget.open;
+    if (next) atEnd.current = true;
+    remember2({ open: next });
+    setOpen(next);
+  };
+  const signature = lines.join("\n");
+  (0, import_react38.useLayoutEffect)(() => {
+    if (!open) return;
+    const el = box.current;
+    if (!el) return;
+    const restore = view.current;
+    view.current = void 0;
+    if (atEnd.current) el.scrollTop = el.scrollHeight;
+    else if (restore?.top !== void 0) el.scrollTop = restore.top;
+    measure();
+  }, [signature, open]);
+  const title = lines.length === 1 ? t("1 action") : t("{count} actions", { count: lines.length });
+  return (0, import_react38.createElement)(
+    "details",
+    { className: "bt-think bt-agent-acts", open, onToggle: toggle },
+    (0, import_react38.createElement)("summary", null, title),
+    (0, import_react38.createElement)(
+      "div",
+      { ref: box, className: "bt-think-text bt-agent-activity", role: "region", "aria-label": title, tabIndex: 0, "data-fade": fade, onScroll: measure },
+      lines.map((line, index) => (0, import_react38.createElement)(
+        "div",
+        { key: index, className: "bt-agent-act", title: line },
+        (0, import_react38.createElement)("span", { className: "bt-agent-act-mark", "aria-hidden": true }),
+        (0, import_react38.createElement)("span", { className: "bt-agent-act-text" }, activityParts(line))
+      ))
+    )
   );
 }
 function useFileMentions({ node, openFile, fileMentions, useTurnData }) {
@@ -46480,16 +46584,21 @@ function AssistantCell({ node, groupPart, sessionId, openFile, fileMentions, use
   const members = steps.length ? steps : [data];
   const shown = thinkingShown(roster.prefs);
   const reasoning = groupPart === "response" || !shown ? "" : turnReasoning(steps, data);
+  const activity = groupPart === "response" || !shown ? [] : turnActivity(steps, data);
+  const liveActivity = groupPart === "response" || !running ? void 0 : stepLiveActivity(data);
   const thinking = groupPart === "response" || !shown ? void 0 : thinkingStep(members);
   const ms = useThinkingMs({ sessionId, turn: data.turn, settledSteps: members.filter((step) => step.status !== "running").length, skip: hidden || reasoning === "" });
-  useLiveNote(actions, sessionId, `text:${node.key ?? data.seq}`, !hidden && running && texts2.length > 0 ? { text: true } : null);
+  const hasSubagent = running && data.blocks.some((block) => block.kind === "reasoning" && String(block.text ?? "").includes("▸ Subagent"));
+  const textLen = hasSubagent ? texts2.reduce((sum, text) => sum + text.length, 0) : 0;
+  useLiveNote(actions, sessionId, `text:${node.key ?? data.seq}`, !hidden && running && texts2.length > 0 ? hasSubagent ? { text: true, len: textLen } : { text: true } : null);
+  useLiveNote(actions, sessionId, `agent:${node.key ?? data.seq}`, !hidden && liveActivity !== void 0 ? localActivityNote(liveActivity) : null);
   if (hidden) return (0, import_react38.createElement)(CellEmpty);
   const relays = relayPart(data, groupPart) ? relaysBefore(contexts, steps, data) : [];
-  const activity = groupPart === "response" ? [] : stepActivity(data);
   if (texts2.length === 0 && !reasoning && relays.length === 0 && activity.length === 0) return (0, import_react38.createElement)(CellEmpty);
   const selfId = roster.byId[sessionId]?.id ?? sessionId;
   const speaker = layoutOf(roster.prefs) === "flat" ? roster.byId[sessionId] : void 0;
-  const head = speaker !== void 0 && opensReply(steps, data, shown) && (reasoning !== "" || texts2.length > 0 && !(groupPart === "response" && shown && turnReasoning(steps, data) !== ""));
+  const hasLeadingThought = shown && (turnReasoning(steps, data) !== "" || turnActivity(steps, data).length > 0);
+  const head = speaker !== void 0 && opensReply(steps, data, shown) && (reasoning !== "" || activity.length > 0 || texts2.length > 0 && !(groupPart === "response" && hasLeadingThought));
   return (0, import_react38.createElement)(
     import_react38.Fragment,
     null,
@@ -46507,7 +46616,7 @@ function AssistantCell({ node, groupPart, sessionId, openFile, fileMentions, use
       });
     }),
     head ? (0, import_react38.createElement)(SpeakerHead, { bot: speaker, time: data.time }) : null,
-    activity.length ? (0, import_react38.createElement)("div", { className: "bt-agent-activity" }, activity.map((line, index) => (0, import_react38.createElement)("div", { key: index, className: "bt-agent-act", title: line }, (0, import_react38.createElement)("span", { className: "bt-agent-act-mark", "aria-hidden": true }), (0, import_react38.createElement)("span", { className: "bt-agent-act-text" }, activityParts(line))))) : null,
+    activity.length ? (0, import_react38.createElement)(AgentActivityRow, { lines: activity, viewKey: `act:${sessionId}:${data.turn}` }) : null,
     reasoning ? (0, import_react38.createElement)(ThinkingRow, {
       text: reasoning,
       live: thinking !== void 0,
@@ -46557,7 +46666,7 @@ function SpeakerHead({ bot, time }) {
     Number.isFinite(time) ? (0, import_react38.createElement)("span", { className: "bt-group-time", title: clockLabel(time) }, messageClock(time)) : null
   );
 }
-var CHAIN_BREAK_SEL = ".bt-group-msg, .bt-umsg, .bt-urow, [data-chat-flow-kind=user], [data-chat-flow-kind=command-input], .bt-q-inline, .bt-event, .bt-time-sep, .bt-new-sep, .bt-part-line, .bt-btw-card, .bt-learn-card";
+var CHAIN_BREAK_SEL = ".bt-group-msg, .bt-umsg, .bt-urow, [data-chat-flow-kind=user], [data-chat-flow-kind=command-input], [data-bt-flow-kind=user], [data-bt-flow-kind=command-input], .bt-q-inline, .bt-event, .bt-time-sep, .bt-new-sep, .bt-part-line, .bt-btw-card, .bt-learn-card";
 function syncGroupChains(flow) {
   const items = [...flow.querySelectorAll(CHAIN_BREAK_SEL)];
   for (let i = 0; i < items.length; i += 1) {
@@ -46572,7 +46681,7 @@ function syncGroupChains(flow) {
     else delete curr.dataset.chainPrev;
     if (chainNext) curr.dataset.chainNext = "";
     else delete curr.dataset.chainNext;
-    const turn = curr.closest("[data-chat-group-key]");
+    const turn = curr.closest("[data-bt-group-key]") ?? curr.closest("[data-chat-group-key]");
     if (turn) {
       if (chainPrev) turn.dataset.btChainPrev = "";
       else delete turn.dataset.btChainPrev;
@@ -46608,7 +46717,8 @@ function GroupMessage({ bot, text, texts: texts2 = [text], room: room2, sessionI
   (0, import_react38.useLayoutEffect)(() => {
     const el = ref.current;
     if (!el?.closest) return void 0;
-    const flow = el.closest("[data-chat-flow]");
+    syncHostAncestors(el);
+    const flow = el.closest("[data-bt-flow]") ?? el.closest("[data-chat-flow]");
     if (!flow) return void 0;
     scheduleGroupChains(flow);
     return () => scheduleGroupChains(flow);
@@ -46728,6 +46838,31 @@ function EarlierUser({ row, roster, actions }) {
     row.via ? (0, import_react38.createElement)("div", { className: "bt-utime" }, (0, import_react38.createElement)(ViaTag, { via: row.via }), Number.isFinite(row.time) ? messageClock(row.time) : null) : null
   );
 }
+function earlierClosedKey(botParts, sessionId, closedCards) {
+  const parts = Array.isArray(botParts) ? botParts : [];
+  const earlierParts = parts.includes(sessionId) ? parts.slice(0, parts.indexOf(sessionId)) : parts;
+  return JSON.stringify(earlierParts.map((part) => [part, closedCards?.[part] ?? null]).filter(([, value]) => value !== null));
+}
+function mergeEarlierPage(pages, page, fallbackPartIndex) {
+  const incoming = Array.isArray(page.items) ? page.items : [];
+  const actualPartIndex = Number.isInteger(page.partIndex) ? page.partIndex : fallbackPartIndex;
+  const next = pages.slice();
+  const at2 = next.findIndex((entry) => entry.partIndex === actualPartIndex);
+  const btw = Array.isArray(page.btw) ? page.btw : at2 >= 0 ? next[at2].btw : [];
+  if (at2 >= 0) next[at2] = { partIndex: actualPartIndex, items: [...incoming, ...next[at2].items], btw };
+  else next.push({ partIndex: actualPartIndex, items: incoming, btw });
+  next.sort((a, b2) => a.partIndex - b2.partIndex);
+  return next;
+}
+function earlierItems(pages, { cursor, loading } = {}) {
+  const items = [];
+  for (const page of pages) items.push(...withBtwRows(page.items, page.btw));
+  while (items.at(-1)?.kind === "divider") items.pop();
+  if (!cursor && !loading) {
+    while (items[0]?.kind === "divider") items.shift();
+  }
+  return { items, hasContent: items.some((item) => item.kind !== "divider") };
+}
 function EarlierParts({ sessionId, roster, actions }) {
   const [view, setView] = (0, import_react38.useState)({ pages: [], cursor: void 0, loading: true, failed: false, startedAt: null });
   const top = (0, import_react38.useRef)(null);
@@ -46747,23 +46882,20 @@ function EarlierParts({ sessionId, roster, actions }) {
       busy.current = false;
       const scroller = top.current && scrollParent(top.current);
       if (scroller) restore.current = { scroller, fromEnd: scroller.scrollHeight - scroller.scrollTop };
-      const incoming = Array.isArray(page.items) ? page.items : [];
-      setView((current2) => {
-        const pages = current2.pages.slice();
-        const at2 = pages.findIndex((entry) => entry.partIndex === partIndex);
-        const btw = Array.isArray(page.btw) ? page.btw : at2 >= 0 ? pages[at2].btw : [];
-        if (at2 >= 0) pages[at2] = { partIndex, items: [...incoming, ...pages[at2].items], btw };
-        else pages.push({ partIndex, items: incoming, btw });
-        pages.sort((a, b2) => a.partIndex - b2.partIndex);
-        return { pages, cursor: page.cursor, loading: false, failed: false, startedAt: page.startedAt ?? current2.startedAt };
-      });
+      setView((current2) => ({
+        pages: mergeEarlierPage(current2.pages, page, partIndex),
+        cursor: page.cursor,
+        loading: false,
+        failed: false,
+        startedAt: page.startedAt ?? current2.startedAt
+      }));
     }, () => {
       if (mine !== generation.current) return;
       busy.current = false;
       setView((current2) => ({ ...current2, loading: false, failed: true }));
     });
   };
-  const closedEarlier = JSON.stringify((roster.byId[sessionId]?.parts ?? []).map((part) => roster.closedCards?.[part] ?? null));
+  const closedEarlier = earlierClosedKey(roster.byId[sessionId]?.parts, sessionId, roster.closedCards);
   (0, import_react38.useEffect)(() => {
     generation.current += 1;
     busy.current = false;
@@ -46791,8 +46923,7 @@ function EarlierParts({ sessionId, roster, actions }) {
     ...current2,
     pages: current2.pages.map((page) => ({ ...page, btw: page.btw.filter((card) => card?.id !== cardId) }))
   }));
-  const items = [];
-  for (const page of view.pages) items.push(...withBtwRows(page.items, page.btw));
+  const { items } = earlierItems(view.pages, { cursor: view.cursor, loading: view.loading });
   return (0, import_react38.createElement)(
     "div",
     { className: "bt-earlier", role: "feed", "aria-label": t("Earlier messages"), "aria-busy": view.loading },
@@ -46810,7 +46941,9 @@ function ChatRows({ items, sessionId, roster, actions, useUi, clock: clock5 = fa
   const rows2 = [];
   for (const item of items) {
     const last = rows2.at(-1);
-    if (item.kind === "bot" && last?.kind === "bot") {
+    if (item.kind === "divider" && last?.kind === "divider") {
+      rows2[rows2.length - 1] = item;
+    } else if (item.kind === "bot" && last?.kind === "bot") {
       last.texts.push(item.text);
       last.end = item.time;
     } else rows2.push(item.kind === "bot" ? { kind: "bot", texts: [item.text], time: item.time, end: item.time } : item);
@@ -46826,6 +46959,26 @@ function ChatRows({ items, sessionId, roster, actions, useUi, clock: clock5 = fa
     const pause = clock5 && Number.isFinite(row.time) && (before === void 0 || row.time - before >= SEPARATOR_GAP_MS);
     if (Number.isFinite(row.end ?? row.time)) before = row.end ?? row.time;
     return pause ? [(0, import_react38.createElement)("div", { key: `${key}:clock`, className: "bt-time-sep", role: "separator" }, clockLabel(row.time)), shown] : [shown];
+  });
+}
+function GroupPostRow({ row, sessionId, roster, actions, useUi, onBtwDelete }) {
+  const poster = roster.byId[row.botId] ?? { id: row.botId, name: row.name ?? t("a Bot"), color: row.color ?? "gray" };
+  return (0, import_react38.createElement)(GroupMessage, {
+    bot: poster,
+    text: row.file ? stripLongNote(row.text) : row.text,
+    texts: row.texts,
+    room: roster.roomsById[sessionId],
+    sessionId,
+    roster,
+    actions,
+    msgKey: `${sessionId}:post:${row.seq ?? row.time}`,
+    time: row.time,
+    duration: row.duration,
+    claims: row.claims,
+    changes: row.changes,
+    useUi,
+    onBtwDelete,
+    whole: row.file ? { length: row.length, load: () => actions.fileText(row.file) } : void 0
   });
 }
 function chatRow(row, key, { sessionId, selfId, roster, actions, useUi, onBtwDelete }) {
@@ -46849,26 +47002,8 @@ function chatRow(row, key, { sessionId, selfId, roster, actions, useUi, onBtwDel
     }
     case "btw":
       return (0, import_react38.createElement)(BtwCardView, { key, card: row.card, sessionId, actions, onDeleted: onBtwDelete });
-    case "post": {
-      const poster = roster.byId[row.botId] ?? { id: row.botId, name: row.name ?? t("a Bot"), color: row.color ?? "gray" };
-      return (0, import_react38.createElement)(GroupMessage, {
-        key,
-        bot: poster,
-        text: row.file ? stripLongNote(row.text) : row.text,
-        texts: row.texts,
-        room: roster.roomsById[sessionId],
-        sessionId,
-        roster,
-        actions,
-        msgKey: `${sessionId}:post:${row.seq ?? row.time}`,
-        time: row.time,
-        duration: row.duration,
-        claims: row.claims,
-        changes: row.changes,
-        useUi,
-        whole: row.file ? { length: row.length, load: () => actions.fileText(row.file) } : void 0
-      });
-    }
+    case "post":
+      return (0, import_react38.createElement)(GroupPostRow, { key, row, sessionId, roster, actions, useUi, onBtwDelete });
     case "relay": {
       const reply = row.reply;
       const speaker = roster.byId[reply.botId] ?? { id: reply.botId, name: reply.name ?? t("a Bot"), color: reply.color ?? "gray" };
@@ -47146,7 +47281,8 @@ function toolActivity(name, arg, findBot, self) {
 function workPhrase(doing) {
   const { tool, said, note, target, switching, folder } = typeof doing === "string" ? { tool: doing } : doing ?? {};
   if (switching) return folder === true ? t("Switching working folder") : t("Moving to a fresh conversation");
-  const own = (said || note)?.replace(/[\s.。…]+$/u, "");
+  const safeNote = typeof note === "string" && metaToolTextName(note.trim()) !== void 0 ? void 0 : note;
+  const own = (said || safeNote)?.replace(/[\s.。…]+$/u, "");
   if (own) return own;
   if (!tool) return t("Thinking about it");
   const label = toolActivity(tool, () => void 0, () => void 0)?.label ?? t("On it");
@@ -47384,6 +47520,7 @@ function GroupReplies({ sessionId, callId, done, content, roster, actions, useUi
 }
 var isComputerCall = (name) => name === "cua" || name?.startsWith("cua_driver_native__") === true;
 var DRAWN = /* @__PURE__ */ new Set(["message_bot", "stop_bot", "create_bot", "update_bot", "group_relay", "create_group", "update_group", "delete_group", "post_to_group", "ask_user", "request_secret", "request_connector", "mail_send", "ask_user_question", "show_view", "browser_handoff", "read_group_chat", "bot_remember", "bot_forget", "remember", "forget"]);
+var isBotTool = (name) => DRAWN.has(name) || isComputerCall(name);
 var CARDS = /* @__PURE__ */ new Set(["ask_user", "request_secret", "show_view", "browser_handoff", "computer_handoff"]);
 function callTree(root) {
   const calls = [];
@@ -58035,7 +58172,7 @@ function accountGroups(actions, phone) {
     [
       [t("Usage"), GaugeIcon, () => actions.openSettings("usage")],
       [t("Connectors"), ConnectorIcon, () => actions.openConnectors()],
-      [t("Automation tasks"), ClockIcon, () => phone ? actions.openSettings("schedules") : actions.selectPanel("schedules")],
+      [t("Scheduled tasks"), ClockIcon, () => phone || typeof actions.selectPanel !== "function" ? actions.openSettings("schedules") : actions.selectPanel("schedules")],
       [t("Bot settings"), GearIcon, () => actions.openSettings("general")]
     ],
     [
@@ -58087,7 +58224,11 @@ function useAccountMenu(actions, place = "up") {
       role: "menuitem",
       onClick: () => {
         setOpen(false);
-        void Promise.resolve(run2()).catch((error) => actions.reportError(error, "menu"));
+        try {
+          void Promise.resolve(run2()).catch((error) => actions.reportError(error, "menu"));
+        } catch (error) {
+          actions.reportError(error, "menu");
+        }
       }
     }, (0, import_react60.createElement)(Icon), (0, import_react60.createElement)("span", { className: "bt-menu-label" }, label)))
   ))), document.body) : null;
@@ -58102,14 +58243,18 @@ function pressesShellShortcut(event, id) {
 var NO_SUBSCRIBE = () => () => {
 };
 var NO_SNAPSHOT = () => null;
-function AccountLauncher({ seat = true, settingsOpen, actions }) {
+function AccountLauncher({ seat = true, settingsOpen, openSettings: seatOpenSettings, actions: rawActions }) {
+  const actions = rawActions && typeof rawActions.openSettings === "function" ? rawActions : {
+    ...rawActions,
+    ...typeof seatOpenSettings === "function" ? { openSettings: (page) => seatOpenSettings(page) } : {}
+  };
   const [open, setOpen] = (0, import_react60.useState)(false);
   const [box, setBox] = (0, import_react60.useState)(null);
   const button = (0, import_react60.useRef)(null);
   (0, import_react60.useLayoutEffect)(() => {
     if (!seat) return void 0;
-    actions.seatAccount(true);
-    return () => actions.seatAccount(false);
+    actions.seatAccount?.(true);
+    return () => actions.seatAccount?.(false);
   }, [seat]);
   const menuRef = (0, import_react60.useRef)(null);
   (0, import_react60.useEffect)(() => {
@@ -58197,7 +58342,7 @@ function AccountLauncher({ seat = true, settingsOpen, actions }) {
       [t("Usage"), GaugeIcon, () => actions.openSettings("usage")],
       openModels ? [t("Models and API keys"), SlidersIcon, () => openModels()] : null,
       [t("Connectors"), ConnectorIcon, () => actions.openConnectors()],
-      [t("Automation tasks"), ClockIcon, () => actions.selectPanel("schedules")],
+      [t("Scheduled tasks"), ClockIcon, () => typeof actions.selectPanel === "function" ? actions.selectPanel("schedules") : actions.openSettings("schedules")],
       [t("Settings"), GearIcon, () => actions.openSettings("overview")]
     ].filter(Boolean),
     typeof actions.setSurface === "function" ? [[t("Classic Agent mode"), SwitchIcon, () => actions.setSurface("agent")]] : null
@@ -58238,7 +58383,11 @@ function AccountLauncher({ seat = true, settingsOpen, actions }) {
           role: "menuitem",
           onClick: () => {
             if (stay !== true) setOpen(false);
-            void Promise.resolve(run2()).catch((error) => actions.reportError(error, "menu"));
+            try {
+              void Promise.resolve(run2()).catch((error) => actions.reportError(error, "menu"));
+            } catch (error) {
+              actions.reportError(error, "menu");
+            }
           }
         }, (0, import_react60.createElement)(Icon), (0, import_react60.createElement)("span", { className: "bt-menu-label" }, label), hint ? (0, import_react60.createElement)("span", { className: "bt-menu-hint" }, hint) : null))
       ))
@@ -58329,35 +58478,65 @@ function glideOnto(mark2, from) {
   glide2.finished.then(land, land);
   setTimeout(land, timing.delay + GLIDE_MS + 500);
 }
+function landingPlan({ mainView, roster, isAgentSession: isAgentSession2, last }) {
+  if (!roster.ready || !roster.mainBotId) return { kind: "wait", key: "wait", nextLast: last };
+  const [id, blank3] = mainView.split("|");
+  const bot = id === "" ? void 0 : roster.byId[id];
+  if (bot !== void 0) {
+    const target = currentPart(bot);
+    const nextLast = { kind: "bot", id: bot.id, botId: bot.id, sessionId: id };
+    return target !== id ? { kind: "follow-bot", id: bot.id, key: `follow-bot:${bot.id}:${id}:${target}`, nextLast } : { kind: "stay", key: `stay-bot:${bot.id}:${id}`, nextLast };
+  }
+  const room2 = id === "" ? void 0 : roster.roomsById[id];
+  if (room2 !== void 0) {
+    const target = room2.sessionId ?? room2.id;
+    const nextLast = { kind: "room", id: room2.id, roomId: room2.id, sessionId: id };
+    return target !== id ? { kind: "follow-room", id: room2.id, key: `follow-room:${room2.id}:${id}:${target}`, nextLast } : { kind: "stay", key: `stay-room:${room2.id}:${id}`, nextLast };
+  }
+  if (id !== "" && ((isAgentSession2?.(id) ?? roster.agentOf[id] !== void 0) || blank3 !== "1")) {
+    return { kind: "stay", key: `stay-other:${id}`, nextLast: null };
+  }
+  const lastOwner = last?.kind === "room" ? roster.roomsById[last.id] : last ? roster.byId[last.botId ?? last.id] : void 0;
+  const lastTarget = lastOwner === void 0 ? "" : last.kind === "room" ? lastOwner.sessionId ?? lastOwner.id : currentPart(lastOwner);
+  return {
+    kind: "home",
+    id: roster.mainBotId,
+    last,
+    delay: last ? 0 : 400,
+    key: `home:${roster.mainBotId}:${last?.id ?? ""}:${last?.sessionId ?? ""}:${lastTarget}`,
+    nextLast: last
+  };
+}
 function useLandOnMainBot(roster, useSessions, actions) {
   const mainView = useSessions((list) => {
     const row = Object.values(list.byId).find((session) => (session?.retainedBy?.mainView ?? 0) > 0);
     return row ? `${row.id}|${row.blank ? 1 : 0}` : "";
   });
-  const lastBot = (0, import_react60.useRef)(null);
+  const lastChat = (0, import_react60.useRef)(null);
+  const actionsRef = (0, import_react60.useRef)(actions);
+  actionsRef.current = actions;
+  const plan = landingPlan({ mainView, roster, isAgentSession: actions?.isAgentSession, last: lastChat.current });
+  const planRef = (0, import_react60.useRef)(plan);
+  planRef.current = plan;
+  const canLand = typeof actions?.landOn === "function";
+  const canOpenSession = typeof actions?.openSession === "function";
   (0, import_react60.useEffect)(() => {
-    if (!roster.ready || !roster.mainBotId) return void 0;
-    const [id, blank3] = mainView.split("|");
-    const bot = id === "" ? void 0 : roster.byId[id];
-    if (bot !== void 0) {
-      lastBot.current = { botId: bot.id, sessionId: id };
-      if (currentPart(bot) !== id) actions.landOn(bot.id);
+    const current2 = planRef.current;
+    lastChat.current = current2.nextLast;
+    if (current2.kind === "follow-bot") {
+      actionsRef.current?.landOn?.(current2.id);
       return void 0;
     }
-    const room2 = id === "" ? void 0 : roster.roomsById[id];
-    if (room2 !== void 0) {
-      lastBot.current = null;
-      if ((room2.sessionId ?? room2.id) !== id) actions.openSession(room2.id);
+    if (current2.kind === "follow-room") {
+      actionsRef.current?.openSession?.(current2.id);
       return void 0;
     }
-    if (id !== "" && ((actions.isAgentSession?.(id) ?? roster.agentOf[id] !== void 0) || blank3 !== "1")) {
-      lastBot.current = null;
-      return void 0;
-    }
-    const last = lastBot.current;
-    const timer2 = setTimeout(() => actions.landOn(roster.mainBotId, last), last ? 0 : 400);
+    if (current2.kind !== "home") return void 0;
+    if (typeof actionsRef.current?.landOn !== "function") return void 0;
+    const armedSeq = actionsRef.current?.navSeq?.();
+    const timer2 = setTimeout(() => actionsRef.current?.landOn?.(current2.id, current2.last, armedSeq), current2.delay);
     return () => clearTimeout(timer2);
-  }, [mainView, roster]);
+  }, [plan.key, canLand, canOpenSession]);
 }
 function PluginsButton({ actions }) {
   if (!actions.hasPlugins?.()) return null;
@@ -80916,58 +81095,76 @@ function PlainBack({ useMobileNav = (pick2) => pick2(false), useSurface, useNavL
   }, (0, import_react102.createElement)(ChevronLeftIcon));
 }
 function pinWatch() {
-  let slot = null;
-  let tail = null;
+  let button = null;
   return (scroller) => {
-    if (slot?.isConnected && scroller.contains(slot)) return [...slot.children].some((child) => child.tagName === "BUTTON");
-    if (tail?.isConnected && scroller.contains(tail) && tail.hasAttribute("data-chat-following-tail")) return false;
-    tail = scroller.querySelector("[data-chat-following-tail]");
-    if (tail) return false;
-    slot = scroller.querySelector('[class*="_toBottomSlot"]');
-    return slot?.querySelector(":scope>button") != null;
+    const following = scroller.getAttribute?.("data-bt-following-tail");
+    if (following === "true") return false;
+    if (following === "false") return true;
+    if (button?.isConnected && (scroller.contains(button) || scroller.parentElement?.contains(button))) return true;
+    button = scroller.querySelector?.("[data-bt-to-bottom]") ?? scroller.parentElement?.querySelector?.("[data-bt-to-bottom]") ?? null;
+    return button !== null;
   };
 }
-function useTranscriptView() {
+function useTranscriptView(headRef) {
   const [view, setView] = (0, import_react102.useState)(null);
   (0, import_react102.useEffect)(() => {
     let frame3 = 0;
     let watched = null;
     const unpinned = pinWatch();
-    const observer3 = new MutationObserver(() => schedule2());
+    const inComposer = (record) => {
+      const target = record.target;
+      const el = target?.nodeType === 1 ? target : target?.parentElement;
+      return typeof el?.closest === "function" && el.closest("[data-bt-composer]") !== null;
+    };
+    const observer3 = new MutationObserver((records) => {
+      if (records.length > 0 && records.every(inComposer)) return;
+      schedule2();
+    });
+    const ro = typeof ResizeObserver === "function" ? new ResizeObserver(() => schedule2()) : null;
     const measure = () => {
       frame3 = 0;
-      const scroller = document.querySelector("[data-conversation-scroll]");
+      const scroller = watched?.isConnected ? watched : document.querySelector("[data-bt-scroll]") ?? document.querySelector("[data-conversation-scroll]");
       if (scroller !== watched) {
         observer3.disconnect();
+        ro?.disconnect();
         watched = scroller;
-        if (scroller) observer3.observe(scroller, { childList: true, subtree: true });
+        if (scroller) {
+          observer3.observe(scroller, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-bt-following-tail"] });
+          ro?.observe(scroller);
+        }
       }
       if (!scroller) {
         setView(null);
         return;
       }
       const box = scroller.getBoundingClientRect();
-      const headerBottom = document.querySelector('header[class*="_header"]')?.getBoundingClientRect().bottom ?? box.top + 50;
+      const headNode = headRef?.current?.isConnected ? headRef.current : null;
+      const headerBottom = headNode?.getBoundingClientRect?.().bottom ?? document.querySelector('header[class*="_header"]')?.getBoundingClientRect().bottom ?? box.top + 50;
       const sep = newDividerIn(scroller);
       let divider = null;
       if (sep) {
         const at2 = sep.getBoundingClientRect();
         divider = at2.bottom <= headerBottom ? "above" : at2.top >= box.bottom ? "below" : "in-view";
       }
-      const composer = parseFloat(getComputedStyle(scroller).getPropertyValue("--dsh-composer-height")) || 152;
+      const style = getComputedStyle(scroller);
+      const composerInset = parseFloat(style.getPropertyValue("--bt-composer-inset")) || parseFloat(style.getPropertyValue("--dsh-composer-height")) || 0;
       const next = {
         unpinned: unpinned(scroller),
         divider,
         center: Math.round(box.left + box.width / 2),
         top: Math.round(headerBottom + 8),
-        bottom: Math.round(viewBottom() - box.bottom + composer + 8)
+        bottom: Math.round(viewBottom() - box.bottom + composerInset + 8)
       };
       setView((prev) => prev && Object.keys(next).every((key) => prev[key] === next[key]) ? prev : next);
     };
     const schedule2 = () => {
       if (!frame3) frame3 = requestAnimationFrame(measure);
     };
-    document.addEventListener("scroll", schedule2, true);
+    const onScroll = (event) => {
+      if (watched?.isConnected && event.target !== watched) return;
+      schedule2();
+    };
+    document.addEventListener("scroll", onScroll, true);
     window.addEventListener("resize", schedule2);
     window.visualViewport?.addEventListener("resize", schedule2);
     window.visualViewport?.addEventListener("scroll", schedule2);
@@ -80975,7 +81172,8 @@ function useTranscriptView() {
     return () => {
       cancelAnimationFrame(frame3);
       observer3.disconnect();
-      document.removeEventListener("scroll", schedule2, true);
+      ro?.disconnect();
+      document.removeEventListener("scroll", onScroll, true);
       window.removeEventListener("resize", schedule2);
       window.visualViewport?.removeEventListener("resize", schedule2);
       window.visualViewport?.removeEventListener("scroll", schedule2);
@@ -92775,7 +92973,8 @@ function apply(ctx) {
     };
   };
   const SHELL_SHEETS = [
-    [UI_CSS + SHELL_CSS + APP_TILE_CSS, "shell"],
+    [UI_CSS, "ui"],
+    [SHELL_CSS + APP_TILE_CSS, "shell"],
     [DSH_SHELL_CSS, "dsh-shell"],
     [SIDEBAR_CSS, "sidebar"],
     [BOARD_CSS, "project-board"],

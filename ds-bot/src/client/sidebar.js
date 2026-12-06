@@ -1091,7 +1091,7 @@ function accountGroups(actions, phone) {
     [
       [t('Usage'), GaugeIcon, () => actions.openSettings('usage')],
       [t('Connectors'), ConnectorIcon, () => actions.openConnectors()],
-      [t('Automation tasks'), ClockIcon, () => (phone ? actions.openSettings('schedules') : actions.selectPanel('schedules'))],
+      [t('Scheduled tasks'), ClockIcon, () => (phone || typeof actions.selectPanel !== 'function' ? actions.openSettings('schedules') : actions.selectPanel('schedules'))],
       [t('Bot settings'), GearIcon, () => actions.openSettings('general')],
     ],
     [
@@ -1129,7 +1129,10 @@ function useAccountMenu(actions, place = 'up') {
     index > 0 ? h('div', { className: 'bt-menu-sep', role: 'separator' }) : null,
     group.map(([label, Icon, run]) => h('button', {
       key: label, type: 'button', role: 'menuitem',
-      onClick: () => { setOpen(false); void Promise.resolve(run()).catch(error => actions.reportError(error, 'menu')) },
+      onClick: () => {
+        setOpen(false)
+        try { void Promise.resolve(run()).catch(error => actions.reportError(error, 'menu')) } catch (error) { actions.reportError(error, 'menu') }
+      },
     }, h(Icon), h('span', { className: 'bt-menu-label' }, label)))))), document.body) : null
   return { open, anchor, toggle, menu, close: () => setOpen(false) }
 }
@@ -1150,14 +1153,20 @@ const NO_SNAPSHOT = () => null
 // `seat` is the shell's settings.launcher seat: at priority -10 the whale wins it
 // over a shell account plugin's own launcher (the Desktop's "··· More"), which comes
 // back in Agent mode; FooterAccount stands in while no seat exists at all.
-export function AccountLauncher({ seat = true, settingsOpen, actions }) {
+export function AccountLauncher({ seat = true, settingsOpen, openSettings: seatOpenSettings, actions: rawActions }) {
+  const actions = rawActions && typeof rawActions.openSettings === 'function'
+    ? rawActions
+    : {
+      ...rawActions,
+      ...(typeof seatOpenSettings === 'function' ? { openSettings: (page) => seatOpenSettings(page) } : {}),
+    }
   const [open, setOpen] = useState(false)
   const [box, setBox] = useState(null)
   const button = useRef(null)
   useLayoutEffect(() => {
     if (!seat) return undefined
-    actions.seatAccount(true)
-    return () => actions.seatAccount(false)
+    actions.seatAccount?.(true)
+    return () => actions.seatAccount?.(false)
   }, [seat])
   const menuRef = useRef(null)
   useEffect(() => { if (settingsOpen) setOpen(false) }, [settingsOpen])
@@ -1230,7 +1239,7 @@ export function AccountLauncher({ seat = true, settingsOpen, actions }) {
       [t('Usage'), GaugeIcon, () => actions.openSettings('usage')],
       openModels ? [t('Models and API keys'), SlidersIcon, () => openModels()] : null,
       [t('Connectors'), ConnectorIcon, () => actions.openConnectors()],
-      [t('Automation tasks'), ClockIcon, () => actions.selectPanel('schedules')],
+      [t('Scheduled tasks'), ClockIcon, () => (typeof actions.selectPanel === 'function' ? actions.selectPanel('schedules') : actions.openSettings('schedules'))],
       [t('Settings'), GearIcon, () => actions.openSettings('overview')],
     ].filter(Boolean),
     typeof actions.setSurface === 'function' ? [[t('Classic Agent mode'), SwitchIcon, () => actions.setSurface('agent')]] : null,
@@ -1251,7 +1260,10 @@ export function AccountLauncher({ seat = true, settingsOpen, actions }) {
           index > 0 ? h('div', { className: 'bt-menu-sep', role: 'separator' }) : null,
           group.map(([label, Icon, run, hint, stay]) => h('button', {
             key: label, type: 'button', role: 'menuitem',
-            onClick: () => { if (stay !== true) setOpen(false); void Promise.resolve(run()).catch(error => actions.reportError(error, 'menu')) },
+            onClick: () => {
+              if (stay !== true) setOpen(false)
+              try { void Promise.resolve(run()).catch(error => actions.reportError(error, 'menu')) } catch (error) { actions.reportError(error, 'menu') }
+            },
           }, h(Icon), h('span', { className: 'bt-menu-label' }, label), hint ? h('span', { className: 'bt-menu-hint' }, hint) : null))))), document.body) : null)
 }
 
@@ -1355,6 +1367,44 @@ function glideOnto(mark, from) {
   setTimeout(land, timing.delay + GLIDE_MS + 500)
 }
 
+// Decides how the main view follows part switches and recovers from an empty/blank
+// view. Returning a primitive key lets `useLandOnMainBot` depend on the actual landing
+// target instead of re-firing on every unrelated roster poll.
+export function landingPlan({ mainView, roster, isAgentSession, last }) {
+  if (!roster.ready || !roster.mainBotId) return { kind: 'wait', key: 'wait', nextLast: last }
+  const [id, blank] = mainView.split('|')
+  const bot = id === '' ? undefined : roster.byId[id]
+  if (bot !== undefined) {
+    const target = currentPart(bot)
+    const nextLast = { kind: 'bot', id: bot.id, botId: bot.id, sessionId: id }
+    return target !== id
+      ? { kind: 'follow-bot', id: bot.id, key: `follow-bot:${bot.id}:${id}:${target}`, nextLast }
+      : { kind: 'stay', key: `stay-bot:${bot.id}:${id}`, nextLast }
+  }
+  const room = id === '' ? undefined : roster.roomsById[id]
+  if (room !== undefined) {
+    const target = room.sessionId ?? room.id
+    const nextLast = { kind: 'room', id: room.id, roomId: room.id, sessionId: id }
+    return target !== id
+      ? { kind: 'follow-room', id: room.id, key: `follow-room:${room.id}:${id}:${target}`, nextLast }
+      : { kind: 'stay', key: `stay-room:${room.id}:${id}`, nextLast }
+  }
+  // A DSH Agent Session, blank or not, is a real destination: it stays.
+  if (id !== '' && ((isAgentSession?.(id) ?? roster.agentOf[id] !== undefined) || blank !== '1')) {
+    return { kind: 'stay', key: `stay-other:${id}`, nextLast: null }
+  }
+  const lastOwner = last?.kind === 'room' ? roster.roomsById[last.id] : last ? roster.byId[last.botId ?? last.id] : undefined
+  const lastTarget = lastOwner === undefined ? '' : (last.kind === 'room' ? (lastOwner.sessionId ?? lastOwner.id) : currentPart(lastOwner))
+  return {
+    kind: 'home',
+    id: roster.mainBotId,
+    last,
+    delay: last ? 0 : 400,
+    key: `home:${roster.mainBotId}:${last?.id ?? ''}:${last?.sessionId ?? ''}:${lastTarget}`,
+    nextLast: last,
+  }
+}
+
 // Opens the Main Bot whenever the main view holds no Bot conversation, the way
 // The view always lands on a Bot rather than an empty New Session page.
 // When a Bot's chat moves on to a fresh part, the shell clears the view of the part
@@ -1364,33 +1414,31 @@ function useLandOnMainBot(roster, useSessions, actions) {
     const row = Object.values(list.byId).find(session => (session?.retainedBy?.mainView ?? 0) > 0)
     return row ? `${row.id}|${row.blank ? 1 : 0}` : ''
   })
-  const lastBot = useRef(null)
+  const lastChat = useRef(null)
+  const actionsRef = useRef(actions)
+  actionsRef.current = actions
+  const plan = landingPlan({ mainView, roster, isAgentSession: actions?.isAgentSession, last: lastChat.current })
+  const planRef = useRef(plan)
+  planRef.current = plan
+  const canLand = typeof actions?.landOn === 'function'
+  const canOpenSession = typeof actions?.openSession === 'function'
   useEffect(() => {
-    if (!roster.ready || !roster.mainBotId) return undefined
-    const [id, blank] = mainView.split('|')
-    const bot = id === '' ? undefined : roster.byId[id]
-    if (bot !== undefined) {
-      lastBot.current = { botId: bot.id, sessionId: id }
-      if (currentPart(bot) !== id) actions.landOn(bot.id)
+    const current = planRef.current
+    lastChat.current = current.nextLast
+    if (current.kind === 'follow-bot') {
+      actionsRef.current?.landOn?.(current.id)
       return undefined
     }
-    // The group's own Session moves on like a Bot's chat does: the part it archived
-    // is cleared, and the view goes on in the fresh one.
-    const room = id === '' ? undefined : roster.roomsById[id]
-    if (room !== undefined) {
-      lastBot.current = null
-      if ((room.sessionId ?? room.id) !== id) actions.openSession(room.id)
+    if (current.kind === 'follow-room') {
+      actionsRef.current?.openSession?.(current.id)
       return undefined
     }
-    // A DSH Agent Session, blank or not, is a real destination: it stays.
-    if (id !== '' && ((actions.isAgentSession?.(id) ?? roster.agentOf[id] !== undefined) || blank !== '1')) {
-      lastBot.current = null
-      return undefined
-    }
-    const last = lastBot.current
-    const timer = setTimeout(() => actions.landOn(roster.mainBotId, last), last ? 0 : 400)
+    if (current.kind !== 'home') return undefined
+    if (typeof actionsRef.current?.landOn !== 'function') return undefined
+    const armedSeq = actionsRef.current?.navSeq?.()
+    const timer = setTimeout(() => actionsRef.current?.landOn?.(current.id, current.last, armedSeq), current.delay)
     return () => clearTimeout(timer)
-  }, [mainView, roster])
+  }, [plan.key, canLand, canOpenSession])
 }
 
 // The Plugins icon beside the foot's account gear: it opens the shell's plugin
