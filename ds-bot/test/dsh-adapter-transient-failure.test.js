@@ -1207,6 +1207,7 @@ async function makeFullProductionRuntime({ home = makeHome(), preserveState = fa
           if (hit) hit.status = 'killed'
           killedJobs.push({ jobId, sessionId, reason })
         },
+        events: { subscribe: () => () => {} },
       },
       sandboxPolicy: { resolve: () => ({ mode: 'workspace-write' }) },
       approval: { request: async () => 'allowed-once' },
