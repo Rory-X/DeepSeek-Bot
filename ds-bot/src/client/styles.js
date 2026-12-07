@@ -1701,6 +1701,8 @@ body[data-bt-effects=off] :is(.bt-spin,.bt-model-spin,.bt-mem-spin,.bt-loading-s
 .bt-palette-list>.bt-thumb,.bt-drop-list>.bt-thumb{will-change:transform}
 @media (prefers-reduced-motion:reduce){body[data-bt-motion=lively] .bt-badge-alert{animation:none}}
 body{--bt-delay:0s;--bt-fidget-delay:0s;--bt-gx:0;--bt-gy:0;--bt-btn-shadow:0 1px 2px rgba(20,20,20,.12)}
+html[data-platform=darwin] .bt-panel [data-window-drag] :is(.bt-ptabs-in,a,button,input,textarea,select,[role=button],[role=tab],[role=menuitem],[role=menu],[contenteditable=true]){-webkit-app-region:no-drag}
+html[data-windows-titlebar] body[data-bt-os=macos] .bt-panel [data-window-drag] :is(.bt-ptabs-in,a,button,input,textarea,select,[role=button],[role=tab],[role=menuitem],[role=menu],[contenteditable=true]){-webkit-app-region:no-drag;app-region:no-drag}
 `
 
 export const CONVERSATION_CSS = `
