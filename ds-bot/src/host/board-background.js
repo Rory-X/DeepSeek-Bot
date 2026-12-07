@@ -4,7 +4,7 @@ export const backgroundLive = job => ['running', 'stopping', 'unknown'].includes
 export const backgroundKey = job => [job.bootId, job.owner, job.id, job.startedAt].join(':')
 
 export function installBackground(rt, boot) {
-  const registry = rt.ctx.jobs
+  const registry = typeof rt.ctx.get === 'function' ? rt.ctx.get('jobs') : undefined
   const cards = () => Object.values(rt.state.board?.cards ?? {})
   const ownerCard = owner => cards().find(card => {
     const room = rt.roomOf(card.roomId)
@@ -37,7 +37,7 @@ export function installBackground(rt, boot) {
     const room = rt.roomOf(card.roomId)
     const owners = new Set([room?.id, ...Object.values(room?.sessions ?? {}), ...card.deliveries?.map(job => job.sessionId) ?? [], ...card.backgroundJobs?.map(job => job.owner) ?? []].filter(Boolean))
     const live = sync(card, owners)
-    if (stop) for (const job of live) if (job.bootId === boot && job.status === 'running') registry.kill(job.id, job.owner, 'ds-bot/board-stop')
+    if (stop && registry) for (const job of live) if (job.bootId === boot && job.status === 'running') registry.kill(job.id, job.owner, 'ds-bot/board-stop')
     return stop ? sync(card, owners) : live
   }
   rt.boardBackgroundUnknown = card => (card.backgroundJobs ?? []).some(job => job.status === 'unknown')
