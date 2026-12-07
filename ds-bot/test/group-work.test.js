@@ -7016,6 +7016,7 @@ test('stopMemberWork and stopRoomWork kill running background shell jobs, isolat
       jobsByOwner[owner] = list.map(j => (j.id === jobId ? { ...j, status: 'stopping' } : j))
       return 'requested'
     },
+    events: { subscribe: () => () => {} },
   }
   let host
   const liveAgents = new Map()
@@ -7118,6 +7119,7 @@ test('stopMemberWork cancels pending approvals (including real subagent lineage)
       jobsByOwner[owner] = (jobsByOwner[owner] ?? []).map(j => (j.id === jobId ? { ...j, status: 'killed' } : j))
       return 'requested'
     },
+    events: { subscribe: () => () => {} },
   }
   const resolvedIds = []
   const host = await start(t, { mode: 'open' }, {
@@ -7184,6 +7186,7 @@ test('stopMemberWork/stopRoomWork surface resolveAgent failures after running cl
       jobsByOwner[owner] = (jobsByOwner[owner] ?? []).map(j => (j.id === jobId ? { ...j, status: 'killed' } : j))
       return 'requested'
     },
+    events: { subscribe: () => () => {} },
   }
   const subEndedAgent = {
     id: 'sub-ended-job',
