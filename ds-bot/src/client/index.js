@@ -94,6 +94,7 @@ import { installMotionRest } from './motion-rest.js'
 import { agentSessionToReuse, singleFlight } from './agent-new.js'
 import { TextSelectionAction, ANNOTATION_CSS } from './text-annotation.js'
 import { installAgentForks } from './agent-fork.js'
+import { createAvatarRefCache } from './avatar-refs.js'
 
 export const inject = ['sessions', 'uiWorkspace', 'uiConversation', 'uiSession', 'slots', 'theme', 'layout']
 
@@ -229,12 +230,19 @@ export function apply(ctx) {
   let applied = 0
   // Session ids whose projections this window already refreshed after a pull.
   const refreshed = new Set()
+  const avatarRefs = createAvatarRefCache(call)
+  let avatarIncomplete = false
   const pull = queueRosterPull(async () => {
     const order = ++pulls
     const known = roster.getSnapshot()
-    const value = await call('state', { since: known.revision, models: known.modelsKey ?? '', live: liveKey, locale: language(), fast: true })
+    let value = await call('state', { since: avatarIncomplete ? -1 : known.revision, models: known.modelsKey ?? '', live: liveKey, locale: language(), fast: true, avatars: 'ref' })
     if (order < applied) return
     applied = order
+    if (value && typeof value === 'object') {
+      const hydrated = await avatarRefs.hydrate(value)
+      value = hydrated.state
+      avatarIncomplete = hydrated.incomplete
+    }
     const prevLiveKey = liveKey
     if (value.liveKey !== undefined) liveKey = value.liveKey
     if (value.activity !== undefined) {
@@ -1212,11 +1220,24 @@ export function apply(ctx) {
       // Cursor events get their own long-poll: the shared state poll drops to
       // 10 s while the window is hidden, far too slow for an on-screen cursor.
       let dead = false
-      const pause = ms => new Promise(resolve => setTimeout(resolve, ms))
+      let pauseTimer = null
+      const pause = ms => new Promise(resolve => { pauseTimer = setTimeout(resolve, ms) })
+      const waitForEnabled = () => new Promise(resolve => {
+        if (dead || roster.getSnapshot().computer?.enabled === true) { resolve(); return }
+        let off = () => {}
+        const check = () => {
+          if (dead || roster.getSnapshot().computer?.enabled === true) {
+            off()
+            resolve()
+          }
+        }
+        off = roster.subscribe(check)
+        check()
+      })
       const run = async () => {
         let after = 0
         while (!dead) {
-          if (roster.getSnapshot().computer?.enabled !== true) { await pause(2000); continue }
+          if (roster.getSnapshot().computer?.enabled !== true) { await waitForEnabled(); if (dead) break; continue }
           try {
             const reply = await call('computer-cursor-wait', { after })
             for (const event of reply?.events ?? []) {
@@ -1230,7 +1251,7 @@ export function apply(ctx) {
         }
       }
       void run()
-      return () => { dead = true }
+      return () => { dead = true; if (pauseTimer !== null) clearTimeout(pauseTimer) }
     }, 'ds-bot: computer cursor')
   }
   if (typeof appComputer?.idleSeconds === 'function') {
@@ -1759,7 +1780,15 @@ export function apply(ctx) {
   shadow('sidebar.footer.action', { id: 'bot-return', order: -300, inject: face }, BotReturn)
 
   ctx.effect(() => {
-    const forks = installAgentForks({
+    let forks
+    let forkTimer = null
+    const reconcile = () => { if (forks === undefined) return; void forks.reconcile().catch(error => actions.reportError(error, 'agent-fork-reconcile')) }
+    const syncForkTimer = () => {
+      const pending = forks?.hasPending?.() === true
+      if (pending && forkTimer === null) forkTimer = setInterval(reconcile, 5000)
+      else if (!pending && forkTimer !== null) { clearInterval(forkTimer); forkTimer = null }
+    }
+    forks = installAgentForks({
       sessions: ctx.sessions,
       ownerOf: id => roster.getSnapshot().agentOf[id],
       hasAgent: id => roster.getSnapshot().agentsById[id] !== undefined,
@@ -1769,16 +1798,24 @@ export function apply(ctx) {
       refresh: pull,
       report: (error, source) => actions.reportError(error, source),
       storage: globalThis.localStorage,
+      onPendingChange: syncForkTimer,
     })
-    const reconcile = () => { void forks.reconcile().catch(error => actions.reportError(error, 'agent-fork-reconcile')) }
     const offRoster = roster.subscribe(reconcile)
     const offList = ctx.sessions.list.subscribe(reconcile)
-    const timer = setInterval(reconcile, 5000)
+    const onStorage = event => {
+      if (event?.key !== STORAGE.agentForks) return
+      reconcile()
+      syncForkTimer()
+    }
+    const eventTarget = typeof window !== 'undefined' ? window : globalThis
+    eventTarget.addEventListener?.('storage', onStorage)
+    syncForkTimer()
     reconcile()
     return () => {
       offRoster()
       offList()
-      clearInterval(timer)
+      eventTarget.removeEventListener?.('storage', onStorage)
+      if (forkTimer !== null) clearInterval(forkTimer)
       return forks.dispose()
     }
   }, 'ds-bot: Agent forks')

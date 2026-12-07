@@ -1535,7 +1535,7 @@ body[data-ds-dark-theme] .bt-select{color-scheme:dark}
 .bt-mem-skel-block{display:flex;flex-direction:column;gap:10px}
 .bt-mem-skel-block span{display:block;height:12px;border-radius:6px;background:linear-gradient(90deg,var(--bt-hover) 25%,var(--bt-active) 50%,var(--bt-hover) 75%);background-size:200% 100%;animation:bt-mem-skel 1.4s ease-in-out infinite}
 .bt-mem-skel-block .bt-mem-skel-head{width:30%;height:16px;margin-bottom:2px}
-@keyframes bt-mem-skel{from{background-position:150% 0}to{background-position:-50% 0}}
+@keyframes bt-mem-skel{from{transform:translateX(150%)}to{transform:translateX(-50%)}}
 .bt-mem-skel-label{font-size:13px;line-height:18px;color:var(--bt-ink-3)}
 .bt-mem-empty{margin:auto;max-width:400px;display:flex;flex-direction:column;align-items:center;gap:8px;text-align:center;padding:24px 0;animation:bt-mem-line .45s cubic-bezier(.16,1,.3,1) both}
 .bt-mem-empty-mark{width:48px;height:48px;border-radius:50%;background:var(--bt-hover);display:flex;align-items:center;justify-content:center;color:var(--bt-ink-2);margin-bottom:4px}
@@ -1700,6 +1700,7 @@ body[data-bt-effects=off] :is(.bt-spin,.bt-model-spin,.bt-mem-spin,.bt-loading-s
 .bt-drop-list:not([data-glide])>.bt-option:not([aria-selected=true]):hover{background:var(--bt-hover)}
 .bt-palette-list>.bt-thumb,.bt-drop-list>.bt-thumb{will-change:transform}
 @media (prefers-reduced-motion:reduce){body[data-bt-motion=lively] .bt-badge-alert{animation:none}}
+body{--bt-delay:0s;--bt-fidget-delay:0s;--bt-gx:0;--bt-gy:0;--bt-btn-shadow:0 1px 2px rgba(20,20,20,.12)}
 `
 
 export const CONVERSATION_CSS = `
@@ -1952,7 +1953,7 @@ body[data-bt-goal="2"] [class*="_scroll"]:has(> [class*="_column"]){padding-top:
 .bt-mic{background:color-mix(in srgb,var(--bt-ink) 5%,transparent);box-shadow:inset 0 0 0 .5px var(--bt-line);color:var(--bt-ink-2)}
 .bt-mic:hover{background:color-mix(in srgb,var(--bt-ink) 10%,transparent);color:var(--bt-ink)}
 .bt-mic[aria-pressed=true]{background:#ff3e51;color:#fff;animation:bt-mic-pulse 1.4s ease-in-out infinite}
-@keyframes bt-mic-pulse{0%,100%{box-shadow:0 0 0 0 rgba(255,62,81,.35)}50%{box-shadow:0 0 0 5px rgba(255,62,81,0)}}
+@keyframes bt-mic-pulse{0%,100%{transform:scale(1)}50%{transform:scale(1.08)}}
 @media (prefers-reduced-motion:reduce){.bt-mic[aria-pressed=true]{animation:none}}
 .bt-voice{display:none;background:var(--bt-accent);color:var(--bt-accent-ink,#fff);animation:bt-icon-swap ${SPRING_POP.duration}ms ${SPRING_POP.easing}}
 .bt-voice:hover{background-color:color-mix(in srgb,var(--bt-accent) 90%,transparent)}
