@@ -54,6 +54,37 @@ export const TEAM_ENDPOINTS = new Set([
   'update-room', 'usage', 'usage-summary', 'view-reply',
 ])
 
+// Fork endpoints: project board, Bot folders, and the connector bridge.
+for (const endpoint of [
+  'board-artifact-preview',
+  'board-background-resolve',
+  'board-cancel',
+  'board-create',
+  'board-decide',
+  'board-edit',
+  'board-pause',
+  'board-project-add',
+  'board-resume',
+  'board-retry',
+  'board-start',
+  'board-view',
+  'bot-folder-assign',
+  'bot-folder-color',
+  'bot-folder-delete',
+  'bot-folder-dissolve',
+  'bot-folder-pin',
+  'bot-folder-save',
+  'connector-command',
+  'connector-create-instance',
+  'connector-delete-instance',
+  'connector-oauth-start',
+  'connector-set-auto-push',
+  'connector-set-chat',
+  'connector-set-level',
+  'connector-set-settings',
+  'connector-test',
+]) TEAM_ENDPOINTS.add(endpoint)
+
 // Exact endpoints that belong to the computer even though their names carry no prefix.
 export const COMPUTER_ONLY_ENDPOINTS = new Set([
   // Opens the native folder chooser on the computer.
