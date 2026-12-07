@@ -5900,6 +5900,27 @@ export function install(rt) {
   const isBotReplyItem = item => item.kind === 'bot' || (item.kind === 'view' && item.pending !== true)
   const positiveTurn = value => (typeof value === 'number' && Number.isInteger(value) && value >= 1 ? value : undefined)
   const maxTurn = (a, b) => (a !== undefined && b !== undefined ? Math.max(a, b) : (a ?? b))
+  const projectionLatestTurn = async (sessionId) => {
+    let latest
+    const liveSession = ctx.get?.('agents')?.get?.(sessionId)?.session ?? ctx.get?.('sessions')?.get?.(sessionId)
+    if (liveSession !== undefined) {
+      const projections = ctx.get?.('sessionProjections')
+      try {
+        latest = maxTurn(latest, positiveTurn(projections?.stateOf?.(liveSession, 'dsBotAnchor')?.turn))
+      } catch { /* projection unavailable */ }
+      if (latest !== undefined) return latest
+    }
+    if (typeof ctx.sessionController?.projections === 'function') {
+      try {
+        const res = await ctx.sessionController.projections({ sessionId }, AbortSignal.timeout(HISTORY_TIMEOUT_MS))
+        const values = res?.values ?? res
+        const outline = values?.turnOutline
+        if (Array.isArray(outline) && outline.length > 0) latest = maxTurn(latest, positiveTurn(outline.at(-1)?.turn))
+        latest = maxTurn(latest, positiveTurn(values?.dsBotAnchor?.turn))
+      } catch { /* fall back to page scan */ }
+    }
+    return latest
+  }
   const applyTail = (sessionId, item) => {
     const prev = tails.get(sessionId)
     const lastBotAt = isBotReplyItem(item) ? (item.time ?? 0) : prev?.lastBotAt
@@ -5912,23 +5933,78 @@ export function install(rt) {
     })
   }
   const fillTail = async sessionId => {
-    // One page is enough for a row in almost every chat. Paging back further turns a cold
-    // start on a large team into a full session-store scan, so keep it to the first page.
+    // Newest page back until both a previewable row and the latest turn number are known;
+    // chats almost always find both on page one, and a long tool turn that splits across
+    // the 60-event boundary keeps walking until it recovers its turn number.
     try {
-      const page = await ctx.sessionController.page({
-        address: { kind: 'session', sessionId },
-        maxMessages: EARLIER_PAGE,
-      }, AbortSignal.timeout(HISTORY_TIMEOUT_MS))
-      const events = page.records.map(record => record.event)
-      const last = [...displayItems(sessionId, events)].reverse().find(item => PREVIEWABLE.has(item.kind))
-      if (last !== undefined) { applyTail(sessionId, last); return }
-      tails.set(sessionId, { lastAt: 0, preview: '' })
-    } catch { tails.set(sessionId, { lastAt: 0, preview: '' }) }
+      const signal = AbortSignal.timeout(HISTORY_TIMEOUT_MS)
+      let beforeSeq
+      let latest
+      let lastBotAt
+      let latestTurn = await projectionLatestTurn(sessionId)
+      for (let pages = 0; pages < 10; pages += 1) {
+        const page = await ctx.sessionController.page({
+          address: { kind: 'session', sessionId },
+          ...(beforeSeq !== undefined ? { beforeSeq } : {}),
+          maxMessages: EARLIER_PAGE,
+        }, signal)
+        const events = page.records.map(record => record.event)
+        for (const event of events) {
+          latestTurn = maxTurn(latestTurn, positiveTurn(event?.data?.turn))
+        }
+        if (latest === undefined) {
+          // A cold page can start inside a hidden exchange. Use its turn before showing its text.
+          const seedTurn = page.hasMore && events[0]?.type !== 'turn/start' && (state.exchangeTurns[sessionId]?.length ?? 0) > 0
+            ? await turnBefore(sessionId, events[0]?.seq, signal)
+            : undefined
+          const reversed = displayItems(sessionId, events, undefined, seedTurn).reverse()
+          const found = reversed.find(item => PREVIEWABLE.has(item.kind))
+          if (found !== undefined) {
+            latest = { lastAt: found.time ?? 0, preview: previewText(found) }
+            const botRow = reversed.find(isBotReplyItem)
+            if (botRow !== undefined) lastBotAt = botRow.time ?? 0
+          }
+        }
+        if (latest !== undefined && latestTurn !== undefined) break
+        if (!page.hasMore || events.length === 0) break
+        // A tool-only page with nothing hidden before it has no preview or turn to
+        // recover; paging further would only walk the whole session for a blank row.
+        if (latest === undefined && latestTurn === undefined && (state.exchangeTurns[sessionId]?.length ?? 0) === 0) break
+        beforeSeq = events[0]?.seq
+      }
+      const prev = tails.get(sessionId)
+      const mergedTurn = maxTurn(prev?.latestTurn, latestTurn)
+      const usePrev = prev !== null && prev !== undefined && (latest === undefined || prev.lastAt > latest.lastAt)
+      const base = usePrev ? { lastAt: prev.lastAt, preview: prev.preview } : (latest ?? { lastAt: 0, preview: '' })
+      const mergedBotAt = prev?.lastBotAt !== undefined && lastBotAt !== undefined
+        ? Math.max(prev.lastBotAt, lastBotAt)
+        : (prev?.lastBotAt ?? lastBotAt)
+      tails.set(sessionId, {
+        ...base,
+        ...(mergedBotAt !== undefined ? { lastBotAt: mergedBotAt } : {}),
+        ...(mergedTurn !== undefined ? { latestTurn: mergedTurn } : {}),
+      })
+      if (base.lastAt > 0 || base.preview !== '' || mergedTurn !== undefined) rt.notifyLive?.()
+    } catch {
+      if (tails.get(sessionId) === null) tails.delete(sessionId)
+    }
   }
-  rt.chatTail = sessionId => {
+  const isEmptyTail = value => value !== null && value !== undefined
+    && (value.lastAt ?? 0) === 0 && (value.preview ?? '') === ''
+    && value.lastBotAt === undefined && value.latestTurn === undefined
+  // The roster reads a row for every Bot on every state poll. A cached empty row stays
+  // cached there; only an explicit cold read below re-opens the session.
+  const chatTailForRow = sessionId => {
     if (!tails.has(sessionId)) { tails.set(sessionId, null); void fillTail(sessionId); return undefined }
     return tails.get(sessionId) ?? undefined
   }
+  rt.chatTail = sessionId => {
+    if (!tails.has(sessionId)) { tails.set(sessionId, null); void fillTail(sessionId); return undefined }
+    const value = tails.get(sessionId)
+    if (isEmptyTail(value)) { tails.set(sessionId, null); void fillTail(sessionId); return undefined }
+    return value ?? undefined
+  }
+  rt.chatTailForRow = chatTailForRow
   ctx.on('session/event', (session, event) => {
     if (!tails.has(session.id)) return
     try {

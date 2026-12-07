@@ -395,7 +395,7 @@ export function install(rt) {
 
   const botTailOf = (botId) => {
     const partId = rt.chatOf?.(botId) ?? botId
-    const tail = rt.chatTail?.(partId)
+    const tail = rt.chatTailForRow?.(partId) ?? rt.chatTail?.(partId)
     const liveTurn = rt.latestTurnOf?.(partId)
     const latestTurn = tail?.latestTurn !== undefined && liveTurn !== undefined
       ? Math.max(tail.latestTurn, liveTurn)
@@ -434,6 +434,7 @@ export function install(rt) {
         // `engine` is the Bot's local-agent route, present only on abots.
         ...(rt.localAgentBadge?.(bot.model ?? bot.appliedModel) !== undefined ? { engine: rt.localAgentBadge(bot.model ?? bot.appliedModel) } : {}),
         ...(summary ? { lastAt: summary.updatedAt ?? 0, preview: summary.preview } : {}),
+        ...botTailOf(bot.id),
       }
     }),
     // `sessionId` is the group's own Session's current part, `ownParts` its earlier

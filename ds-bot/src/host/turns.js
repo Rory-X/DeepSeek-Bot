@@ -1148,6 +1148,19 @@ export function install(rt) {
       seenAfter(lastSeen, entry.from, entry.time)
       seenAfter(lastSeen, entry.to, entry.time)
     }
+    // Legacy exchanges move to the pair ledger during load. Seed from the books too so a
+    // restart keeps the times the team file no longer holds.
+    const botIds = Object.keys(state.bots ?? {})
+    for (let i = 0; i < botIds.length; i += 1) {
+      for (let j = i + 1; j < botIds.length; j += 1) {
+        const book = `pair-${[botIds[i], botIds[j]].sort().join('-')}`
+        if (typeof rt.ledger?.hasBook !== 'function' || !rt.ledger.hasBook(book)) continue
+        for (const record of rt.ledger.records(book)) {
+          seenAfter(lastSeen, botIds[i], record?.time)
+          seenAfter(lastSeen, botIds[j], record?.time)
+        }
+      }
+    }
   }
   const lastActivityOf = id => lastSeen.get(id) ?? rt.botOf(id)?.createdAt ?? 0
   const roomActivityOf = id => roomSeen.get(id) ?? rt.roomOf(id)?.createdAt ?? 0
