@@ -37,6 +37,9 @@ function fixture(saved, shared) {
     kill(id, owner) { if (killError) throw new Error(killError); const job = processes.get(id); assert.equal(job.owner, owner); killed.push(id); job.status = 'stopping' },
     events: { subscribe(_filter, listener) { jobListeners.add(listener); return () => jobListeners.delete(listener) } },
   }
+  // The host now reads the registry through ctx.get('jobs'); fakeContext exposes
+  // injected services the same way.
+  ctx.get = name => name === 'jobs' ? ctx.jobs : undefined
   const processEvent = async (job, type = 'registered') => {
     processes.set(job.id, { ...job })
     for (const listener of jobListeners) listener({ type, job: { ...job } })
