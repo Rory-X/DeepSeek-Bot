@@ -56,7 +56,7 @@ const shellDef = (name = 'pwsh') => {
   }
 }
 
-const jobsService = (read) => ({ read })
+const jobsService = (read) => ({ read, events: { subscribe: () => () => {} } })
 
 const start = async ({ services = {}, def = shellDef() } = {}) => {
   const home = mkdtempSync(join(tmpdir(), 'ds-bot-steer-'))
