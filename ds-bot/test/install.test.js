@@ -53,8 +53,8 @@ test('approval context reads full group messages through the ledger interface', 
 // Listeners run in registration order; the team tools are not in this list
 // because they are registered per Bot session scope, not globally — every module's
 // team tools go through rt.teamTools, so none of them appears as a global `tool` call.
-test('the plugin injects the jobs service its board uses', () => {
-  assert.ok(inject.includes('jobs'))
+test('the plugin does not require the jobs service; its board reads it optionally', () => {
+  assert.equal(inject.includes('jobs'), false)
 })
 
 test('apply registers listeners and effects in a fixed order', (t) => {
