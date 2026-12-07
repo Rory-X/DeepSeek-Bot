@@ -7,11 +7,13 @@ import { currentPart, previewOf, relativeShort } from './text.js'
 import { orderedTeamEntries } from './sidebar-order.js'
 import { PlusIcon, SearchIcon, SidebarIcon, GaugeIcon, ClockIcon, GearIcon, PinMarkIcon, ConnectorIcon, PlugIcon, SwitchIcon, CloudDownloadIcon, SignInIcon, SignOutIcon, SlidersIcon } from './icons.js'
 import { lookOf, MAIN_LOOK } from './characters.js'
-import { botState, BotMark, BotAvatar, RoomAvatar } from './mark.js'
+import { botState, botPendingOf, lastTurnFailed, latestTurnOf, BotMark, BotAvatar, RoomAvatar } from './mark.js'
 import { AgentBadge } from './agent-badge.js'
 import { SidebarTaskPill, taskCountsOf } from './bot-tasks.js'
 import { reducedMotion } from './activity-row.js'
 import { workStateLine } from './member-status.js'
+import { InboxEntry, waitLineOf, waitsOf } from './inbox-summary.js'
+import { awayText, minutesLabel, statusFacts, useMinuteNow, waitText } from './bot-status.js'
 import { Shimmer, workPhrase } from './cells.js'
 import { SPRING_GLIDE, SPRING_POP, SPRING_SHAPE, stepMenuFocus, useLinger, useViewport, viewBottom } from './motion.js'
 import { hostText, t } from './i18n.js'
@@ -42,7 +44,8 @@ const PinMark = () => h('span', { className: 'bt-pin', 'aria-hidden': true }, h(
 const nameIfCut = (event) => {
   const row = event.currentTarget
   const name = row.querySelector('.bt-row-title')
-  if (name && name.scrollWidth > name.clientWidth) row.title = name.textContent
+  const status = row.getAttribute('data-status')
+  if (name && name.scrollWidth > name.clientWidth) row.title = status ? `${name.textContent}\n${status}` : name.textContent
   else row.removeAttribute('title')
 }
 
@@ -60,22 +63,6 @@ const useApproval = (useWork, useComputer, matchApproval, matchAsk) => {
   return tool || app
 }
 
-const hasPendingRequest = list => Array.isArray(list) && list.some(entry => entry?.status === 'pending')
-
-// Pending user-action cards stored on the roster for one Bot's DM:
-// skill / AGENTS.md learning proposals, secret / connector / mail approvals,
-// and ask_user / show_view cards.
-export function botPendingOf(roster, bot) {
-  const id = bot.id
-  const part = currentPart(bot)
-  const learning = (roster?.learning?.[id]?.length ?? 0) > 0
-  const cardApproval = hasPendingRequest(roster?.secretRequests?.[id])
-    || hasPendingRequest(roster?.connectorRequests?.[id])
-    || hasPendingRequest(roster?.mailRequests?.[id])
-  const question = roster?.questions?.[part] !== undefined || roster?.views?.[part] !== undefined
-  return { learning, cardApproval, question }
-}
-
 // Work running in group Sessions, as "botId|tool" keys so a row redraws only when it
 // changes: the groups one Bot works in, or the members at work in one group.
 // Picked as text, so a row redraws only when what it shows changes.
@@ -85,26 +72,25 @@ const useGroupWork = (useWork, pick) => {
   return useMemo(() => JSON.parse(raw), [raw])
 }
 const doingOf = ({ tool, said, note, target, switching, since }) => ({ tool, said, note, target, switching, since })
-const workLine = (lead, doing, more) => h(Shimmer, null, `${lead} · ${workPhrase(doing)}…${more > 0 ? ` +${more}` : ''}`)
 // The row already names the Bot; its own-chat preview is just what it is doing.
 const doingLine = doing => h(Shimmer, null, `${workPhrase(doing)}…`)
-// The Bots and groups a Bot waits for (handoffs.js), by the names they have now.
-const waitingFor = (roster, waits) => {
-  const names = [...(waits?.bots ?? []).map(id => roster.byId[id]?.name), ...(waits?.rooms ?? []).map(id => roster.roomsById[id]?.name)].filter(Boolean)
-  return names.length === 0 ? '' : t('Waiting for {names}', { names: names.join(t(' and ')) })
-}
-
-function BotRow({ bot, roster, actions, useSessions, useSessionStatus, useSessionRetainInfo, useActivity, useWork, useComputer, wide, marked, time, onDragStart }) {
+// The text span takes the ellipsis, so a long line never cuts the time after it.
+const previewLine = (className, content, time) => h('span', { className: `${className} bt-row-line` }, h('span', { className: 'bt-row-text' }, content), time ? h('span', { className: 'bt-row-time' }, time) : null)
+const withTime = (text, time) => (time ? `${text} · ${time}` : text)
+function BotRow({ bot, roster, actions, useSessions, useBotCompletions, useSessionStatus, useSessionRetainInfo, useActivity, useWork, useComputer, wide, marked, time, onDragStart }) {
   const id = bot.id
   const part = currentPart(bot)
   const livePreview = useSessions(list => previewOf(list, part, roster.exchangeTurns[part], roster.chatSummaries?.[part]))
   const preview = livePreview || roster.botTails?.[id]?.preview
+  const useReadCompletions = useBotCompletions ?? useFalse
+  const completionUnread = useReadCompletions(state => state?.[part] === true)
   const running = useSessionStatus(map => map.get(part)?.running === true)
   const active = useSessionRetainInfo(part, info => (info?.retainedBy?.mainView ?? 0) > 0)
-  const unread = useSessionStatus(map => map.get(part)?.completionUnread === true || map.get(part)?.pendingInteraction !== undefined) || (marked && !active)
+  const pendingInteraction = useSessionStatus(map => map.get(part)?.pendingInteraction !== undefined)
+  const unread = pendingInteraction || completionUnread || (marked && !active)
   useMarkedUnread(id, active, marked, actions)
   const main = isMainOf(roster, id)
-  const tile = isMainOf(roster, id)
+  const tile = roster.mainBotId === id || main
   const fgApproval = useApproval(
     useWork,
     useComputer,
@@ -114,13 +100,14 @@ function BotRow({ bot, roster, actions, useSessions, useSessionStatus, useSessio
   const useReadBgWork = useWork ?? useFalse
   const bgApproval = useReadBgWork(work => (work.approvals ?? []).some(entry => entry.roomId === undefined && entry.botId === id && entry.taskId !== undefined && entry.answerable !== false))
   const pending = botPendingOf(roster, bot)
-  const blockingApproval = fgApproval || pending.cardApproval
-  const nonBlockingApproval = bgApproval || pending.learning
+  const asks = waitsOf(roster, { botId: id })
+  const blockingApproval = Boolean(asks.blocking) || fgApproval || pending.cardApproval
+  const nonBlockingApproval = Boolean(asks.deferred) || bgApproval || pending.learning
   const approval = blockingApproval || nonBlockingApproval
-  const alert = approval || pending.question
+  const alert = asks.any || approval || pending.question
   const doing = useActivity(map => map[id])
   // Work in a group runs in a Session of its own, so the Bot's chat stays idle meanwhile.
-  const groups = useGroupWork(useWork, rooms => Object.entries(rooms).flatMap(([roomId, entries]) => entries.filter(entry => entry.botId === id).map(entry => ({ id: roomId, ...doingOf(entry) }))))
+  const groups = useGroupWork(useWork, rooms => Object.entries(rooms).flatMap(([roomId, entries]) => entries.filter(entry => entry.botId === id).map(entry => ({ id: roomId, roomId, ...doingOf(entry) }))))
   const away = !running && groups.length > 0
   // Group approvals live on the group's row and header island, not on the Bot's
   // own DM avatar (#1623). Blocking DM approvals/questions override 'working' so
@@ -129,16 +116,33 @@ function BotRow({ bot, roster, actions, useSessions, useSessionStatus, useSessio
   // and is stripped while the foreground turn runs.
   const blockingAlert = blockingApproval || pending.question
   const dmDoing = blockingAlert ? 'alert' : doing === 'alert' ? undefined : doing
-  const state = botState(running || away, dmDoing, alert)
-  const waitLine = blockingApproval ? t('Waiting for your approval') : pending.question ? t('Waiting for your answer') : null
-  const deferredWaitLine = nonBlockingApproval ? t('Waiting for your approval') : null
+  const latestTurn = useSessions(list => latestTurnOf(list, part))
+  const failed = lastTurnFailed(bot, latestTurn)
+  const finished = completionUnread && !active
+  const state = botState(running || away, dmDoing, alert, { failed, replied: finished })
+  const waitLine = waitLineOf(asks.blocking) ?? (blockingApproval ? t('Waiting for your approval') : pending.question ? t('Waiting for your answer') : null)
+  const deferredWaitLine = waitLineOf(asks.deferred) ?? (nonBlockingApproval ? t('Waiting for your approval') : null)
   // A Bot running in its own chat previews what it is doing, like a group's row.
-  const runningLine = running && doing && doing !== 'alert' ? doingLine(doing) : null
-  const awayLine = away ? workLine(roster.roomsById[groups[0].id]?.name ?? t('a group chat'), groups[0], groups.length - 1) : null
+  const runningLine = running && !asks.blocking ? doingLine(dmDoing ?? 'working') : null
+  const awayLine = away ? awayText(roster, groups[0], groups.length - 1) : ''
   const useReadWaits = useWork ?? useNullJson
   const waitsRaw = useReadWaits(work => JSON.stringify(work.waiting?.[id] ?? null))
   const waits = useMemo(() => JSON.parse(waitsRaw), [waitsRaw])
-  const waitsFor = state === 'waiting' ? waitingFor(roster, waits) : ''
+  // The hand-off waits show whenever the Bot is idle here and in its groups, whatever
+  // its avatar says: an approval or a reply can mark it while it still waits.
+  const waitFacts = statusFacts(bot, { rooms: groups, waiting: waits }, roster, { running }).filter(fact => fact.kind === 'wait')
+  const waitsFor = waitText(waitFacts.map(fact => fact.name))
+  const waitsAt = Math.min(...waitFacts.map(fact => fact.at ?? Infinity))
+  const now = useMinuteNow()
+  const askTime = minutesLabel((asks.blocking ?? asks.deferred)?.at, now)
+  const awayTime = away ? minutesLabel(groups[0].since, now) : ''
+  const waitsTime = minutesLabel(waitsAt, now)
+  const statusLines = [
+    waitLine || deferredWaitLine ? withTime(waitLine || deferredWaitLine, askTime) : '',
+    runningLine ? `${workPhrase(dmDoing ?? 'working')}…` : '',
+    awayLine ? withTime(awayLine, awayTime) : '',
+    waitsFor ? withTime(waitsFor, waitsTime) : '',
+  ].filter(Boolean)
   // A right click and a phone hold open the same menu, at the mouse or the finger.
   const menu = useRowMenu(point => actions.openMenu({ kind: 'bot', id, x: point.x, y: point.y }))
   if (bot.hidden && !active && !main) return null
@@ -149,9 +153,10 @@ function BotRow({ bot, roster, actions, useSessions, useSessionStatus, useSessio
   if (tile && wide) {
     return h('div', { className: 'bt-tile-wrap' }, h('button', {
       type: 'button', className: 'bt-tile', 'aria-label': label, 'aria-current': active ? 'page' : undefined,
-      'data-bot-id': id, title: waitLine || deferredWaitLine || preview || bot.name, onClick: () => actions.openSession(id), ...menu,
+      'data-bot-id': id, title: [bot.name, ...(statusLines.length > 0 ? statusLines : [preview])].filter(Boolean).join('\n'), onClick: () => actions.openSession(id), ...menu,
     },
     h(BotAvatar, { bot, size: 60, state, main: true }),
+    alert && !active && state !== 'alert' ? h('span', { className: 'bt-dot bt-dot-wait', 'aria-hidden': true }) : null,
     h('span', { className: 'bt-tile-name' }, bot.name),
     bot.role ? h('span', { className: 'bt-chip' }, bot.role) : null,
     h(SidebarTaskPill, { active: taskCounts.active, waitingApproval: taskCounts.waitingApproval, onClick: openTasks }),
@@ -159,7 +164,8 @@ function BotRow({ bot, roster, actions, useSessions, useSessionStatus, useSessio
   }
   return h('button', {
     type: 'button', className: 'bt-row', 'aria-label': label, 'aria-current': active ? 'page' : undefined,
-    'data-bot-id': id, title: wide ? undefined : bot.name,
+    'data-bot-id': id, title: wide ? undefined : [bot.name, ...statusLines].join('\n'),
+    'data-status': wide && statusLines.length > 0 ? statusLines.join('\n') : undefined,
     draggable: wide && !tile && onDragStart ? true : undefined,
     onDragStart: wide && !tile && onDragStart ? event => onDragStart(event, id) : undefined,
     onMouseEnter: wide ? nameIfCut : undefined, onClick: () => actions.openSession(id), ...menu,
@@ -168,11 +174,11 @@ function BotRow({ bot, roster, actions, useSessions, useSessionStatus, useSessio
   pinned && !wide ? h(PinMark) : null,
   wide ? h('span', { className: 'bt-row-body' },
     h('span', { className: 'bt-row-name' }, h('span', { className: 'bt-row-title' }, bot.name), bot.engine ? h(AgentBadge, { engine: bot.engine }) : bot.role ? h('span', { className: 'bt-row-role' }, bot.role) : null, pinned ? h(PinMark) : null, h(SidebarTaskPill, { active: taskCounts.active, waitingApproval: taskCounts.waitingApproval, onClick: openTasks }), time ? h('span', { className: 'bt-row-time' }, time) : null),
-    waitLine ? h('span', { className: 'bt-row-preview bt-row-preview-wait' }, waitLine)
+    waitLine ? previewLine('bt-row-preview bt-row-preview-wait', waitLine, askTime)
       : runningLine ? h('span', { className: 'bt-row-preview' }, runningLine)
-        : awayLine ? h('span', { className: 'bt-row-preview' }, awayLine)
-          : deferredWaitLine ? h('span', { className: 'bt-row-preview bt-row-preview-wait' }, deferredWaitLine)
-            : waitsFor ? h('span', { className: 'bt-row-preview' }, waitsFor)
+        : awayLine ? previewLine('bt-row-preview', h(Shimmer, null, awayLine), awayTime)
+          : deferredWaitLine ? previewLine('bt-row-preview bt-row-preview-wait', deferredWaitLine, askTime)
+            : waitsFor ? previewLine('bt-row-preview', waitsFor, waitsTime)
               : preview ? h('span', { className: 'bt-row-preview' }, preview) : null) : null,
   wide && alert && !active ? h('span', { className: 'bt-unread bt-unread-wait', 'aria-hidden': true })
     : wide && unread && !active ? h('span', { className: 'bt-unread', 'aria-hidden': true })
@@ -189,7 +195,10 @@ function RoomRow({ room, roster, actions, useSessions, useSessionStatus, useSess
   const active = useSessionRetainInfo(sessionId, info => (info?.retainedBy?.mainView ?? 0) > 0)
   const unread = useSessionStatus(map => map.get(sessionId)?.completionUnread === true) || (marked && !active)
   useMarkedUnread(id, active, marked, actions)
-  const approval = useApproval(useWork, useComputer, entry => entry.roomId === id && entry.answerable !== false, ask => ask.roomId === id)
+  const roomAsks = waitsOf(roster, { roomId: id })
+  const roomApproval = useApproval(useWork, useComputer, entry => entry.roomId === id && entry.answerable !== false, ask => ask.roomId === id)
+  const approval = roomAsks.any || roomApproval
+  const waitLine = waitLineOf(roomAsks.blocking ?? roomAsks.deferred) ?? t('Waiting for your approval')
   const members = useGroupWork(useWork, rooms => (rooms[id] ?? []).filter(entry => entry.botId !== undefined).map(entry => ({ id: entry.botId, ...doingOf(entry) })))
   const first = roster.byId[members[0]?.id]
   // The reader is in this group, so the line names no place: the member, the work and its clock.
@@ -198,7 +207,7 @@ function RoomRow({ room, roster, actions, useSessions, useSessionStatus, useSess
   const pinned = room.pinned === true
   const taskCounts = taskCountsOf({ room, roster })
   const openTasks = () => { actions.openSession(id); actions.openTaskDeck?.(id) }
-  const label = [room.name, pinned ? t('Pinned') : '', members.length > 0 ? t('Working') : '', taskCounts.active > 0 ? t('{count} background tasks running', { count: taskCounts.active }) : '', approval ? t('Waiting for your approval') : ''].filter(Boolean).join(', ')
+  const label = [room.name, pinned ? t('Pinned') : '', members.length > 0 ? t('Working') : '', taskCounts.active > 0 ? t('{count} background tasks running', { count: taskCounts.active }) : '', approval ? waitLine : ''].filter(Boolean).join(', ')
   return h('button', {
     type: 'button', className: 'bt-row', 'aria-label': label, 'aria-current': active ? 'page' : undefined,
     'data-room-id': id, title: wide ? undefined : room.name,
@@ -211,7 +220,7 @@ function RoomRow({ room, roster, actions, useSessions, useSessionStatus, useSess
   pinned && !wide ? h(PinMark) : null,
   wide ? h('span', { className: 'bt-row-body' },
     h('span', { className: 'bt-row-name' }, h('span', { className: 'bt-row-title' }, room.name), pinned ? h(PinMark) : null, h(SidebarTaskPill, { active: taskCounts.active, waitingApproval: taskCounts.waitingApproval, onClick: openTasks }), time ? h('span', { className: 'bt-row-time' }, time) : null),
-    approval ? h('span', { className: 'bt-row-preview bt-row-preview-wait' }, t('Waiting for your approval'))
+    approval ? h('span', { className: 'bt-row-preview bt-row-preview-wait' }, waitLine)
       : workingLine ? h('span', { className: 'bt-row-preview' }, workingLine)
         : preview ? h('span', { className: 'bt-row-preview' }, preview) : null) : null,
   wide && approval && !active ? h('span', { className: 'bt-unread bt-unread-wait', 'aria-hidden': true })
@@ -398,6 +407,7 @@ export function TeamSidebar(props) {
   const listRef = useRef(null)
   const roster = useRoster(value => value)
   const markedUnread = useUi(value => value.unread)
+  const inboxOpen = useUi(value => value.inbox === true)
   const leftDrawer = useUi(value => value.leftDrawer === true)
   const details = useUi(value => value.details ?? null)
   const view = useUi(value => value.view ?? 'details')
@@ -432,7 +442,8 @@ export function TeamSidebar(props) {
     const stamps = JSON.parse(updated)
     return orderedTeamEntries(roster, id => stamps[id])
   }, [roster, updated])
-  const mains = useMemo(() => (roster.mainBotIds ?? []).map(id => roster.byId[id]).filter(Boolean), [roster])
+  const mainIds = roster.mainBotIds?.length ? roster.mainBotIds : roster.mainBotId ? [roster.mainBotId] : []
+  const mains = useMemo(() => mainIds.map(id => roster.byId[id]).filter(Boolean), [roster, mainIds.join(',')])
   // The rail shows one Main Bot above the list; a team with several shows the first.
   const main = mains[0] ?? roster.byId?.[roster.mainBotId]
   // On a phone the list is a page of its own: the sidebar hands over to it instead of
@@ -658,8 +669,13 @@ export function TeamSidebar(props) {
     openAgent: id => navigate(actions.openAgent, id),
     openAgentSession: id => navigate(actions.openAgentSession, id),
     newAgentSession: id => navigate(actions.newAgentSession, id),
+    openInbox: () => {
+      const result = actions.openInbox?.()
+      if (leftDrawer) actions.setLeftDrawer?.(false)
+      return result
+    },
   }
-  const rowProps = { roster, actions: rowActions, useSessions, useUi, useSessionStatus: props.useSessionStatus, useSessionRetainInfo: props.useSessionRetainInfo, useActivity: props.useActivity, useWork: props.useWork, useComputer: props.useComputer, wide: wideContent }
+  const rowProps = { roster, actions: rowActions, useSessions, useUi, useBotCompletions: props.useBotCompletions ?? useFalse, useSessionStatus: props.useSessionStatus, useSessionRetainInfo: props.useSessionRetainInfo, useActivity: props.useActivity, useWork: props.useWork, useComputer: props.useComputer, wide: wideContent }
   // Typing while the sidebar has focus starts a search.
   const typeToSearch = (event) => {
     if (event.defaultPrevented || event.key.length !== 1 || event.key === ' ' || event.metaKey || event.ctrlKey || event.altKey || event.nativeEvent.isComposing) return
@@ -706,6 +722,7 @@ export function TeamSidebar(props) {
         h(BoardEntry, { actions, pending: roster.boardPending ?? 0 }),
         h(UpdateButton, { useUpdate: props.useUpdate, actions }),
         h('button', { type: 'button', className: 'bt-round', 'aria-label': t('Search'), title: t('Search'), onClick: () => actions.openPalette() }, h(SearchIcon)),
+        h(InboxEntry, { roster, open: inboxOpen, actions: rowActions }),
         h('button', { type: 'button', className: 'bt-round', 'aria-label': t('New…'), title: t('New…'), onClick: () => actions.openNewChat('new') }, h(PlusIcon)),
         h('button', { type: 'button', className: 'bt-round bt-side-collapse', 'aria-label': t('Collapse sidebar'), title: t('Collapse sidebar'), onClick: onToggle }, h(SidebarIcon)))
     : h('div', { className: 'bt-rail-top' },
@@ -719,6 +736,7 @@ export function TeamSidebar(props) {
   const foot = wideContent
     ? h('div', { className: 'bt-leftcol-foot' }, h(AccountLauncher, { seat: false, actions }), h(PluginsButton, { actions }))
     : h('div', { className: 'bt-leftcol-foot bt-leftcol-foot-rail' },
+        h(InboxEntry, { roster, open: inboxOpen, rail: true, actions: rowActions }),
         h('button', { type: 'button', className: 'bt-round', 'aria-label': t('New…'), title: t('New…'), onClick: () => actions.openNewChat('new') }, h(PlusIcon)),
         h(AccountLauncher, { seat: false, actions }),
         h(PluginsButton, { actions }))

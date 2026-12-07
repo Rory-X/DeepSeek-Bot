@@ -2,6 +2,8 @@ import { createElement as h, useEffect, useId, useMemo, useRef, useState } from 
 import { ChevronRightIcon, DotsIcon, CloseIcon, PinMarkIcon, FolderIcon } from './icons.js'
 import { useEscape } from './overlay-hooks.js'
 import { hostText, t } from './i18n.js'
+import { waitLineOf, waitsOf } from './inbox-summary.js'
+import { isMainOf } from './sources.js'
 import { BotMark, RoomAvatar } from './mark.js'
 import { inkFill } from './inks.js'
 import { currentPart } from './text.js'
@@ -28,17 +30,34 @@ export function folderStatus({ statuses, hasQuestion, hasApproval, hasRoomWork, 
 
 const useNoUi = () => false
 
+const pileFaces = (bots, roster, parsedStatuses) => {
+  const running = new Map(parsedStatuses.map(([id, run]) => [id, run === 1 || run === true]))
+  const face = (bot, rank, line) => ({ bot, rank, title: [bot.name, line].filter(Boolean).join(' · ') })
+  return bots.map((bot) => {
+    const w = waitsOf(roster, { botId: bot.id })
+    if (w.blocking) return face(bot, 0, waitLineOf(w.blocking))
+    if (w.any) return face(bot, 1, waitLineOf(w.deferred))
+    if (running.get(currentPart(bot))) return face(bot, 2, t('Working'))
+    return face(bot, 3)
+  }).sort((a, b) => a.rank - b.rank).slice(0, 3)
+}
+
 export function BotFolderSection({ folder, roster, actions, useUi = useNoUi, renderRow, rowProps = {}, markedUnread = {} }) {
   const key = `ds-bot:folder:${roster.workspaceId ?? roster.mainBotId}:${folder.id}`
-  const [closed, setClosed] = useState(folder.collapsed === true)
+  const [closedState, setClosed] = useState(folder.collapsed === true)
   const panelId = useId()
   const menuOpen = useUi(value => value.menu?.kind === 'bot-folder' && value.menu.id === folder.id)
-  const bots = useMemo(() => folder.botIds.map(id => roster.byId?.[id] ?? roster.bots?.find(bot => bot.id === id)).filter(bot => bot && !bot.hidden), [folder.botIds, roster])
-  const ids = bots.map(currentPart)
+  const sectionFolds = useUi(value => value.sectionFolds)
+  const closed = sectionFolds?.[folder.id] ?? closedState
+  const allBots = useMemo(() => folder.botIds.map(id => roster.byId?.[id] ?? roster.bots?.find(bot => bot.id === id)).filter(Boolean), [folder.botIds, roster])
+  const ids = allBots.map(currentPart)
   const activeSession = rowProps.useSessions ? rowProps.useSessions(list => ids.find(id => (list.byId[id]?.retainedBy?.mainView ?? 0) > 0) ?? '') : ''
-  const statusBits = rowProps.useSessionStatus ? rowProps.useSessionStatus(map => JSON.stringify(ids.map(id => [id,
-    map.get(id)?.running === true,
-    map.get(id)?.completionUnread === true || map.get(id)?.pendingInteraction !== undefined,
+  const bots = allBots.filter(bot => !bot.hidden || currentPart(bot) === activeSession || isMainOf(roster, bot.id))
+  const useReadCompletions = rowProps.useBotCompletions ?? (() => false)
+  const completionBits = useReadCompletions(value => JSON.stringify(bots.map(bot => value?.[currentPart(bot)] === true)))
+  const statusBits = rowProps.useSessionStatus ? rowProps.useSessionStatus(map => JSON.stringify(bots.map(bot => [currentPart(bot),
+    map.get(currentPart(bot))?.running === true,
+    map.get(currentPart(bot))?.pendingInteraction !== undefined,
   ]))) : '[]'
   const workBits = rowProps.useWork ? rowProps.useWork(work => {
     const botIds = new Set(bots.map(bot => bot.id))
@@ -60,7 +79,10 @@ export function BotFolderSection({ folder, roster, actions, useUi = useNoUi, ren
       || (roster.mailRequests?.[bot.id] ?? []).some(entry => entry.status === 'pending')
       || (roster.learning?.[bot.id] ?? []).length > 0
   })
-  const status = folderStatus({ statuses: JSON.parse(statusBits), hasApproval: hasWorkApproval || hasComputerAsk, hasRoomWork, activeSession,
+  const hasInboxAlert = bots.some(bot => waitsOf(roster, { botId: bot.id }).any)
+  const parsedStatuses = JSON.parse(statusBits)
+  const completed = JSON.parse(completionBits)
+  const status = folderStatus({ statuses: parsedStatuses.map((entry, index) => [entry[0], entry[1], entry[2] || completed[index] === true]), hasApproval: hasWorkApproval || hasComputerAsk || hasInboxAlert, hasRoomWork, activeSession,
     hasQuestion: hasPendingCard,
     markedUnread: bots.some(bot => markedUnread[bot.id] && currentPart(bot) !== activeSession) })
   const statusLabel = status === 'alert' ? t('Waiting for you') : status === 'working' ? t('Working') : status === 'unread' ? t('Unread') : ''
@@ -73,6 +95,10 @@ export function BotFolderSection({ folder, roster, actions, useUi = useNoUi, ren
   }, [key])
   const toggle = () => {
     const next = !closed
+    if (typeof actions.saveSection === 'function') {
+      void Promise.resolve(actions.saveSection({ id: folder.id, collapsed: next })).catch(error => actions.reportError?.(error, 'section'))
+      return
+    }
     setClosed(next)
     try { localStorage.setItem(key, next ? 'closed' : 'open') } catch {}
   }
@@ -81,26 +107,30 @@ export function BotFolderSection({ folder, roster, actions, useUi = useNoUi, ren
     const rect = event.currentTarget.getBoundingClientRect()
     actions.openMenu({ kind: 'bot-folder', id: folder.id, x: rect.right, y: rect.bottom, align: 'end' })
   }
-  const statusMark = status ? h('span', { className: 'bt-bot-folder-status', 'data-kind': status, role: 'img', title: statusLabel, 'aria-label': statusLabel }, status === 'alert' ? '?' : null) : null
+  const statusMark = status ? h('span', { className: 'bt-bot-folder-status bt-sec-status', 'data-kind': status, role: 'img', title: statusLabel, 'aria-label': statusLabel }, status === 'alert' ? '?' : null) : null
   const marker = folder.color ? h('span', { className: 'bt-bot-folder-color', style: { background: inkFill(folder.color) }, 'aria-hidden': true }) : null
+  const faces = closed ? pileFaces(bots, roster, parsedStatuses) : []
   const rail = rowProps.wide === false
-  return h('section', { className: `bt-bot-folder${rail ? ' bt-bot-folder-rail' : ''}`, 'data-bot-folder-id': folder.id, 'data-collapsed': closed },
+  return h('section', { className: `bt-bot-folder bt-sec${rail ? ' bt-bot-folder-rail bt-rail-sec' : ''}`, 'data-bot-folder-id': folder.id, 'data-sec-id': folder.id, 'data-collapsed': closed },
     rail ? h('div', { className: 'bt-bot-folder-rail-head' },
-      h('button', { type: 'button', className: 'bt-bot-folder-rail-toggle', 'aria-label': statusLabel ? `${folder.name}: ${statusLabel}` : folder.name, title: folder.name, 'aria-expanded': !closed, 'aria-controls': panelId, onClick: toggle, onContextMenu: openMenu },
+      h('button', { type: 'button', className: 'bt-bot-folder-rail-toggle bt-rail-folder', 'aria-label': statusLabel ? `${folder.name}: ${statusLabel}` : folder.name, title: folder.name, 'aria-expanded': !closed, 'aria-controls': panelId, onClick: toggle, onContextMenu: openMenu },
         marker,
         bots.length > 1 ? h(RoomAvatar, { room: { id: folder.id, name: folder.name, members: bots.map(bot => bot.id) }, roster, size: 38 })
           : bots.length === 1 ? h(BotMark, { bot: bots[0], size: 36 }) : h(FolderIcon),
         statusMark),
       h('button', { type: 'button', className: 'bt-bot-folder-edit', 'aria-label': t('Folder {name} actions', { name: folder.name }), onClick: openMenu }, h(DotsIcon))) :
     h('div', { className: 'bt-bot-folder-head' },
-      h('button', { type: 'button', className: 'bt-bot-folder-toggle', 'aria-expanded': !closed, 'aria-controls': panelId, onClick: toggle, onContextMenu: openMenu, title: folder.name },
+      h('button', { type: 'button', className: 'bt-bot-folder-toggle bt-sec-head', 'aria-expanded': !closed, 'aria-controls': panelId, onClick: toggle, onContextMenu: openMenu, title: folder.name },
         marker,
-        h('span', { className: 'bt-bot-folder-name' }, folder.name),
+        h('span', { className: 'bt-bot-folder-name bt-sec-title' }, folder.name),
         folder.pinned ? h('span', { className: 'bt-bot-folder-pin', 'aria-hidden': true, title: t('Pinned') }, h(PinMarkIcon)) : null,
-        closed ? h('span', { className: 'bt-bot-folder-preview' },
+        closed ? h('span', { className: 'bt-bot-folder-preview bt-sec-pile', 'aria-hidden': true },
           bots.length ? h('span', { className: 'bt-bot-folder-pile', 'aria-hidden': true },
-            bots.slice(0, 3).map(bot => h('span', { key: bot.id, className: 'bt-bot-folder-pile-item' }, h(BotMark, { bot, size: 18 }))),
-            bots.length > 3 ? h('span', { className: 'bt-bot-folder-more' }, `+${bots.length - 3}`) : null) : null,
+            faces.map(({ bot, title }) => h('span', { key: bot.id, className: 'bt-bot-folder-pile-item bt-sec-pile-item', title }, h(BotMark, { bot, size: 18 }))),
+            bots.length > 3 ? [
+              h('span', { key: 'more', className: 'bt-bot-folder-more' }, `+${bots.length - 3}`),
+              h('span', { key: 'sec-more', className: 'bt-sec-pile-more', 'aria-hidden': true, style: { display: 'none' } }, `+${bots.length - 3}`),
+            ] : null) : null,
           statusMark) : null,
         h('span', { className: 'bt-bot-folder-chevron', 'data-open': !closed || undefined }, h(ChevronRightIcon))),
       h('button', { type: 'button', className: 'bt-bot-folder-edit', 'aria-label': t('Folder {name} actions', { name: folder.name }), title: t('Folder {name} actions', { name: folder.name }), 'aria-haspopup': 'menu', 'aria-expanded': menuOpen, onClick: openMenu }, h(DotsIcon))),
