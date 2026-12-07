@@ -25,12 +25,15 @@ import { useRowMenu } from './hold.js'
 import { BoardEntry } from './project-board.js'
 import { BotFolderSection, BOT_FOLDERS_CSS } from './bot-folders.js'
 import { splitBotFolders } from './bot-folder-order.js'
+import { memo } from './memo.js'
 import { useEscape } from './overlay-hooks.js'
 
 // -------------------------------------------------------------------------
 // Sidebar
 
 // Manual "Mark as Unread" lasts until the conversation is opened again.
+// The shell's own collapse can lag a frame; retry it only a few times (#2050).
+export const MAX_COLLAPSE_RETRIES = 3
 function useMarkedUnread(id, active, marked, actions) {
   useEffect(() => {
     if (active && marked) actions.clearUnread(id)
@@ -77,7 +80,16 @@ const doingLine = doing => h(Shimmer, null, `${workPhrase(doing)}…`)
 // The text span takes the ellipsis, so a long line never cuts the time after it.
 const previewLine = (className, content, time) => h('span', { className: `${className} bt-row-line` }, h('span', { className: 'bt-row-text' }, content), time ? h('span', { className: 'bt-row-time' }, time) : null)
 const withTime = (text, time) => (time ? `${text} · ${time}` : text)
-function BotRow({ bot, roster, actions, useSessions, useBotCompletions, useSessionStatus, useSessionRetainInfo, useActivity, useWork, useComputer, wide, marked, time, onDragStart }) {
+const sameBotRow = (a, b) => a.bot === b.bot
+  && a.wide === b.wide
+  && a.marked === b.marked
+  && a.time === b.time
+  && a.actions === b.actions
+  && a.roster.byId === b.roster.byId
+  && a.roster.roomsById === b.roster.roomsById
+  && (a.roster.mainBotIds ?? []).join(',') === (b.roster.mainBotIds ?? []).join(',')
+
+const BotRow = memo(function BotRow({ bot, roster, actions, useSessions, useBotCompletions, useSessionStatus, useSessionRetainInfo, useActivity, useWork, useComputer, wide, marked, time, onDragStart }) {
   const id = bot.id
   const part = currentPart(bot)
   const livePreview = useSessions(list => previewOf(list, part, roster.exchangeTurns[part], roster.chatSummaries?.[part]))
@@ -183,7 +195,7 @@ function BotRow({ bot, roster, actions, useSessions, useBotCompletions, useSessi
   wide && alert && !active ? h('span', { className: 'bt-unread bt-unread-wait', 'aria-hidden': true })
     : wide && unread && !active ? h('span', { className: 'bt-unread', 'aria-hidden': true })
       : !wide && !active && (alert || unread) ? h('span', { className: `bt-dot${alert ? ' bt-dot-wait' : ''}`, 'aria-hidden': true }) : null)
-}
+}, sameBotRow, 'BotRow')
 
 function RoomRow({ room, roster, actions, useSessions, useSessionStatus, useSessionRetainInfo, useWork, useComputer, wide, marked, time, onDragStart }) {
   const id = room.id
@@ -602,6 +614,8 @@ export function TeamSidebar(props) {
   // shell's auto-collapse line, which re-applies the shell's own rule.
   const dsh = useRef(null)
   const requested = useRef(false)
+  const collapseRetries = useRef(0)
+  const retryScope = useRef({ wide, collapsed: frameSnap.collapsed })
   // The request mark always lapses on its own: a re-render before the shell's
   // flip must not leave it set, or the user's next switch would read as ours.
   // A lapse checks the shell again, since our flip and another one landing in
@@ -626,7 +640,12 @@ export function TeamSidebar(props) {
   useEffect(() => () => quiet(false), [])
   useLayoutEffect(() => {
     if (typeof document === 'undefined' || typeof actions.toggleSidebar !== 'function') return undefined
-    const collapsed = dshCollapsed() ?? !wide
+    const scope = retryScope.current
+    if (scope.wide !== wide || scope.collapsed !== frameSnap.collapsed) {
+      retryScope.current = { wide, collapsed: frameSnap.collapsed }
+      collapseRetries.current = 0
+    }
+    const collapsed = dshCollapsed() ?? (props.useFrame ? frameSnap.collapsed : !wide)
     const prev = dsh.current
     const viewport = window.innerWidth
     dsh.current = { collapsed, viewport }
@@ -636,8 +655,15 @@ export function TeamSidebar(props) {
         toggleRef.current()
       }
     }
-    if (collapsed) { clearTimeout(requestLapse.current); requested.current = false; quiet(false); return undefined }
-    if (requested.current) return undefined
+    if (collapsed) {
+      clearTimeout(requestLapse.current)
+      requested.current = false
+      collapseRetries.current = 0
+      quiet(false)
+      return undefined
+    }
+    if (requested.current || collapseRetries.current >= MAX_COLLAPSE_RETRIES) return undefined
+    collapseRetries.current += 1
     requested.current = true
     quiet(true)
     actions.toggleSidebar()

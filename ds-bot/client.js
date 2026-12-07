@@ -62934,6 +62934,7 @@ function splitBotFolders(order, folders = []) {
 // src/client/sidebar.js
 var import_react65 = require("react");
 var import_react_dom12 = require("react-dom");
+var MAX_COLLAPSE_RETRIES = 3;
 function useMarkedUnread(id, active, marked2, actions) {
   (0, import_react65.useEffect)(() => {
     if (active && marked2) actions.clearUnread(id);
@@ -62967,7 +62968,8 @@ var doingOf = ({ tool, said, note, target, switching, since }) => ({ tool, said,
 var doingLine = (doing) => (0, import_react65.createElement)(Shimmer, null, `${workPhrase(doing)}…`);
 var previewLine = (className, content, time) => (0, import_react65.createElement)("span", { className: `${className} bt-row-line` }, (0, import_react65.createElement)("span", { className: "bt-row-text" }, content), time ? (0, import_react65.createElement)("span", { className: "bt-row-time" }, time) : null);
 var withTime = (text, time) => time ? `${text} · ${time}` : text;
-function BotRow({ bot, roster, actions, useSessions, useBotCompletions, useSessionStatus, useSessionRetainInfo, useActivity, useWork, useComputer, wide, marked: marked2, time, onDragStart }) {
+var sameBotRow = (a, b2) => a.bot === b2.bot && a.wide === b2.wide && a.marked === b2.marked && a.time === b2.time && a.actions === b2.actions && a.roster.byId === b2.roster.byId && a.roster.roomsById === b2.roster.roomsById && (a.roster.mainBotIds ?? []).join(",") === (b2.roster.mainBotIds ?? []).join(",");
+var BotRow = memo(function BotRow2({ bot, roster, actions, useSessions, useBotCompletions, useSessionStatus, useSessionRetainInfo, useActivity, useWork, useComputer, wide, marked: marked2, time, onDragStart }) {
   const id = bot.id;
   const part = currentPart(bot);
   const livePreview = useSessions((list) => previewOf(list, part, roster.exchangeTurns[part], roster.chatSummaries?.[part]));
@@ -63080,7 +63082,7 @@ function BotRow({ bot, roster, actions, useSessions, useBotCompletions, useSessi
     ) : null,
     wide && alert && !active ? (0, import_react65.createElement)("span", { className: "bt-unread bt-unread-wait", "aria-hidden": true }) : wide && unread && !active ? (0, import_react65.createElement)("span", { className: "bt-unread", "aria-hidden": true }) : !wide && !active && (alert || unread) ? (0, import_react65.createElement)("span", { className: `bt-dot${alert ? " bt-dot-wait" : ""}`, "aria-hidden": true }) : null
   );
-}
+}, sameBotRow, "BotRow");
 function RoomRow({ room: room2, roster, actions, useSessions, useSessionStatus, useSessionRetainInfo, useWork, useComputer, wide, marked: marked2, time, onDragStart }) {
   const id = room2.id;
   const menu = useRowMenu((point) => actions.openMenu({ kind: "room", id, x: point.x, y: point.y }));
@@ -63511,6 +63513,8 @@ function TeamSidebar(props) {
   };
   const dsh = (0, import_react65.useRef)(null);
   const requested = (0, import_react65.useRef)(false);
+  const collapseRetries = (0, import_react65.useRef)(0);
+  const retryScope = (0, import_react65.useRef)({ wide, collapsed: frameSnap.collapsed });
   const requestLapse = (0, import_react65.useRef)(0);
   const [lapsed, setLapsed] = (0, import_react65.useState)(0);
   (0, import_react65.useEffect)(() => () => clearTimeout(requestLapse.current), []);
@@ -63529,7 +63533,12 @@ function TeamSidebar(props) {
   (0, import_react65.useEffect)(() => () => quiet(false), []);
   (0, import_react65.useLayoutEffect)(() => {
     if (typeof document === "undefined" || typeof actions.toggleSidebar !== "function") return void 0;
-    const collapsed = dshCollapsed2() ?? !wide;
+    const scope = retryScope.current;
+    if (scope.wide !== wide || scope.collapsed !== frameSnap.collapsed) {
+      retryScope.current = { wide, collapsed: frameSnap.collapsed };
+      collapseRetries.current = 0;
+    }
+    const collapsed = dshCollapsed2() ?? (props.useFrame ? frameSnap.collapsed : !wide);
     const prev = dsh.current;
     const viewport = window.innerWidth;
     dsh.current = { collapsed, viewport };
@@ -63542,10 +63551,12 @@ function TeamSidebar(props) {
     if (collapsed) {
       clearTimeout(requestLapse.current);
       requested.current = false;
+      collapseRetries.current = 0;
       quiet(false);
       return void 0;
     }
-    if (requested.current) return void 0;
+    if (requested.current || collapseRetries.current >= MAX_COLLAPSE_RETRIES) return void 0;
+    collapseRetries.current += 1;
     requested.current = true;
     quiet(true);
     actions.toggleSidebar();
@@ -71856,7 +71867,7 @@ function DetailView({ conn, status, roster, actions, onBack }) {
     )
   );
 }
-function BotRow2({ conn, status, roster, onOpen }) {
+function BotRow3({ conn, status, roster, onOpen }) {
   const shown = platformOf(conn.platform);
   const state = stateOf(conn, status);
   const bot = roster.bots.find((entry) => entry.id === conn.botId);
@@ -71919,7 +71930,7 @@ function ImPage({ roster, actions }) {
       "section",
       { className: "bt-set-section" },
       (0, import_react79.createElement)("h3", null, t("Your IM bots")),
-      (0, import_react79.createElement)("div", { className: "bt-set-card" }, list.map((conn) => (0, import_react79.createElement)(BotRow2, { key: conn.id, conn, status: statuses[conn.id], roster, onOpen: () => setView({ conn: conn.id }) })))
+      (0, import_react79.createElement)("div", { className: "bt-set-card" }, list.map((conn) => (0, import_react79.createElement)(BotRow3, { key: conn.id, conn, status: statuses[conn.id], roster, onOpen: () => setView({ conn: conn.id }) })))
     ) : null,
     (0, import_react79.createElement)(
       "section",
