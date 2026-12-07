@@ -94230,6 +94230,7 @@ function apply(ctx) {
       delete document.body.dataset.btStandalone;
     };
   }, "ds-bot: installed app");
+  const pictureOwner = {};
   const installTheme = () => {
     const style = installStyles("", "theme");
     let key = "";
@@ -94285,6 +94286,8 @@ function apply(ctx) {
       offRoster();
       offRegistry();
       offStandalone();
+      setPinnedPicture(pictureOwner, void 0);
+      disposePictureCache();
       offTheme();
       observer3?.disconnect();
       skin.clear();
@@ -94329,23 +94332,33 @@ function apply(ctx) {
       openReview = void 0;
     }, "ds-bot: change review opener");
   });
+  let changesReviewTimer = 0;
+  const cancelChangesReview = () => {
+    if (changesReviewTimer !== 0) clearInterval(changesReviewTimer);
+    changesReviewTimer = 0;
+  };
+  ctx.effect(() => cancelChangesReview, "ds-bot: changes review");
   const openChangesReview = (changes, tries = 60) => {
+    cancelChangesReview();
     actions.openSession(changes.sessionId);
     let left = tries;
     const timer3 = setInterval(() => {
       if (mainView() === changes.sessionId) {
         try {
           openReview(changes);
+          if (changesReviewTimer === timer3) changesReviewTimer = 0;
           clearInterval(timer3);
           return;
         } catch {
         }
       }
       if ((left -= 1) <= 0) {
+        if (changesReviewTimer === timer3) changesReviewTimer = 0;
         clearInterval(timer3);
         actions.notice(t("This window cannot open the change review"));
       }
     }, 100);
+    changesReviewTimer = timer3;
   };
   const after = (promise) => promise.then(async (value) => {
     await pull().catch(() => {
@@ -94404,6 +94417,8 @@ function apply(ctx) {
     return field !== null && field.closest('[class*="_centerCol"]') !== null ? field : null;
   };
   let returning = false;
+  const nav = { bumpNavSeq: () => 0 };
+  let cancelMessageJump = null;
   const navHistory = installNavHistory({
     mobileNav,
     navLevel,
@@ -94411,6 +94426,14 @@ function apply(ctx) {
     onEnter: () => navLevel.set("chat")
   });
   ctx.effect(() => () => navHistory.dispose(), "ds-bot: the phone levels in history");
+  ctx.effect(() => {
+    let switchTimer = 0;
+    clearTimeout(switchTimer);
+    switchTimer = setTimeout(() => {
+      switchTimer = 0;
+    }, 400);
+    return () => clearTimeout(switchTimer);
+  }, "ds-bot: switch window");
   const homeToMainBot = () => {
     const snapshot = roster.getSnapshot();
     if (!snapshot.ready || !snapshot.mainBotId) return;
@@ -94479,6 +94502,9 @@ function apply(ctx) {
     // The conversation replacements withdraw for a plain Session; set the surface
     // before the navigation so the Bot skin never flashes.
     openAgentSession: (sessionId) => {
+      nav.bumpNavSeq();
+      cancelMessageJump?.();
+      cancelMessageJump = null;
       actions.closeBoard();
       const fromList = mobileNav.getSnapshot() && navLevel.getSnapshot() === "list";
       if (fromList) {
@@ -94831,10 +94857,10 @@ function apply(ctx) {
     }
   };
   const syncNav = () => {
-    const nav = mobileNav.getSnapshot();
-    if (nav) document.body.dataset.btNav = navLevel.getSnapshot();
+    const nav2 = mobileNav.getSnapshot();
+    if (nav2) document.body.dataset.btNav = navLevel.getSnapshot();
     else delete document.body.dataset.btNav;
-    coverConversation(nav && navLevel.getSnapshot() === "list");
+    coverConversation(nav2 && navLevel.getSnapshot() === "list");
   };
   ctx.effect(() => {
     const watch2 = watchMobileNav((value) => {

@@ -78,6 +78,7 @@ import { QueueDock, QUEUE_CSS } from './queue-dock.js'
 import { PASTE_CSS } from './paste-card.js'
 import { PasteDock, PasteGuard, DSH_PASTE_CSS } from './paste-card-dsh.js'
 import { APPEARANCE_PAGE_CSS } from './appearance-page.js'
+import { disposePictureCache, setPinnedPicture } from './appearance.js'
 import { CONNECTORS_PAGE_CSS } from './connectors-page.js'
 import { PRIVACY_CSS } from './privacy-page.js'
 import { SHORTCUTS_PAGE_CSS } from './shortcuts-page.js'
@@ -474,6 +475,7 @@ export function apply(ctx) {
 
   // The chosen theme lives in the team state so every device shares it; the local
   // copy only avoids a flash of the default theme before the first state pull.
+  const pictureOwner = {}
   const installTheme = () => {
     const style = installStyles('', 'theme')
     let key = ''
@@ -532,6 +534,8 @@ export function apply(ctx) {
       offRoster()
       offRegistry()
       offStandalone()
+      setPinnedPicture(pictureOwner, undefined)
+      disposePictureCache()
       offTheme()
       observer?.disconnect()
       skin.clear()
@@ -574,22 +578,32 @@ export function apply(ctx) {
   // The one jump into the review: DSH's tab belongs to the Session the shell shows, so the
   // member's Session opens first, and the tab is asked for once its column is mounted.
   // Keeping it here means a future review that can stay in the group replaces one function.
+  let changesReviewTimer = 0
+  const cancelChangesReview = () => {
+    if (changesReviewTimer !== 0) clearInterval(changesReviewTimer)
+    changesReviewTimer = 0
+  }
+  ctx.effect(() => cancelChangesReview, 'ds-bot: changes review')
   const openChangesReview = (changes, tries = 60) => {
+    cancelChangesReview()
     actions.openSession(changes.sessionId)
     let left = tries
     const timer = setInterval(() => {
       if (mainView() === changes.sessionId) {
         try {
           openReview(changes)
+          if (changesReviewTimer === timer) changesReviewTimer = 0
           clearInterval(timer)
           return
         } catch { /* the Session's column is still mounting */ }
       }
       if ((left -= 1) <= 0) {
+        if (changesReviewTimer === timer) changesReviewTimer = 0
         clearInterval(timer)
         actions.notice(t('This window cannot open the change review'))
       }
     }, 100)
+    changesReviewTimer = timer
   }
 
   const after = promise => promise.then(async (value) => { await pull().catch(() => {}); return value })
@@ -663,6 +677,8 @@ export function apply(ctx) {
   // A return in flight: the pop the browser sends back arrives while the level has not moved
   // yet, so the guard keeps one press from starting a second return.
   let returning = false
+  const nav = { bumpNavSeq: () => 0 }
+  let cancelMessageJump = null
   const navHistory = installNavHistory({
     mobileNav,
     navLevel,
@@ -670,6 +686,12 @@ export function apply(ctx) {
     onEnter: () => navLevel.set('chat'),
   })
   ctx.effect(() => () => navHistory.dispose(), 'ds-bot: the phone levels in history')
+  ctx.effect(() => {
+    let switchTimer = 0
+    clearTimeout(switchTimer)
+    switchTimer = setTimeout(() => { switchTimer = 0 }, 400)
+    return () => clearTimeout(switchTimer)
+  }, 'ds-bot: switch window')
   // Bot mode's view must hold a team conversation; an outside Session wears the
   // Bot skin without one. Runs whenever the surface is (or stays) Bot mode —
   // including a cold start, where no setSurface call ever fires.
@@ -738,6 +760,9 @@ export function apply(ctx) {
     // The conversation replacements withdraw for a plain Session; set the surface
     // before the navigation so the Bot skin never flashes.
     openAgentSession: (sessionId) => {
+      nav.bumpNavSeq()
+      cancelMessageJump?.()
+      cancelMessageJump = null
       actions.closeBoard()
       const fromList = mobileNav.getSnapshot() && navLevel.getSnapshot() === 'list'
       if (fromList) {
