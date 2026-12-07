@@ -280,7 +280,9 @@ export function apply(ctx) {
     // closed, without a reload: the window holds the answer's live fields until then.
     if (value.readOnly !== undefined && (value.readOnly ?? null) !== (current.readOnly ?? null)) live.readOnly = value.readOnly
     if (Object.keys(live).length > 0 && current.ready) roster.set({ ...current, ...live })
-    if (value.unchanged || (value.revision === current.revision && value.modelsKey === current.modelsKey)) {
+    const avatarsChanged = (value.bots ?? []).some(bot => bot?.avatar?.image !== current.byId?.[bot.id]?.avatar?.image)
+      || (value.rooms ?? []).some(room => room?.avatar?.image !== current.roomsById?.[room.id]?.avatar?.image)
+    if (!avatarsChanged && (value.unchanged || (value.revision === current.revision && value.modelsKey === current.modelsKey))) {
       return value.liveKey !== undefined && value.liveKey !== prevLiveKey
     }
     // On a browser with no visit record yet, everything already there counts as seen.

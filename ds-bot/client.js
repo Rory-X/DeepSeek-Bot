@@ -94033,7 +94033,8 @@ function apply(ctx) {
     if (value.imVia !== void 0 && JSON.stringify(value.imVia) !== JSON.stringify(current2.imVia ?? {})) live2.imVia = value.imVia;
     if (value.readOnly !== void 0 && (value.readOnly ?? null) !== (current2.readOnly ?? null)) live2.readOnly = value.readOnly;
     if (Object.keys(live2).length > 0 && current2.ready) roster.set({ ...current2, ...live2 });
-    if (value.unchanged || value.revision === current2.revision && value.modelsKey === current2.modelsKey) {
+    const avatarsChanged = (value.bots ?? []).some((bot) => bot?.avatar?.image !== current2.byId?.[bot.id]?.avatar?.image) || (value.rooms ?? []).some((room2) => room2?.avatar?.image !== current2.roomsById?.[room2.id]?.avatar?.image);
+    if (!avatarsChanged && (value.unchanged || value.revision === current2.revision && value.modelsKey === current2.modelsKey)) {
       return value.liveKey !== void 0 && value.liveKey !== prevLiveKey;
     }
     if (Object.keys(seenAt).length === 0) leaveVisits([...value.bots, ...value.rooms].map((entry) => entry.id));
