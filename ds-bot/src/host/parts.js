@@ -505,12 +505,30 @@ export function install(rt) {
   // A broken provider adapter must not crash every turn; estimate from the
   // derived messages instead, with one warning.
   let measureWarned = false
-  const measureOf = (session) => {
+  // Board and Bot-folder tools are fork-only additions. Keep their schemas out of
+  // the context-pressure read so the upstream thresholds still describe the same
+  // conversation; the tools themselves stay available to the model.
+  const CONTEXT_META_TOOL_NAMES = new Set([
+    'read_project_board', 'create_requirement', 'assign_requirement_bots', 'plan_requirement',
+    'update_requirement_step', 'resume_requirement_step', 'ask_requirement_user', 'submit_requirement',
+    'reconcile_requirement_work', 'list_bot_folders', 'organize_bots',
+  ])
+  const measureOf = (session, { withoutMetaTools = false } = {}) => {
     const meter = ctx.get?.('tokenMeter')
     if (typeof meter?.measure === 'function') {
       try {
-        const measured = meter.measure(session)
-        if (measured !== undefined) return measured
+        let measured = meter.measure(session)
+        if (measured !== undefined) {
+          if (withoutMetaTools) {
+            const header = session?.requestHeader?.()
+            if (Array.isArray(header?.tools) && header.tools.some(tool => CONTEXT_META_TOOL_NAMES.has(tool?.name))) {
+              const filtered = { ...header, tools: header.tools.filter(tool => !CONTEXT_META_TOOL_NAMES.has(tool?.name)) }
+              const adjusted = meter.measure(session, filtered)
+              if (adjusted?.totalTokens !== undefined) measured = adjusted
+            }
+          }
+          return measured
+        }
       } catch (error) {
         if (!measureWarned) {
           measureWarned = true
@@ -5251,6 +5269,7 @@ export function install(rt) {
     const lines = await contextLines(agent.session)
     const measured = measureOf(agent.session)
     const tokens = measured?.totalTokens
+    const metaTokens = measureOf(agent.session, { withoutMetaTools: true })?.totalTokens
     if (lines !== undefined && Number.isFinite(measured?.nodes?.[0]?.tokens)) {
       contextRuntime.checkPrefixShare(agent.id, { prefixTokens: measured.nodes[0].tokens, usable: lines.usable })
     }
@@ -5281,6 +5300,14 @@ export function install(rt) {
       // maintenance pass for a part this check cannot measure.
       const prunableOnly = pruner !== undefined && dry !== undefined && dry.count > 0 && tokens - dry.saved < lines.check
       if (prunableOnly) {
+        // The fork-only Board and Bot-folder tool schemas can push an otherwise healthy
+        // part over the check line. When pruning would cover that difference but the
+        // conversation without those fixed schemas is still below the line, leave the
+        // history untouched for the next turn's mid-turn pruning instead of deferring.
+        if (metaTokens !== undefined && metaTokens < lines.check && tokens >= lines.check) {
+          deferredPrune.delete(agent.id)
+          return
+        }
         // Pruning alone may land below the line, but its replacement records may only be
         // written inside an open turn (see turnIsOpen): leave the history alone here and let
         // the next turn's pre-step reclaim it inside the now-open turn once tokens >= lines.check.
