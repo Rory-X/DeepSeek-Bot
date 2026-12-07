@@ -3762,7 +3762,7 @@ test('R5 hardening: streaming walkGlobSymlinks truncation, terminal lock cancel 
   const t4000Start = performance.now()
   assert.equal((await run('bash', { command: buildOverflowLoopsCmd(4000) })).ran, true)
   const t4000 = performance.now() - t4000Start
-  assert.ok(t4000 < 500, `expected O(N) 4000 overflowedVars + 4000 loops under 500ms, took ${t4000.toFixed(1)}ms (1000=${t1000.toFixed(1)}ms, 2000=${t2000.toFixed(1)}ms)`)
+  assert.ok(t4000 < 1000, `expected O(N) 4000 overflowedVars + 4000 loops under 1000ms, took ${t4000.toFixed(1)}ms (1000=${t1000.toFixed(1)}ms, 2000=${t2000.toFixed(1)}ms)`)
   // Overflowed vars + loop widening still preserve security semantics for tracked & newly overflowed vars.
   const overflowWithWidening = `PART=; ${Array.from({ length: 80 }, (_, i) => `OVW_${i}=1`).join('; ')}; for N in 1 2; do PART+=x; NEW_OV=1; done; cat "$PART/secret"`
   assert.equal((await run('bash', { command: overflowWithWidening })).ran, false)

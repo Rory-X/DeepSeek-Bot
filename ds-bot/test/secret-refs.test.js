@@ -615,6 +615,7 @@ test('HTTP connector and mail endpoints reject secret-ref handles without trusti
     home,
     github: false,
     diagnosticsFile: false,
+    connectorFramework: 'bridge',
     mail: {
       connect: async () => ({ usable: true, close: async () => {} }),
     },

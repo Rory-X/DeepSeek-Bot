@@ -530,7 +530,7 @@ test('Bot connector retry resolves an external credential after its cache is cle
     secrets: [{ name: tokenName, kind: 'external', providerId: 'onepassword', reference, scope: 'all', createdAt: 1, updatedAt: 1 }],
   }))
   const rt = createRuntime(ctx, {
-    home, github: false, diagnosticsFile: false,
+    home, github: false, diagnosticsFile: false, connectorFramework: 'bridge',
     secretProviders: { onepassword: { bin: fakeOp.bin, binArgs: fakeOp.binArgs, tempDir: home } },
   })
   await rt.load()

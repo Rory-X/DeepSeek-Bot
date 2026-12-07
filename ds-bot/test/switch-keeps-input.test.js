@@ -1001,6 +1001,7 @@ test('part switch releases the old Session only after archiveSession succeeds an
       ...TEAM,
       closedCards: { b: { 'c-1': { ok: true } } },
       exchangeTurns: { b: [1] },
+      exchangeTurnsCleared: true,
     },
   })
   t.after(failing.stop)
@@ -1024,6 +1025,7 @@ test('part switch releases the old Session only after archiveSession succeeds an
       ...TEAM,
       closedCards: { b: { 'c-1': { ok: true } } },
       exchangeTurns: { b: [1] },
+      exchangeTurnsCleared: true,
     },
   })
   t.after(ok.stop)
