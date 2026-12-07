@@ -1,5 +1,6 @@
+import { createElement as h, useLayoutEffect } from 'react'
 import { call } from './api.js'
-import { queueRosterPull, watchRosterChanges } from './roster-sync.js'
+import { watchRosterChanges } from './roster-sync.js'
 import { isHex, inkText, paintCss } from './inks.js'
 import { DEFAULT_MASK, SHAPES, markupCache, maskOf } from './characters.js'
 import { createSource, EMPTY_ROSTER, indexRoster, isAgentSession } from './sources.js'
@@ -64,7 +65,6 @@ import { installLocale, language, t } from './i18n.js'
 import { noteClientError, quietly } from './diagnostics.js'
 import { steerQueued } from './enter-steer.js'
 import { installCommandActions } from './command-actions.js'
-import { RIGHTBAR_ATTRIBUTES, columnOpened, createSwitchWindow, drawerOpened, rightColumnOpen } from './right-panel.js'
 import { ErrorToast, FEEDBACK_CSS } from './feedback.js'
 import { ABOUT_CSS } from './about.js'
 import { MEMBER_CSS, MemberDock } from './member-status.js'
@@ -96,6 +96,8 @@ import { agentSessionToReuse, singleFlight } from './agent-new.js'
 import { TextSelectionAction, ANNOTATION_CSS } from './text-annotation.js'
 import { installAgentForks } from './agent-fork.js'
 import { createAvatarRefCache } from './avatar-refs.js'
+import { watchBotCompletions } from './bot-completions.js'
+import { callServiceMethod, createSessionStatusSource, readServiceMember } from './host-service.js'
 
 export const inject = ['sessions', 'uiWorkspace', 'uiConversation', 'uiSession', 'slots', 'theme', 'layout']
 
@@ -103,6 +105,8 @@ const WINDOWS = globalThis.navigator?.userAgentData?.platform === 'Windows' || /
 
 export function apply(ctx) {
   ctx.effect(() => installLocale(ctx.get('locale')), 'ds-bot: interface copy')
+  const sessionStatus = createSessionStatusSource(ctx)
+  ctx.effect(() => () => sessionStatus.dispose(), 'ds-bot: session status')
   migrateStorage()
   // The window's cached prefs stand in until the first pull answers: a saved
   // `enterToSend: false` then already holds, instead of Enter sending meanwhile.
@@ -189,6 +193,7 @@ export function apply(ctx) {
     return () => window.removeEventListener('storage', onStorage)
   }, 'ds-bot: follow other windows')
   const activity = createSource({})
+  const botCompletions = createSource({})
   // Per Bot, the turn it runs and its tool; and the approvals waiting for the user.
   const work = createSource({ bots: {}, approvals: [] })
   let workKey = ''
@@ -233,14 +238,15 @@ export function apply(ctx) {
   const refreshed = new Set()
   const avatarRefs = createAvatarRefCache(call)
   let avatarIncomplete = false
-  const pull = queueRosterPull(async () => {
+  const pull = async () => {
     const order = ++pulls
     const known = roster.getSnapshot()
     let value = await call('state', { since: avatarIncomplete ? -1 : known.revision, models: known.modelsKey ?? '', live: liveKey, locale: language(), fast: true, avatars: 'ref' })
-    if (order < applied) return
+    if (order < applied) return false
     applied = order
     if (value && typeof value === 'object') {
       const hydrated = await avatarRefs.hydrate(value)
+      if (order < applied) return false
       value = hydrated.state
       avatarIncomplete = hydrated.incomplete
     }
@@ -308,7 +314,7 @@ export function apply(ctx) {
       void Promise.resolve(ctx.sessions.refreshProjections?.(id)).catch(quietly('refresh projections'))
     }
     return true
-  })
+  }
 
   ctx.effect(() => {
     let stopped = false
@@ -1185,12 +1191,30 @@ export function apply(ctx) {
   // The shell's right sidebar loads after this plugin, so the rule is installed when it
   // arrives; it is the shell's own face, never a patched shell.
   ctx.inject(['sidebarRight'], (scope) => {
-    scope.effect(() => installRightColumns({
-      ui,
-      isDesktop: () => !mobileNav.getSnapshot(),
-      rightbar: scope.sidebarRight,
-      onError: error => actions.reportError(error, 'right-sidebar'),
-    }), 'ds-bot: one right column at a time')
+    const directMounted = readServiceMember(scope, 'sidebarRight', 'mounted')
+    const mounted = directMounted ?? createSource(null)
+    let mountedFiber = null
+    if (directMounted === undefined) {
+      mountedFiber = scope.inject(['sidebarRight.mounted'], (mountedScope) => {
+        mountedScope.effect(() => {
+          const source = mountedScope['sidebarRight.mounted']
+          if (source === undefined) return () => {}
+          const off = source.subscribe?.(() => mounted.set({}))
+          mounted.set(source)
+          return () => { off?.(); mounted.set(null) }
+        }, 'ds-bot: sidebarRight.mounted')
+      })
+    }
+    scope.effect(() => {
+      const dispose = installRightColumns({
+        ui,
+        isDesktop: () => !mobileNav.getSnapshot(),
+        rightbar: scope.sidebarRight,
+        mounted,
+        onError: error => actions.reportError(error, 'right-sidebar'),
+      })
+      return () => { dispose(); mountedFiber?.dispose?.() }
+    }, 'ds-bot: one right column at a time')
   })
   ctx.effect(() => {
     const onFocusIn = (event) => {
@@ -1303,7 +1327,8 @@ export function apply(ctx) {
       else if (kind === 'letgo') void actions.computerAllowForeground(botId)
     })
   }
-  const face = () => ({ actions, hooks: { roster, ui, activity, work, memoryNews, registry, turnClock, live, computer, cards, heldCards, browserPages, browserTabs, browserHolds, surface, update, frame, sidebarPref, mobileNav, navLevel, navMotion, settingsShellHeld } })
+  const face = () => ({ actions, hooks: { roster, ui, activity, work, memoryNews, registry, turnClock, live, computer, cards, heldCards, botCompletions, browserPages, browserTabs, browserHolds, surface, update, frame, sidebarPref, mobileNav, navLevel, navMotion, settingsShellHeld } })
+  const sidebarInject = () => ({ actions, hooks: { ...face().hooks, botCompletions } })
   // Since DSH 0.2.1-alpha.3 user text is drawn by rules and a content factory, not the
   // primitives' text projection; the user's bubble draws with either (user-message.js).
   const hostDrawsUserText = typeof ctx.uiConversation.userText?.register === 'function'
@@ -1418,7 +1443,7 @@ export function apply(ctx) {
     // The column takes the drawer's space: hand it over first.
     actions.closePanel()
     try {
-      ctx.get('sidebarRight')?.openTab('terminal')
+      callServiceMethod(ctx, 'sidebarRight', 'openTab', 'terminal')
     } catch (error) {
       actions.reportError(error, 'right-sidebar')
     }
@@ -1428,52 +1453,38 @@ export function apply(ctx) {
   actions.openFiles = () => {
     actions.closePanel()
     try {
-      ctx.get('sidebarRight')?.openTab('files')
+      callServiceMethod(ctx, 'sidebarRight', 'openTab', 'files')
     } catch (error) {
       actions.reportError(error, 'right-sidebar')
     }
   }
 
-  // The drawer and DSH's right column never share the window: whichever the
-  // user asked for last wins. The column's state is read off the frame's
-  // attributes through a MutationObserver. `mounted` moves before the DOM of a
-  // Session switch does, so a switch opens a timed window (createSwitchWindow):
-  // an attribute batch inside it is the switch revealing that Session's own
-  // column — the drawer wins and folds it back — while one outside it is the
-  // user's own opening and takes the space.
-  ctx.effect(() => {
-    const sidebar = ctx.get('sidebarRight')
-    if (!sidebar) return undefined
-    let open = rightColumnOpen(document)
-    // Long enough for a fullscreen panel's slide, which reports only once it ends.
-    const switchWindow = createSwitchWindow(done => setTimeout(done, 400))
-    const collapseColumn = () => {
-      try {
-        if (sidebar.isExpanded()) sidebar.toggleExpanded()
-      } catch (error) {
-        actions.reportError(error, 'right-sidebar')
-      }
+  // DSH reserves `actions` for a slot's `store.actions`, and third-party slot
+  // wrappers can forward their own `actions` prop or store onto a shadowed entry,
+  // clobbering `inject().actions` (#2278). Pin DS Bot's action bag on each
+  // registered component so our views keep it across the slot boundary.
+  const pinnedComponents = new WeakMap()
+  const pinActions = (Comp) => {
+    let Bound = pinnedComponents.get(Comp)
+    if (Bound === undefined) {
+      Bound = props => h(Comp, { ...props, actions })
+      Bound.displayName = `DsBot(${Comp.displayName || Comp.name || 'Slot'})`
+      pinnedComponents.set(Comp, Bound)
     }
-    const observer = new MutationObserver(() => {
-      const next = rightColumnOpen(document)
-      const opening = next && !open
-      open = next
-      const verdict = opening ? columnOpened(ui.getSnapshot().details !== null, switchWindow.pending) : null
-      if (verdict === 'close-drawer') actions.closePanel()
-      else if (verdict === 'collapse-column') collapseColumn()
-    })
-    observer.observe(document.documentElement, {
-      subtree: true, attributes: true, attributeFilter: RIGHTBAR_ATTRIBUTES,
-    })
-    const offMounted = sidebar.mounted.subscribe(() => switchWindow.moved())
-    let drawer = ui.getSnapshot().details !== null
-    const offUi = ui.subscribe(() => {
-      const next = ui.getSnapshot().details !== null
-      if (next && !drawer && drawerOpened(rightColumnOpen(document)) === 'collapse-column') collapseColumn()
-      drawer = next
-    })
-    return () => { observer.disconnect(); offMounted(); offUi() }
-  }, 'ds-bot: one right panel')
+    return Bound
+  }
+  // Track live TeamSidebar mounts so `verifySidebar` recognizes a mounted sidebar
+  // even when another plugin wraps the slot entry's component on `sidebar.workspaces`.
+  let sidebarMounts = 0
+  const SidebarSeat = (props) => {
+    useLayoutEffect(() => {
+      sidebarMounts += 1
+      return () => { sidebarMounts -= 1 }
+    }, [])
+    return h(TeamSidebar, { ...props, actions })
+  }
+  SidebarSeat.displayName = 'DsBot(TeamSidebar)'
+  pinnedComponents.set(SidebarSeat, SidebarSeat)
 
   // A Bot surface owns the cells it shadows. It starts far below the -10 that plugins
   // commonly use and goes below whatever already holds the cell, so a plugin that
@@ -1481,8 +1492,8 @@ export function apply(ctx) {
   const BOT_PRIORITY = -100
   const shadow = (name, options, component) => ctx.slots.inject(name, () => ctx.slots.register({
     name, ...options, ...(options.priority === undefined ? {} : { priority: freePriority(ctx.slots.entries(name), options) }),
-  }, component))
-  const installHeader = () => ctx.slots.inject('conversation.session.header', () => installHeaderNavigation(ctx.slots, () => ({ ...face(), PendingLearning }), HeaderPill, BOT_PRIORITY))
+  }, options.inject === undefined ? component : pinActions(component)))
+  const installHeader = () => ctx.slots.inject('conversation.session.header', () => installHeaderNavigation(ctx.slots, () => ({ ...face(), PendingLearning }), pinActions(HeaderPill), BOT_PRIORITY))
 
   // The "@" menu's Bot group and the chats "+" references. The composer's controller
   // for a Session is the shell's own, so the chats open at its caret.
@@ -1706,7 +1717,7 @@ export function apply(ctx) {
     () => installFrameWatch(frame),
     () => installFrameSync(),
     () => installTheme(),
-    () => shadow('sidebar.workspaces', { priority: BOT_PRIORITY, inject: face }, TeamSidebar),
+    () => shadow('sidebar.workspaces', { priority: BOT_PRIORITY, inject: sidebarInject }, SidebarSeat),
     () => shadow('sidebar.brand.mark', { priority: BOT_PRIORITY }, BrandMark),
     () => shadow('sidebar.brand.name', { priority: BOT_PRIORITY }, BrandName),
     () => shadow('sidebar.footer.action', { id: 'bot-account', order: -200, inject: face }, FooterAccount),
@@ -1902,6 +1913,10 @@ export function apply(ctx) {
     return () => { offList(); offRoster() }
   }, 'ds-bot: agent surface')
 
+  ctx.effect(() => watchBotCompletions({
+    roster, sessions: ctx.sessions.list, statuses: sessionStatus.source, unread: botCompletions, ui,
+  }), 'ds-bot: sidebar completions')
+
   ctx.effect(() => {
     const groups = surfaceGroups({ shell: installShell, conversation: installConversation }, {
       onError: (_group, error) => actions.reportError(new Error(t('Bot mode could not be set up here: {error}', { error: error?.message ?? String(error) })), 'surface'),
@@ -1915,10 +1930,15 @@ export function apply(ctx) {
     let verifyAttempts = 0
     const verifySidebar = () => {
       if (!groupsFor(surface.getSnapshot()).shell) return
+      if (sidebarMounts > 0) return
       let landed = false
       let declared = true
       try {
-        landed = ctx.slots.entries('sidebar.workspaces').some(entry => entry.component === TeamSidebar)
+        landed = ctx.slots.entries('sidebar.workspaces').some(entry =>
+          entry.component === SidebarSeat
+          || entry.component === TeamSidebar
+          || entry.inject === sidebarInject
+          || entry.options?.inject === sidebarInject)
         declared = ctx.slots.spec?.('sidebar.workspaces') !== undefined
       } catch {
         declared = false

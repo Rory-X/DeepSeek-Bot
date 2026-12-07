@@ -283,6 +283,9 @@ export function teamActions({ call, after, partFor, roster, ui, live, cards, hel
     removeProvider: provider => after(call('provider-remove', { provider })),
     // After a failed turn: the Bot answers the user's last unanswered message, which is never sent again.
     resume: botId => after(call('resume', { botId })),
+    resumeRoomPause: roomId => after(call('resume-room-pause', { roomId })),
+    openInbox: () => ui.set(state => ({ ...state, inbox: true })),
+    closeInbox: () => ui.set(state => ({ ...state, inbox: false })),
     folders: () => call('folders'),
     folderPick: () => call('folder-pick'),
     folderList: path => call('folder-list', { path: path ?? '' }),

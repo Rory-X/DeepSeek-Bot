@@ -16,7 +16,7 @@ const COLUMN = '[data-rightbar-col]'
  *   shell's own face (`ctx.sidebarRight`), `onError` reports a refused call.
  * @returns a disposer that removes every observer and subscription.
  */
-export function installRightColumns({ ui, isDesktop, rightbar, onError }) {
+export function installRightColumns({ ui, isDesktop, rightbar, mounted, onError }) {
   if (rightbar === undefined) return () => {}
   let frame = null
   let column = null
@@ -67,7 +67,7 @@ export function installRightColumns({ ui, isDesktop, rightbar, onError }) {
     findWatch.observe(document.documentElement, { childList: true, subtree: true })
   }
   // The frame is rebuilt when the Session on screen changes, which the shell publishes.
-  const offMounted = rightbar.mounted?.subscribe ? rightbar.mounted.subscribe(attach) : null
+  const offMounted = mounted?.subscribe ? mounted.subscribe(attach) : null
   // A drawer opened while the sidebar is expanded is the drawer winning: the sidebar yields
   // first, so the press is never a no-op.
   const offUi = ui.subscribe(() => {

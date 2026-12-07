@@ -26357,7 +26357,7 @@ function bodyOf(def, paint, flat = false) {
     return "";
   }
 }
-var eyeMarkup = ([cx, cy, w, h115, tilt]) => `<g transform="translate(${cx} ${cy}) rotate(${tilt})"><rect class="bt-eye" x="${-w / 2}" y="${-h115 / 2}" width="${w}" height="${h115}" rx="${w / 2}"/></g>`;
+var eyeMarkup = ([cx, cy, w, h116, tilt]) => `<g transform="translate(${cx} ${cy}) rotate(${tilt})"><rect class="bt-eye" x="${-w / 2}" y="${-h116 / 2}" width="${w}" height="${h116}" rx="${w / 2}"/></g>`;
 var maskBox = (size) => `maskUnits="userSpaceOnUse" x="${-size}" y="${-size}" width="${size * 3}" height="${size * 3}"`;
 var holes = (def, eyes) => `<rect x="${-def.size}" y="${-def.size}" width="${def.size * 3}" height="${def.size * 3}" fill="#fff"/>${eyes}`;
 var MASK_ID = "%MASK%";
@@ -26712,7 +26712,7 @@ function installSwipeBack({ canStart, onStart, onMove, onCommit, onCancel }) {
 // src/client/right-columns.js
 var FRAME = '[class*="_frame"]';
 var COLUMN = "[data-rightbar-col]";
-function installRightColumns({ ui, isDesktop, rightbar, onError }) {
+function installRightColumns({ ui, isDesktop, rightbar, mounted: mounted2, onError }) {
   if (rightbar === void 0) return () => {
   };
   let frame3 = null;
@@ -26767,7 +26767,7 @@ function installRightColumns({ ui, isDesktop, rightbar, onError }) {
     findWatch = new MutationObserver(attach);
     findWatch.observe(document.documentElement, { childList: true, subtree: true });
   }
-  const offMounted = rightbar.mounted?.subscribe ? rightbar.mounted.subscribe(attach) : null;
+  const offMounted = mounted2?.subscribe ? mounted2.subscribe(attach) : null;
   const offUi = ui.subscribe(() => {
     if (ui.getSnapshot().details === null) return;
     if (isDesktop() && isOpen()) collapse();
@@ -29058,9 +29058,9 @@ var mirror = (made, s) => {
 };
 var at = (keys, k) => keys.map(([t2, v, e]) => [t2 * k, v, e]);
 var HOP = 0.84;
-function hopTracks(h115, pace = 1) {
+function hopTracks(h116, pace = 1) {
   return {
-    y: at([[0, 0], [0.1, 0.8, "out"], [0.3, -h115, "out"], [0.36, -h115, "linear"], [0.54, 0, "in"], [0.84, 0, "linear"]], pace),
+    y: at([[0, 0], [0.1, 0.8, "out"], [0.3, -h116, "out"], [0.36, -h116, "linear"], [0.54, 0, "in"], [0.84, 0, "linear"]], pace),
     sq: at([[0, 0], [0.1, 0.09, "out"], [0.2, -0.09, "out"], [0.36, 0, "inOut"], [0.54, 0, "linear"], [0.6, 0.12, "out"], [0.72, -0.035, "inOut"], [0.84, 0, "inOut"]], pace),
     pitch: at([[0, 0], [0.1, 3], [0.3, -4], [0.56, 2.5], [0.76, 0]], pace)
   };
@@ -29453,13 +29453,13 @@ function capsule(W, H) {
 }
 var LID_ROUND = 0.6;
 var EYE_POINTS = 56;
-function liddedEye(w, h115, top, bottom) {
+function liddedEye(w, h116, top, bottom) {
   const r = w / 2;
-  const a = Math.max(0, h115 / 2 - r);
-  const ry2 = Math.min(r, h115 / 2);
+  const a = Math.max(0, h116 / 2 - r);
+  const ry2 = Math.min(r, h116 / 2);
   const deepest = (lid) => [-r, 0, r].map((x) => lid.at(x));
-  const kTop = top ? Math.min(LID_ROUND * w, Math.max(0, Math.max(...deepest(top)) + h115 / 2)) : 0;
-  const kBottom = bottom ? Math.min(LID_ROUND * w, Math.max(0, h115 / 2 - Math.min(...deepest(bottom)))) : 0;
+  const kTop = top ? Math.min(LID_ROUND * w, Math.max(0, Math.max(...deepest(top)) + h116 / 2)) : 0;
+  const kBottom = bottom ? Math.min(LID_ROUND * w, Math.max(0, h116 / 2 - Math.min(...deepest(bottom)))) : 0;
   const body = (x, y) => a > 0 ? Math.hypot(x, Math.max(Math.abs(y) - a, 0)) - r : (Math.hypot(x / r, y / ry2) - 1) * ry2;
   const inside = (x, y) => {
     let d = body(x, y);
@@ -29467,10 +29467,10 @@ function liddedEye(w, h115, top, bottom) {
     if (bottom) d = smoothMax(d, bottom.distance(x, y, -1), kBottom);
     return d;
   };
-  const upper = top ? Math.max(-h115 / 2, top.at(0)) : -h115 / 2;
-  const lower = bottom ? Math.min(h115 / 2, bottom.at(0)) : h115 / 2;
+  const upper = top ? Math.max(-h116 / 2, top.at(0)) : -h116 / 2;
+  const lower = bottom ? Math.min(h116 / 2, bottom.at(0)) : h116 / 2;
   const cy = (upper + lower) / 2;
-  const reach = Math.hypot(w, h115);
+  const reach = Math.hypot(w, h116);
   const points = [];
   for (let i = 0; i < EYE_POINTS; i += 1) {
     const angle = Math.PI + 2 * Math.PI * i / EYE_POINTS;
@@ -29518,8 +29518,8 @@ function lidOf(y0, slope, bow, width) {
 }
 function smoothMax(a, b2, k) {
   if (k <= 0) return Math.max(a, b2);
-  const h115 = Math.max(k - Math.abs(a - b2), 0) / k;
-  return Math.max(a, b2) + h115 * h115 * k / 4;
+  const h116 = Math.max(k - Math.abs(a - b2), 0) / k;
+  return Math.max(a, b2) + h116 * h116 * k / 4;
 }
 function stroke(centerline, width, out) {
   const n = centerline.length / 2;
@@ -29566,11 +29566,11 @@ function eyePolygons(shape, W, H, side2, closed = 0) {
   const out = [];
   if (shape.kind === "capsule") {
     const w = W * shape.w;
-    const h115 = H * shape.h;
+    const h116 = H * shape.h;
     const inner = -side2;
-    const top = shape.top > 0 ? lidOf(-h115 / 2 + shape.top * h115, Math.tan(shape.topTilt * Math.PI / 180) * -inner, 0, w) : null;
-    const bottom = shape.bottom > 0 ? lidOf(h115 / 2 - shape.bottom * h115, Math.tan(shape.bottomTilt * Math.PI / 180) * -inner, shape.bottomCurve * h115, w) : null;
-    const points = top || bottom ? liddedEye(w, h115, top, bottom) : capsule(w, h115);
+    const top = shape.top > 0 ? lidOf(-h116 / 2 + shape.top * h116, Math.tan(shape.topTilt * Math.PI / 180) * -inner, 0, w) : null;
+    const bottom = shape.bottom > 0 ? lidOf(h116 / 2 - shape.bottom * h116, Math.tan(shape.bottomTilt * Math.PI / 180) * -inner, shape.bottomCurve * h116, w) : null;
+    const points = top || bottom ? liddedEye(w, h116, top, bottom) : capsule(w, h116);
     for (let i = 0; i < points.length; i += 2) {
       points[i] += shape.dx * W;
       points[i + 1] += shape.dy * H;
@@ -29929,11 +29929,11 @@ var Avatar = class {
       const w = w0 * settle;
       let rest = dt;
       while (rest > 0) {
-        const h115 = Math.min(rest, 1 / 240);
+        const h116 = Math.min(rest, 1 / 240);
         const a = w * w * (spring2.target - spring2.x) - 2 * zeta * w * spring2.v;
-        spring2.v += a * h115;
-        spring2.x += spring2.v * h115;
-        rest -= h115;
+        spring2.v += a * h116;
+        spring2.x += spring2.v * h116;
+        rest -= h116;
       }
       if (Math.abs(spring2.target - spring2.x) > 1e-3 || Math.abs(spring2.v) > 1e-3) moving = true;
       else {
@@ -30271,8 +30271,8 @@ function capsule2(a, b2, r) {
   const ba = sub(b2, a);
   return (p) => {
     const pa = sub(p, a);
-    const h115 = Math.max(0, Math.min(1, dot(pa, ba) / dot(ba, ba)));
-    return len(sub(pa, ba.map((v) => v * h115))) - r;
+    const h116 = Math.max(0, Math.min(1, dot(pa, ba) / dot(ba, ba)));
+    return len(sub(pa, ba.map((v) => v * h116))) - r;
   };
 }
 function roundCone(a, b2, r1, r2) {
@@ -30312,8 +30312,8 @@ var box2 = (cx, cy, hx, hy) => (x, y) => {
 };
 var circle2 = (cx, cy, r) => (x, y) => Math.hypot(x - cx, y - cy) - r;
 var smin = (k, ...parts) => (p) => parts.map((f) => f(p)).reduce((a, b2) => {
-  const h115 = Math.max(k - Math.abs(a - b2), 0) / k;
-  return Math.min(a, b2) - h115 * h115 * k / 4;
+  const h116 = Math.max(k - Math.abs(a - b2), 0) / k;
+  return Math.min(a, b2) - h116 * h116 * k / 4;
 });
 var clipBelow = (f, y) => (p) => Math.max(f(p), y - p[1]);
 function flatten(d) {
@@ -30454,8 +30454,8 @@ function polygonDistance(loops, x, y) {
       const [x2, y2] = loop2[a];
       const dx = x2 - x1;
       const dy = y2 - y1;
-      const h115 = Math.max(0, Math.min(1, ((x - x1) * dx + (y - y1) * dy) / (dx * dx + dy * dy || 1)));
-      best = Math.min(best, Math.hypot(x - x1 - dx * h115, y - y1 - dy * h115));
+      const h116 = Math.max(0, Math.min(1, ((x - x1) * dx + (y - y1) * dy) / (dx * dx + dy * dy || 1)));
+      best = Math.min(best, Math.hypot(x - x1 - dx * h116, y - y1 - dy * h116));
       if (y1 > y !== y2 > y && x < x1 + (y - y1) * dx / dy) inside = !inside;
     }
   }
@@ -30580,8 +30580,8 @@ function createModels({ grid = 260 } = {}) {
         const outer = circle2(0.06, 0, 0.88)(x, y);
         const inner = circle2(-0.52, 0.24, 0.69)(x, y);
         const k = 0.14;
-        const h115 = Math.max(k - Math.abs(outer + inner), 0) / k;
-        return Math.max(outer, -inner) + h115 * h115 * k / 4;
+        const h116 = Math.max(k - Math.abs(outer + inner), 0) / k;
+        return Math.max(outer, -inner) + h116 * h116 * k / 4;
       }, 0.14, 0.22),
       eyes: [[0.14, -0.1], [0.48, -0.1]],
       eye: 0.82
@@ -34131,6 +34131,9 @@ function teamActions2({ call: call2, after, partFor, roster, ui, live, cards, he
     removeProvider: (provider) => after(call2("provider-remove", { provider })),
     // After a failed turn: the Bot answers the user's last unanswered message, which is never sent again.
     resume: (botId) => after(call2("resume", { botId })),
+    resumeRoomPause: (roomId) => after(call2("resume-room-pause", { roomId })),
+    openInbox: () => ui.set((state) => ({ ...state, inbox: true })),
+    closeInbox: () => ui.set((state) => ({ ...state, inbox: false })),
     folders: () => call2("folders"),
     folderPick: () => call2("folder-pick"),
     folderList: (path2) => call2("folder-list", { path: path2 ?? "" }),
@@ -34686,14 +34689,14 @@ var hslOf = (hex) => {
   if (hi === lo) return [0, 0, l];
   const d = hi - lo;
   const s = d / (1 - Math.abs(2 * l - 1));
-  const h115 = hi === r ? 60 * ((g - b2) / d % 6) : hi === g ? 60 * ((b2 - r) / d + 2) : 60 * ((r - g) / d + 4);
-  return [h115 < 0 ? h115 + 360 : h115, s, l];
+  const h116 = hi === r ? 60 * ((g - b2) / d % 6) : hi === g ? 60 * ((b2 - r) / d + 2) : 60 * ((r - g) / d + 4);
+  return [h116 < 0 ? h116 + 360 : h116, s, l];
 };
-var hexOfHsl = (h115, s, l) => {
+var hexOfHsl = (h116, s, l) => {
   const c = (1 - Math.abs(2 * l - 1)) * s;
-  const x = c * (1 - Math.abs(h115 / 60 % 2 - 1));
+  const x = c * (1 - Math.abs(h116 / 60 % 2 - 1));
   const m = l - c / 2;
-  const rgb = h115 < 60 ? [c, x, 0] : h115 < 120 ? [x, c, 0] : h115 < 180 ? [0, c, x] : h115 < 240 ? [0, x, c] : h115 < 300 ? [x, 0, c] : [c, 0, x];
+  const rgb = h116 < 60 ? [c, x, 0] : h116 < 120 ? [x, c, 0] : h116 < 180 ? [0, c, x] : h116 < 240 ? [0, x, c] : h116 < 300 ? [x, 0, c] : [c, 0, x];
   return toHex(rgb.map((value) => (value + m) * 255));
 };
 var toward = (from, to, ratio) => toHex(channels(from).map((value, index) => value + (channels(to)[index] - value) * ratio));
@@ -35011,12 +35014,12 @@ function liveSprings(apply2) {
     fresh = false;
     last = stamp;
     const steps = Math.ceil(dt * 240);
-    const h115 = dt / steps;
+    const h116 = dt / steps;
     let moving = false;
     for (const [key, value] of values) {
       for (let index = 0; index < steps; index += 1) {
-        value.v += (-value.k * (value.x - value.to) - value.c * value.v) * h115;
-        value.x += value.v * h115;
+        value.v += (-value.k * (value.x - value.to) - value.c * value.v) * h116;
+        value.x += value.v * h116;
       }
       if (Math.abs(value.x - value.to) < 0.05 && Math.abs(value.v) < 1) {
         value.x = value.to;
@@ -50535,14 +50538,14 @@ var hslOf2 = (hex) => {
   if (hi === lo) return [0, 0, l];
   const d = hi - lo;
   const s = d / (1 - Math.abs(2 * l - 1));
-  const h115 = hi === r ? 60 * ((g - b2) / d % 6) : hi === g ? 60 * ((b2 - r) / d + 2) : 60 * ((r - g) / d + 4);
-  return [h115 < 0 ? h115 + 360 : h115, s, l];
+  const h116 = hi === r ? 60 * ((g - b2) / d % 6) : hi === g ? 60 * ((b2 - r) / d + 2) : 60 * ((r - g) / d + 4);
+  return [h116 < 0 ? h116 + 360 : h116, s, l];
 };
-var hexOfHsl2 = (h115, s, l) => {
+var hexOfHsl2 = (h116, s, l) => {
   const c = (1 - Math.abs(2 * l - 1)) * s;
-  const x = c * (1 - Math.abs(h115 / 60 % 2 - 1));
+  const x = c * (1 - Math.abs(h116 / 60 % 2 - 1));
   const m = l - c / 2;
-  const rgb = h115 < 60 ? [c, x, 0] : h115 < 120 ? [x, c, 0] : h115 < 180 ? [0, c, x] : h115 < 240 ? [0, x, c] : h115 < 300 ? [x, 0, c] : [c, 0, x];
+  const rgb = h116 < 60 ? [c, x, 0] : h116 < 120 ? [x, c, 0] : h116 < 180 ? [0, c, x] : h116 < 240 ? [0, x, c] : h116 < 300 ? [x, 0, c] : [c, 0, x];
   return toHex2(rgb.map((value) => (value + m) * 255));
 };
 var MAP = {
@@ -50623,8 +50626,8 @@ function parseVscodeTheme(text, fallbackLabel = "VS Code theme") {
     else if (textReplaced && contrast(mode.text, mode[key]) < READABLE) mode[key] = canvas;
   }
   const flipped = hexOfHsl2(...(() => {
-    const [h115, s, l] = hslOf2(canvas);
-    return [h115, s, 1 - l];
+    const [h116, s, l] = hslOf2(canvas);
+    return [h116, s, 1 - l];
   })());
   const other = deriveThemeMode(flipped, mode.accent, dark ? "light" : "dark");
   const label = typeof parsed.name === "string" && parsed.name.trim() !== "" ? parsed.name.trim() : fallbackLabel;
@@ -67931,11 +67934,11 @@ var FileIcon2 = icon(["M6 3.5h5.2a1 1 0 0 1 .7.3l2.3 2.3a1 1 0 0 1 .3.7V15a1.5 1
 var PasteIcon = icon(["M7.5 3.75h5a1 1 0 0 1 1 1v1a1 1 0 0 1-1 1h-5a1 1 0 0 1-1-1v-1a1 1 0 0 1 1-1z", "M6.5 5.25H6A1.5 1.5 0 0 0 4.5 6.75v8A1.5 1.5 0 0 0 6 16.25h8a1.5 1.5 0 0 0 1.5-1.5v-8A1.5 1.5 0 0 0 14 5.25h-.5"]);
 function siteMatchesHost(site, host) {
   const s = String(site ?? "").replace(/^\.+/, "").toLowerCase();
-  const h115 = String(host ?? "").replace(/^\.+/, "").toLowerCase();
-  if (!s || !h115) return false;
-  if (s === h115) return true;
-  if (s.includes(".") && h115.endsWith(`.${s}`)) return true;
-  if (h115.includes(".") && s.endsWith(`.${h115}`)) return true;
+  const h116 = String(host ?? "").replace(/^\.+/, "").toLowerCase();
+  if (!s || !h116) return false;
+  if (s === h116) return true;
+  if (s.includes(".") && h116.endsWith(`.${s}`)) return true;
+  if (h116.includes(".") && s.endsWith(`.${h116}`)) return true;
   return false;
 }
 var hostOfUrl = (url) => {
@@ -83621,10 +83624,10 @@ function rasterizeToPng(img, { circular = false, side: side2 = 32, inset = 2 } =
     ctx.closePath();
     ctx.clip();
     const w = img.naturalWidth || img.width || side2;
-    const h115 = img.naturalHeight || img.height || side2;
-    const crop = Math.min(w, h115);
+    const h116 = img.naturalHeight || img.height || side2;
+    const crop = Math.min(w, h116);
     const draw = side2 - inset * 2;
-    ctx.drawImage(img, (w - crop) / 2, (h115 - crop) / 2, crop, crop, inset, inset, draw, draw);
+    ctx.drawImage(img, (w - crop) / 2, (h116 - crop) / 2, crop, crop, inset, inset, draw, draw);
     ctx.restore();
   } else {
     const draw = side2 - inset * 2;
@@ -92587,35 +92590,6 @@ function installCommandActions(ctx, { roster, actions }) {
   });
 }
 
-// src/client/right-panel.js
-var RIGHTBAR_ATTRIBUTES = ["data-rightbar-collapsed", "data-rightbar-fullscreen"];
-function rightColumnOpen(doc) {
-  if (doc.querySelector("[data-rightbar-fullscreen]")) return true;
-  if (doc.querySelector("[data-rightbar-collapsed]")) return false;
-  return doc.querySelector("[data-rightbar-col]") !== null;
-}
-function drawerOpened(columnOpen) {
-  return columnOpen ? "collapse-column" : null;
-}
-function columnOpened(drawerOpen, moved) {
-  if (!drawerOpen) return null;
-  return moved ? "collapse-column" : "close-drawer";
-}
-function createSwitchWindow(settle) {
-  let token = null;
-  return {
-    moved() {
-      const self = token = {};
-      settle(() => {
-        if (token === self) token = null;
-      });
-    },
-    get pending() {
-      return token !== null;
-    }
-  };
-}
-
 // src/client/user-text-rule.js
 var BOT_MENTION_ID = "bot-mention";
 var ORDER2 = 5;
@@ -93880,11 +93854,92 @@ function createAvatarRefCache(call2) {
   };
 }
 
+// src/client/bot-completions.js
+function watchBotCompletions({ roster, sessions, statuses, unread, ui, onReconcile }) {
+  const seen = /* @__PURE__ */ new Map();
+  let lastTarget = null;
+  let pendingTarget = null;
+  const sync = () => {
+    const team = roster.getSnapshot();
+    const list = sessions.getSnapshot();
+    const statusMap = statuses?.getSnapshot();
+    const uiSnap = ui?.getSnapshot?.();
+    const inboxOpen = uiSnap?.inbox === true;
+    const covered = inboxOpen || uiSnap?.chatCovered === true;
+    const rawTarget = typeof uiSnap?.inboxTarget === "string" && uiSnap.inboxTarget !== "" ? uiSnap.inboxTarget : null;
+    if (inboxOpen) {
+      lastTarget = null;
+      pendingTarget = null;
+    } else if (rawTarget !== lastTarget) {
+      lastTarget = rawTarget;
+      pendingTarget = rawTarget;
+    }
+    if (pendingTarget !== null && (list.byId[pendingTarget]?.retainedBy?.mainView ?? 0) > 0) pendingTarget = null;
+    const previous = unread.getSnapshot();
+    const next = {};
+    const parts = /* @__PURE__ */ new Set();
+    for (const bot of team.bots) {
+      const id = currentPart(bot);
+      parts.add(id);
+      const row = list.byId[id];
+      const active = (row?.retainedBy?.mainView ?? 0) > 0 && !covered && (pendingTarget === null || pendingTarget === id);
+      const status = statusMap?.get(id);
+      const hidden = team.exchangeTurns?.[id] ?? [];
+      const outline2 = turnOutlineOf(list, id);
+      if (!Array.isArray(outline2)) {
+        if (!active && (previous[id] === true || !seen.has(id) && hidden.length === 0 && status?.completionUnread === true)) next[id] = true;
+        continue;
+      }
+      const latest = outline2.at(-1);
+      const running = status?.running === true || row?.running === true;
+      const end = running && !latest?.response ? outline2.length - 2 : outline2.length - 1;
+      const closed = outline2[end]?.turn ?? -1;
+      if (active) {
+        seen.set(id, Math.max(seen.get(id) ?? -1, closed));
+        continue;
+      }
+      if (!seen.has(id)) {
+        const unreadLatest = status?.completionUnread === true && end === outline2.length - 1 && !hidden.includes(closed);
+        seen.set(id, unreadLatest ? outline2[end - 1]?.turn ?? -1 : closed);
+      }
+      for (let i = end; i >= 0 && outline2[i].turn > seen.get(id); i -= 1) {
+        if (hidden.includes(outline2[i].turn)) continue;
+        next[id] = true;
+        break;
+      }
+    }
+    for (const id of seen.keys()) if (!parts.has(id)) seen.delete(id);
+    if (Object.keys(next).length !== Object.keys(previous).length || Object.keys(next).some((id) => previous[id] !== true)) unread.set(next);
+  };
+  const offRoster = roster.subscribe(sync);
+  const offSessions = sessions.subscribe(sync);
+  const offStatus = statuses?.subscribe(sync);
+  const offUi = ui?.subscribe?.(sync);
+  const offReconcile = typeof onReconcile === "function" ? onReconcile((sessionId, maxTurn) => {
+    if (!seen.has(sessionId) || !Number.isInteger(maxTurn)) return;
+    if (seen.get(sessionId) > maxTurn) {
+      seen.set(sessionId, maxTurn);
+      sync();
+    }
+  }) : null;
+  sync();
+  return () => {
+    offRoster();
+    offSessions();
+    offStatus?.();
+    offUi?.();
+    offReconcile?.();
+  };
+}
+
 // src/client/index.js
+var import_react127 = require("react");
 var inject = ["sessions", "uiWorkspace", "uiConversation", "uiSession", "slots", "theme", "layout"];
 var WINDOWS = globalThis.navigator?.userAgentData?.platform === "Windows" || /^Win/u.test(globalThis.navigator?.platform ?? "");
 function apply(ctx) {
   ctx.effect(() => installLocale(ctx.get("locale")), "ds-bot: interface copy");
+  const sessionStatus = createSessionStatusSource(ctx);
+  ctx.effect(() => () => sessionStatus.dispose(), "ds-bot: session status");
   migrateStorage();
   const PREFS_KEY = STORAGE.prefs;
   let savedPrefs = {};
@@ -93949,6 +94004,7 @@ function apply(ctx) {
     return () => window.removeEventListener("storage", onStorage);
   }, "ds-bot: follow other windows");
   const activity = createSource({});
+  const botCompletions = createSource({});
   const work = createSource({ bots: {}, approvals: [] });
   let workKey = "";
   let liveKey;
@@ -93980,14 +94036,15 @@ function apply(ctx) {
   const refreshed = /* @__PURE__ */ new Set();
   const avatarRefs = createAvatarRefCache(call);
   let avatarIncomplete = false;
-  const pull = queueRosterPull(async () => {
+  const pull = async () => {
     const order = ++pulls;
     const known = roster.getSnapshot();
     let value = await call("state", { since: avatarIncomplete ? -1 : known.revision, models: known.modelsKey ?? "", live: liveKey, locale: language(), fast: true, avatars: "ref" });
-    if (order < applied) return;
+    if (order < applied) return false;
     applied = order;
     if (value && typeof value === "object") {
       const hydrated = await avatarRefs.hydrate(value);
+      if (order < applied) return false;
       value = hydrated.state;
       avatarIncomplete = hydrated.incomplete;
     }
@@ -94058,7 +94115,7 @@ function apply(ctx) {
       void Promise.resolve(ctx.sessions.refreshProjections?.(id)).catch(quietly("refresh projections"));
     }
     return true;
-  });
+  };
   ctx.effect(() => {
     let stopped = false;
     let running = false;
@@ -94894,12 +94951,37 @@ function apply(ctx) {
     })
   }), "ds-bot: edge swipe back");
   ctx.inject(["sidebarRight"], (scope) => {
-    scope.effect(() => installRightColumns({
-      ui,
-      isDesktop: () => !mobileNav.getSnapshot(),
-      rightbar: scope.sidebarRight,
-      onError: (error) => actions.reportError(error, "right-sidebar")
-    }), "ds-bot: one right column at a time");
+    const directMounted = readServiceMember(scope, "sidebarRight", "mounted");
+    const mounted2 = directMounted ?? createSource(null);
+    let mountedFiber = null;
+    if (directMounted === void 0) {
+      mountedFiber = scope.inject(["sidebarRight.mounted"], (mountedScope) => {
+        mountedScope.effect(() => {
+          const source = mountedScope["sidebarRight.mounted"];
+          if (source === void 0) return () => {
+          };
+          const off = source.subscribe?.(() => mounted2.set({}));
+          mounted2.set(source);
+          return () => {
+            off?.();
+            mounted2.set(null);
+          };
+        }, "ds-bot: sidebarRight.mounted");
+      });
+    }
+    scope.effect(() => {
+      const dispose = installRightColumns({
+        ui,
+        isDesktop: () => !mobileNav.getSnapshot(),
+        rightbar: scope.sidebarRight,
+        mounted: mounted2,
+        onError: (error) => actions.reportError(error, "right-sidebar")
+      });
+      return () => {
+        dispose();
+        mountedFiber?.dispose?.();
+      };
+    }, "ds-bot: one right column at a time");
   });
   ctx.effect(() => {
     const onFocusIn = (event) => {
@@ -95023,7 +95105,8 @@ function apply(ctx) {
       else if (kind === "letgo") void actions.computerAllowForeground(botId);
     });
   }
-  const face = () => ({ actions, hooks: { roster, ui, activity, work, memoryNews, registry, turnClock, live, computer, cards, heldCards, browserPages, browserTabs, browserHolds, surface, update, frame: frame3, sidebarPref, mobileNav, navLevel, navMotion, settingsShellHeld } });
+  const face = () => ({ actions, hooks: { roster, ui, activity, work, memoryNews, registry, turnClock, live, computer, cards, heldCards, botCompletions, browserPages, browserTabs, browserHolds, surface, update, frame: frame3, sidebarPref, mobileNav, navLevel, navMotion, settingsShellHeld } });
+  const sidebarInject = () => ({ actions, hooks: { ...face().hooks, botCompletions } });
   const hostDrawsUserText = typeof ctx.uiConversation.userText?.register === "function";
   ctx.effect(() => installCommandActions(ctx, { roster, actions }), "ds-bot: bot command actions");
   ctx.effect(() => {
@@ -95128,7 +95211,7 @@ function apply(ctx) {
   actions.newTerminal = () => {
     actions.closePanel();
     try {
-      ctx.get("sidebarRight")?.openTab("terminal");
+      callServiceMethod(ctx, "sidebarRight", "openTab", "terminal");
     } catch (error) {
       actions.reportError(error, "right-sidebar");
     }
@@ -95137,56 +95220,40 @@ function apply(ctx) {
   actions.openFiles = () => {
     actions.closePanel();
     try {
-      ctx.get("sidebarRight")?.openTab("files");
+      callServiceMethod(ctx, "sidebarRight", "openTab", "files");
     } catch (error) {
       actions.reportError(error, "right-sidebar");
     }
   };
-  ctx.effect(() => {
-    const sidebar = ctx.get("sidebarRight");
-    if (!sidebar) return void 0;
-    let open = rightColumnOpen(document);
-    const switchWindow = createSwitchWindow((done) => setTimeout(done, 400));
-    const collapseColumn = () => {
-      try {
-        if (sidebar.isExpanded()) sidebar.toggleExpanded();
-      } catch (error) {
-        actions.reportError(error, "right-sidebar");
-      }
-    };
-    const observer3 = new MutationObserver(() => {
-      const next = rightColumnOpen(document);
-      const opening = next && !open;
-      open = next;
-      const verdict = opening ? columnOpened(ui.getSnapshot().details !== null, switchWindow.pending) : null;
-      if (verdict === "close-drawer") actions.closePanel();
-      else if (verdict === "collapse-column") collapseColumn();
-    });
-    observer3.observe(document.documentElement, {
-      subtree: true,
-      attributes: true,
-      attributeFilter: RIGHTBAR_ATTRIBUTES
-    });
-    const offMounted = sidebar.mounted.subscribe(() => switchWindow.moved());
-    let drawer = ui.getSnapshot().details !== null;
-    const offUi = ui.subscribe(() => {
-      const next = ui.getSnapshot().details !== null;
-      if (next && !drawer && drawerOpened(rightColumnOpen(document)) === "collapse-column") collapseColumn();
-      drawer = next;
-    });
-    return () => {
-      observer3.disconnect();
-      offMounted();
-      offUi();
-    };
-  }, "ds-bot: one right panel");
+  const pinnedComponents = /* @__PURE__ */ new WeakMap();
+  const pinActions = (Comp) => {
+    let Bound = pinnedComponents.get(Comp);
+    if (Bound === void 0) {
+      Bound = (props) => (0, import_react127.createElement)(Comp, { ...props, actions });
+      Bound.displayName = `DsBot(${Comp.displayName || Comp.name || "Slot"})`;
+      pinnedComponents.set(Comp, Bound);
+    }
+    return Bound;
+  };
+  let sidebarMounts = 0;
+  const SidebarSeat = (props) => {
+    (0, import_react127.useLayoutEffect)(() => {
+      sidebarMounts += 1;
+      return () => {
+        sidebarMounts -= 1;
+      };
+    }, []);
+    return (0, import_react127.createElement)(TeamSidebar, { ...props, actions });
+  };
+  SidebarSeat.displayName = "DsBot(TeamSidebar)";
+  pinnedComponents.set(SidebarSeat, SidebarSeat);
   const BOT_PRIORITY = -100;
   const shadow = (name, options, component) => ctx.slots.inject(name, () => ctx.slots.register({
     name,
     ...options,
     ...options.priority === void 0 ? {} : { priority: freePriority(ctx.slots.entries(name), options) }
-  }, component));
-  const installHeader = () => ctx.slots.inject("conversation.session.header", () => installHeaderNavigation(ctx.slots, () => ({ ...face(), PendingLearning }), HeaderPill, BOT_PRIORITY));
+  }, options.inject === void 0 ? component : pinActions(component)));
+  const installHeader = () => ctx.slots.inject("conversation.session.header", () => installHeaderNavigation(ctx.slots, () => ({ ...face(), PendingLearning }), pinActions(HeaderPill), BOT_PRIORITY));
   let atMenu = null;
   const installAtMenu = () => {
     const fiber = ctx.inject(["inputTriggers"], (scope) => {
@@ -95395,7 +95462,7 @@ function apply(ctx) {
     () => installFrameWatch(frame3),
     () => installFrameSync(),
     () => installTheme(),
-    () => shadow("sidebar.workspaces", { priority: BOT_PRIORITY, inject: face }, TeamSidebar),
+    () => shadow("sidebar.workspaces", { priority: BOT_PRIORITY, inject: sidebarInject }, SidebarSeat),
     () => shadow("sidebar.brand.mark", { priority: BOT_PRIORITY }, BrandMark),
     () => shadow("sidebar.brand.name", { priority: BOT_PRIORITY }, BrandName),
     () => shadow("sidebar.footer.action", { id: "bot-account", order: -200, inject: face }, FooterAccount),
@@ -95587,6 +95654,13 @@ function apply(ctx) {
       offRoster();
     };
   }, "ds-bot: agent surface");
+  ctx.effect(() => watchBotCompletions({
+    roster,
+    sessions: ctx.sessions.list,
+    statuses: sessionStatus.source,
+    unread: botCompletions,
+    ui
+  }), "ds-bot: sidebar completions");
   ctx.effect(() => {
     const groups = surfaceGroups({ shell: installShell, conversation: installConversation }, {
       onError: (_group, error) => actions.reportError(new Error(t("Bot mode could not be set up here: {error}", { error: error?.message ?? String(error) })), "surface")
@@ -95595,10 +95669,11 @@ function apply(ctx) {
     let verifyAttempts = 0;
     const verifySidebar = () => {
       if (!groupsFor(surface.getSnapshot()).shell) return;
+      if (sidebarMounts > 0) return;
       let landed = false;
       let declared = true;
       try {
-        landed = ctx.slots.entries("sidebar.workspaces").some((entry) => entry.component === TeamSidebar);
+        landed = ctx.slots.entries("sidebar.workspaces").some((entry) => entry.component === SidebarSeat || entry.component === TeamSidebar || entry.inject === sidebarInject || entry.options?.inject === sidebarInject);
         declared = ctx.slots.spec?.("sidebar.workspaces") !== void 0;
       } catch {
         declared = false;
