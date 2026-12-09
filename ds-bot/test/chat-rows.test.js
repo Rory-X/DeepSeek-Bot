@@ -359,3 +359,63 @@ test('MessageTools copy uses writeClipboard fallback and reports clipboard failu
   assert.equal(reported.length, 1)
   assert.equal(reported[0][1], 'copy')
 })
+
+test('EarlierUser masks secrets inside leading quotes instead of leaking them into QuoteCard', () => {
+  const expand = (node) => {
+    if (node == null || typeof node !== 'object') return node
+    if (Array.isArray(node)) return node.map(expand)
+    if (typeof node.type === 'function') return expand(node.type(node.props))
+    return { ...node, children: Array.isArray(node.children) ? node.children.map(expand) : node.children }
+  }
+  const collectText = (node, out = []) => {
+    if (typeof node === 'string') { out.push(node); return out }
+    if (!node || typeof node !== 'object') return out
+    if (Array.isArray(node)) { node.forEach(item => collectText(item, out)); return out }
+    if (Array.isArray(node.children)) node.children.forEach(item => collectText(item, out))
+    return out
+  }
+  const hasClass = (node, cls) => {
+    if (!node || typeof node !== 'object') return false
+    if (Array.isArray(node)) return node.some(item => hasClass(item, cls))
+    if (typeof node.props?.className === 'string' && node.props.className.split(/\s+/).includes(cls)) return true
+    return Array.isArray(node.children) && node.children.some(item => hasClass(item, cls))
+  }
+
+  const testRoster = { ...roster, bots: [{ id: 'b', name: 'Writer' }] }
+  const secret = ['sk-', '1234567890abcdefghijkl'].join('')
+  const [secretRow] = ChatRows({
+    items: [{ kind: 'user', text: `> Writer:\n> token ${secret}\n\nPlease rotate this`, time: MINUTE }],
+    sessionId: 'b',
+    roster: testRoster,
+    actions: {},
+  })
+  const secretTree = expand(secretRow)
+  const renderedText = collectText(secretTree).join('')
+  assert.equal(hasClass(secretTree, 'bt-quote-text'), false, 'quoted secret must not render unmasked inside .bt-quote-text')
+  assert.equal(renderedText.includes(secret), false, 'raw secret must not leak in rendered EarlierUser text')
+  assert.equal(hasClass(secretTree, 'bt-umasked'), true, 'quoted secret must fall through to masked user text')
+
+  // A leading quote starting with a credential-bearing URL (where splitQuote treats `https` as speaker) must also stay masked.
+  const urlSecret = ['hunter2', 'pw'].join('')
+  const urlQuote = `> https://alice:${urlSecret}@api.example.com/hook\n\nCheck this webhook`
+  const [urlSecretRow] = ChatRows({
+    items: [{ kind: 'user', text: urlQuote, time: MINUTE }],
+    sessionId: 'b',
+    roster: testRoster,
+    actions: {},
+  })
+  const urlSecretTree = expand(urlSecretRow)
+  const urlRenderedText = collectText(urlSecretTree).join('')
+  assert.equal(hasClass(urlSecretTree, 'bt-quote-text'), false, 'URL credential quote must not render unmasked inside .bt-quote-text')
+  assert.equal(urlRenderedText.includes(urlSecret), false, 'raw URL password must not leak in rendered EarlierUser text')
+  assert.equal(hasClass(urlSecretTree, 'bt-umasked'), true, 'URL credential quote must fall through to masked user text')
+
+  const [safeRow] = ChatRows({
+    items: [{ kind: 'user', text: '> Writer:\n> ordinary quoted line\n\nSounds good', time: MINUTE }],
+    sessionId: 'b',
+    roster: testRoster,
+    actions: {},
+  })
+  const safeTree = expand(safeRow)
+  assert.equal(hasClass(safeTree, 'bt-quote-text'), true, 'non-secret quote still renders inside .bt-quote-text')
+})

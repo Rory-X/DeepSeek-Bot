@@ -11,7 +11,7 @@ import { join } from 'node:path'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { CATALOG, entryOf, customId, tokenSecretOf, refreshSecretOf, clientSecretOf, keySecretOf, envSecretOf } from './catalog.js'
 import * as oauth from './oauth.js'
-import { createGateway } from './gateway.js'
+import { createGateway, isAllowedConnectorUrl } from './gateway.js'
 import { install as installMail } from './mail/index.js'
 import { CONNECTOR_IDS } from '../capabilities.js'
 import { matchSecretRefs } from '../secret-refs.js'
@@ -1196,6 +1196,10 @@ export function install(rt) {
     ]
     return files
   }
+  // Scan and import read a server address the same way: only a string counts.
+  // A non-string `url` (a number, object or array in a hand-edited config) must
+  // not shadow a valid string `serverUrl`, and it must never be stored as-is.
+  const importUrl = (spec) => (typeof spec?.url === 'string' ? spec.url : typeof spec?.serverUrl === 'string' ? spec.serverUrl : undefined)
   const importScan = async () => {
     const found = []
     for (const file of importFiles()) {
@@ -1205,7 +1209,7 @@ export function install(rt) {
       if (servers === null || typeof servers !== 'object' || Array.isArray(servers)) continue
       for (const [name, spec] of Object.entries(servers)) {
         if (spec === null || typeof spec !== 'object') continue
-        const url = typeof spec.url === 'string' ? spec.url : typeof spec.serverUrl === 'string' ? spec.serverUrl : undefined
+        const url = importUrl(spec)
         const command = typeof spec.command === 'string' ? spec.command : undefined
         if (url === undefined && command === undefined) continue
         found.push({
@@ -1417,7 +1421,7 @@ export function install(rt) {
       if (name === '') throw new Error('Name the connector')
       const url = typeof body.url === 'string' ? body.url.trim() : undefined
       const command = typeof body.command === 'string' ? body.command.trim() : undefined
-      if (url !== undefined && insecure(url) && !/^http:\/\/(localhost|127\.)/i.test(url)) throw new Error('Connector addresses must start with https://')
+      if (url !== undefined && !isAllowedConnectorUrl(url)) throw new Error('Connector addresses must start with https://')
       if (url === undefined && command === undefined) throw new Error('Enter an address or a command')
       // An address can sign in with OAuth instead of a fixed header; commands cannot.
       const oauth = body.oauth === true && url !== undefined
@@ -1461,12 +1465,20 @@ export function install(rt) {
     async 'connector-import'(body) {
       const picked = await importPick(body.items)
       const created = []
+      // Other apps keep arbitrary addresses in their settings; one that is neither
+      // https nor loopback is skipped and reported instead of being connected to.
+      const skipped = []
       for (const { name, spec } of picked) {
         const taken = new Set(Object.keys(state.connectors ?? {}))
         const id = customId(name, taken)
         const custom = { name }
-        if (typeof spec.url === 'string' || typeof spec.serverUrl === 'string') {
-          custom.url = spec.url ?? spec.serverUrl
+        const address = importUrl(spec)
+        if (address !== undefined) {
+          if (!isAllowedConnectorUrl(address)) {
+            skipped.push({ name, reason: 'Connector addresses must start with https://' })
+            continue
+          }
+          custom.url = address
           custom.headers = {}
           for (const [header, raw] of Object.entries(spec.headers ?? {})) {
             const secretName = envSecretOf(id, `HEAD_${header}`)
@@ -1487,7 +1499,7 @@ export function install(rt) {
         created.push(id)
       }
       await sync(true)
-      return { view: connectorsView(), created }
+      return { view: connectorsView(), created, skipped }
     },
     async 'connector-request-cancel'(body) {
       const found = (() => {
@@ -1536,6 +1548,10 @@ export function install(rt) {
   }, 'ds-bot: connectors')
 
   Object.assign(rt, {
+    connectorSettleRequests: settleRequests,
+    connectorsInternals: { mounts, statuses, pendings, gateways, gateway, sync, refreshConnector, upstreamOf },
+  })
+  return {
     connectorsView,
     connectorEndpoint,
     publishDsBotIssue,
@@ -1548,8 +1564,6 @@ export function install(rt) {
       }
       return prefixes
     },
-    connectorSettleRequests: settleRequests,
     secretsChanged: () => { void sync() },
-    connectorsInternals: { mounts, statuses, pendings, gateways, gateway, sync, refreshConnector, upstreamOf },
-  })
+  }
 }

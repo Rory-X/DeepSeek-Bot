@@ -2161,3 +2161,17 @@ test('another connector still gets its readiness result unchanged', async (t) =>
   assert.deepEqual(row.levelNotes, { write: 'A project id and a SQL role are required for write access' })
   assert.equal(row.levelNote, undefined)
 })
+
+test('legacy connectorEndpoint rejects unknown upstream connector actions with bot/invalid', async (t) => {
+  const definition = demoDefinition()
+  const { ctx, rt, home } = hostSetup({ state: { connectors: {} }, definition })
+  t.after(async () => { await ctx.dispose(); rmSync(home, { recursive: true, force: true, maxRetries: 5 }) })
+  await assert.rejects(
+    rt.connectorEndpoint('connector-add', { name: 'Demo', url: 'https://example.com' }),
+    error => error?.code === 'bot/invalid' && /not available in the legacy connector framework/.test(error.message),
+  )
+  await assert.rejects(
+    rt.connectorEndpoint('mail-account-add', {}),
+    error => error?.code === 'bot/invalid' && /not available in the legacy connector framework/.test(error.message),
+  )
+})

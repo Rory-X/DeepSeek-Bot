@@ -2,6 +2,7 @@
 // `ja`, `ko`, `es`, `fr` and `de` map them. Copy is looked up at render time and every
 // slot outlet re-renders on a language switch, so nothing caches a translated string.
 import { convertDict, convertHostErrors, toTraditional } from './locales/zh-tw.js'
+import { ZH as UPSTREAM_ZH } from './locales/zh.js'
 import { FORK_EXTRA_ZH, FORK_EXTRA_HOST_ERRORS } from './locales/fork-extra-zh.js'
 import { DSH_JA, HOST_ERRORS_JA, JA } from './locales/ja.js'
 import { DSH_KO, HOST_ERRORS_KO, KO } from './locales/ko.js'
@@ -14,6 +15,7 @@ import { BOARD_ZH } from './board-i18n.js'
 export const NAMESPACE = 'ds-bot'
 
 const ZH = {
+  ...UPSTREAM_ZH,
   'Organize Bots': '管理 Bot 分组',
   'Pin folder': '置顶分组',
   'Unpin folder': '取消置顶',

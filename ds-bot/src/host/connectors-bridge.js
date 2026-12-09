@@ -370,15 +370,15 @@ export function install(rt) {
   // instances appear as ordinary catalog rows with their own grant and project settings.
   rt.connectorCatalogOverlay = () => neonCatalogOverlay(rt.state)
 
-  upstreamHost.install(rt)
+  const upstreamApi = upstreamHost.install(rt)
   const upstream = {
-    view: rt.connectorsView,
-    endpoint: rt.connectorEndpoint,
+    view: upstreamApi.connectorsView,
+    endpoint: upstreamApi.connectorEndpoint,
     internals: rt.connectorsInternals,
   }
-  const upstreamOffFor = rt.connectorOffFor
-  const upstreamSecretsChanged = rt.secretsChanged
-  const upstreamPublishDsBotIssue = rt.publishDsBotIssue
+  const upstreamOffFor = upstreamApi.connectorOffFor
+  const upstreamSecretsChanged = upstreamApi.secretsChanged
+  const upstreamPublishDsBotIssue = upstreamApi.publishDsBotIssue
 
   const legacy = createLegacyHost(rt, { ids: FORK_ONLY })
   installForkOnlyToolRows(rt, legacy)
@@ -399,7 +399,7 @@ export function install(rt) {
     ...legacy.approvals,
     secretsChanged: legacy.secretsChanged,
   }
-  Object.assign(rt, {
+  const api = {
     connectorsView: host.connectorsView,
     connectorEndpoint: async (endpoint, body, meta) => {
       const result = await host.connectorEndpoint(endpoint, body, meta)
@@ -435,9 +435,9 @@ export function install(rt) {
       aliasHost.invalidate()
       void aliasHost.sync({ force: true })
     },
-  })
+  }
 
   void migration.then(() => aliasHost.sync({ force: true }))
     .catch(error => rt.warn?.('ds-bot: bridge alias startup failed: %s', error))
-  return host
+  return api
 }

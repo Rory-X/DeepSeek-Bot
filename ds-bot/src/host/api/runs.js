@@ -995,11 +995,22 @@ export function createRunCoordinator(rt, auth) {
       return approvalActionOf(entry)
     }
 
-    // 2. Open ask_user question cards
+    // 2. Open ask_user question cards (connector-approval cards live in state.questions
+    //    in the fork, but are never answerable via the external API)
     for (const sid of sessionIds) {
       const q = rt.own(state.questions, sid)
       if (q !== undefined) {
         const safe = rt.redactGroupVault?.(sid, q) ?? q
+        if (q.kind === 'connector-approval') {
+          return {
+            kind: 'connector_approval',
+            actionId: q.id,
+            botId: botId ?? rt.chatOwners.get(sid) ?? null,
+            sessionId: sid,
+            summary: `${String(safe.question ?? safe.title ?? 'Bot requested connector approval')} — complete on computer or phone`,
+            canRespondViaApi: false,
+          }
+        }
         return {
           kind: 'question',
           actionId: q.id,
@@ -2552,6 +2563,9 @@ export function createRunCoordinator(rt, auth) {
       }
       let normalized = body.answer
       const question = rt.own(state.questions, action.sessionId)
+      if (question?.kind === 'connector-approval') {
+        return { ok: false, status: 403, code: 'api/action-not-permitted', message: 'Connector approvals must be completed by the user on the computer or phone' }
+      }
       const labels = new Set((question.options ?? []).map(opt => typeof opt === 'string' ? opt : opt?.label).filter(label => typeof label === 'string'))
       const customAllowed = question.allowCustom === true || labels.size === 0
       if (typeof normalized === 'string') {

@@ -181,20 +181,22 @@ export function installScheduler(rt, prompt) {
       if (!room) room = await rt.createRoom({ members: membersOf(card), name: `#${card.number} ${card.title}`.slice(0, 60), admin: card.leadId, mode: 'admin', boardCardId: card.id })
       card.roomId = room.id; room.workDir = dir ?? card.projectPath
       await rt.save()
-      const session = await rt.groupSessionFor(room, rt.botOf(job.botId))
-      if (!session) throw new Error('The assigned Bot left the task conversation')
-      const agent = await rt.resolveAgent(session.id)
-      if (activeAgent(agent) || waiting(agent).length) return
-      job.sessionId = session.id; job.status = 'sending'; job.bootId = boot; job.epoch = card.runEpoch ?? 0
-      current().botLeases[job.botId] = job.id
-      const step = card.steps.find(step => step.id === job.stepId)
-      if (step) step.status = 'running'
-      // Persist the lease and stable message id before any Agent can take this work.
-      await rt.save()
-      await rt.deliver({ toId: job.botId, sessionId: session.id, roomId: room.id, role: 'board', exchangeId: job.id, text: prompt(card, job) })
-      job.status = 'sent'; job.sentAt = Date.now()
-      delete card.deliveryError
-      await rt.save()
+      await (rt.withActiveGroupMember ?? ((_roomId, _botId, fn) => fn()))(room.id, job.botId, async () => {
+        const session = await rt.groupSessionFor(room, rt.botOf(job.botId))
+        if (!session) throw new Error('The assigned Bot left the task conversation')
+        const agent = await rt.resolveAgent(session.id)
+        if (activeAgent(agent) || waiting(agent).length) return
+        job.sessionId = session.id; job.status = 'sending'; job.bootId = boot; job.epoch = card.runEpoch ?? 0
+        current().botLeases[job.botId] = job.id
+        const step = card.steps.find(step => step.id === job.stepId)
+        if (step) step.status = 'running'
+        // Persist the lease and stable message id before any Agent can take this work.
+        await rt.save()
+        await rt.deliver({ toId: job.botId, sessionId: session.id, roomId: room.id, role: 'board', exchangeId: job.id, text: prompt(card, job) })
+        job.status = 'sent'; job.sentAt = Date.now()
+        delete card.deliveryError
+        await rt.save()
+      })
     } catch (error) {
       fail(card, job, String(error.message).slice(0, 400), job.status === 'sending')
       await rt.save()

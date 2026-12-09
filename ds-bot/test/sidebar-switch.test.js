@@ -18,7 +18,13 @@ const { JSDOM } = createRequire(join(process.env.DSH_HARNESS ?? join(PLUGIN, '..
 // fixtures retain refs across commits and run their layout effects after each render.
 const { outputFiles } = await build({
   stdin: {
-    contents: "export { SHELL_CSS, botOwnCss } from './src/client/styles.js'\nexport { DSH_SHELL_CSS } from './src/client/styles-dsh.js'\nexport { SIDEBAR_CSS, TeamSidebar, PluginsButton } from './src/client/sidebar.js'\nexport { dshCollapsed, installFrameWatch, sidebarTrackWidth, chatRoom } from './src/client/frame-watch.js'",
+    contents: [
+      "export { SHELL_CSS, botOwnCss } from './src/client/styles.js'",
+      "export { DSH_SHELL_CSS } from './src/client/styles-dsh.js'",
+      "export { SIDEBAR_CSS, TeamSidebar, PluginsButton } from './src/client/sidebar.js'",
+      "export { dshCollapsed, installFrameWatch, sidebarTrackWidth, chatRoom } from './src/client/frame-watch.js'",
+      "export { installDshAdapter } from './src/client/adapter-dsh.js'",
+    ].join('\n'),
     resolveDir: PLUGIN,
   },
   bundle: true, format: 'cjs', platform: 'browser', write: false, logLevel: 'silent',
@@ -61,7 +67,7 @@ const sandbox = {
   window: viewport,
 }
 runInNewContext(outputFiles[0].text, sandbox)
-const { SHELL_CSS, botOwnCss, DSH_SHELL_CSS, SIDEBAR_CSS, TeamSidebar, PluginsButton, dshCollapsed, installFrameWatch, sidebarTrackWidth, chatRoom } = module.exports
+const { SHELL_CSS, botOwnCss, DSH_SHELL_CSS, SIDEBAR_CSS, TeamSidebar, PluginsButton, dshCollapsed, installFrameWatch, sidebarTrackWidth, chatRoom, installDshAdapter } = module.exports
 
 function navigationSidebar(wide, { leftDrawer = false, room = { id: 'room', name: 'Team', members: [], createdAt: 2 } } = {}) {
   const calls = []
@@ -487,10 +493,30 @@ function collapsedGridRules() {
   return frames
 }
 
+function desktopFrame() {
+  const { document } = new JSDOM(`<div class="dshDesktopFrame" data-desktop-mode="advanced" data-desktop-platform="darwin" data-sidebar-collapsed data-rightbar-collapsed>
+    <aside class="dshDesktopSidebarSurface"><div class="dshDesktopUpstreamSidebar dshDesktop_sidebarCol" data-pane="sidebar"></div></aside>
+    <main class="dshDesktopConversationSurface"><div class="bt-head"></div></main>
+  </div>`).window
+  return document.querySelector('.dshDesktopFrame')
+}
+
 test('the wide shell\'s collapsed sidebar keeps no track while its right column is closed', () => {
   const frames = collapsedGridRules().filter(rule => !rule.selector.includes('.bt-head'))
   assert.equal(frames.length, 1)
   assert.match(frames[0].grid, /^0px\s+minmax\(0,\s*1fr\)\s+0px$/)
+})
+
+test('the wide desktop shell drops its nested collapsed sidebar track when both tracks are closed', () => {
+  const frame = desktopFrame()
+  const [wide] = collapsedGridRules().filter(rule => !rule.selector.includes('.bt-head'))
+  assert.ok(frame.matches(wide.selector))
+  assert.equal(wide.rule.style.getPropertyPriority('grid-template-columns'), 'important')
+  for (const attribute of ['data-sidebar-collapsed', 'data-rightbar-collapsed']) {
+    frame.removeAttribute(attribute)
+    assert.equal(frame.matches(wide.selector), false, attribute)
+    frame.setAttribute(attribute, '')
+  }
 })
 
 // A narrow host may place the conversation in its first track instead of its second.
@@ -515,7 +541,7 @@ test('a narrow Bot conversation keeps an explicit track and leaves expanded host
     assert.equal(frame.matches(rule.selectorText), false)
     frame.setAttribute(attribute, '')
   }
-  const columnRule = [...rule.parentRule.cssRules].find(candidate => candidate.selectorText?.endsWith(`>[class*="_centerCol"]`))
+  const columnRule = [...rule.parentRule.cssRules].find(candidate => candidate.style?.getPropertyValue('grid-column'))
   assert.ok(columnRule, 'the narrow center column rule must exist')
   assert.ok(document.querySelector('.x_centerCol').matches(columnRule.selectorText))
   assert.equal(columnRule.style.getPropertyValue('grid-column'), '2')
@@ -540,6 +566,73 @@ test('the narrow Bot grid yields when either shell track opens', () => {
   }
   document.querySelector('.bt-head').remove()
   assert.equal(frame.matches(frames[0].selector), false)
+})
+
+test('the narrow desktop shell puts only a Bot conversation in the center track', () => {
+  const frame = desktopFrame()
+  const [narrow] = collapsedGridRules().filter(rule => rule.media.includes('(max-width:1023px)'))
+  const center = frame.querySelector('.dshDesktopConversationSurface')
+  const columnRule = [...narrow.rule.parentRule.cssRules].find(candidate => candidate.style?.getPropertyValue('grid-column'))
+  assert.ok(frame.matches(narrow.selector))
+  assert.ok(center.matches(columnRule.selectorText))
+  assert.equal(columnRule.style.getPropertyValue('grid-column'), '2')
+  for (const attribute of ['data-sidebar-collapsed', 'data-rightbar-collapsed']) {
+    frame.removeAttribute(attribute)
+    assert.equal(frame.matches(narrow.selector), false, attribute)
+    assert.equal(center.matches(columnRule.selectorText), false, attribute)
+    frame.setAttribute(attribute, '')
+  }
+  center.querySelector('.bt-head').remove()
+  assert.equal(frame.matches(narrow.selector), false)
+  assert.equal(center.matches(columnRule.selectorText), false)
+})
+
+test('the desktop shell skips its transition during a Bot collapse', () => {
+  const frame = desktopFrame()
+  const rule = rulesOf(DSH_SHELL_CSS).find(rule => rule.selector.includes('html[data-bt-collapsing]'))
+  assert.match(rule.body, /(^|;)transition:none!important/)
+  assert.equal(frame.matches(rule.selector), false)
+  frame.ownerDocument.documentElement.setAttribute('data-bt-collapsing', '')
+  assert.ok(frame.matches(rule.selector))
+})
+
+test('a zero-width desktop sidebar drops the shell border only where the track is zeroed', () => {
+  const frame = desktopFrame()
+  const sidebar = frame.querySelector('.dshDesktopSidebarSurface')
+  for (const { rule, media } of collapsedGridRules()) {
+    const border = [...rule.parentRule.cssRules].find(candidate => /^0(?:px)?$/.test(candidate.style?.getPropertyValue('border-right-width')))
+    assert.ok(border, media.join(' '))
+    assert.ok(sidebar.matches(border.selectorText))
+    frame.removeAttribute('data-rightbar-collapsed')
+    assert.equal(sidebar.matches(border.selectorText), false)
+    frame.setAttribute('data-rightbar-collapsed', '')
+    if (media.includes('(max-width:1023px)')) {
+      frame.querySelector('.bt-head').remove()
+      assert.equal(sidebar.matches(border.selectorText), false)
+    }
+  }
+})
+
+test('a zero-width advanced Darwin sidebar resets the inner sidebar for either host anchor', () => {
+  const frame = desktopFrame()
+  const column = frame.querySelector('[data-pane="sidebar"]')
+  for (const { rule, media } of collapsedGridRules()) {
+    const reset = [...rule.parentRule.cssRules].find(candidate => candidate.style?.getPropertyPriority('margin') === 'important')
+    assert.ok(reset, media.join(' '))
+    assert.match(reset.style.getPropertyValue('width'), /^0(?:px)?$/)
+    assert.equal(reset.style.getPropertyPriority('width'), 'important')
+    assert.match(reset.style.getPropertyValue('margin'), /^0(?:px)?$/)
+    column.classList.remove('dshDesktop_sidebarCol')
+    assert.ok(column.matches(reset.selectorText), 'stable data-pane anchor')
+    column.classList.add('dshDesktop_sidebarCol')
+    column.removeAttribute('data-pane')
+    assert.ok(column.matches(reset.selectorText), 'compatibility class anchor')
+    column.setAttribute('data-pane', 'sidebar')
+
+    frame.removeAttribute('data-rightbar-collapsed')
+    assert.equal(column.matches(reset.selectorText), false)
+    frame.setAttribute('data-rightbar-collapsed', '')
+  }
 })
 
 test('rail control enlargement leaves short screens compact', () => {
@@ -593,71 +686,176 @@ test('the column\'s top row hides it, on the rail too, and its edge is a drag gr
   assert.match(SHELL_CSS, /@media\s*\(prefers-reduced-motion:reduce\)\{\.bt-leftcol\[data-folding\],\[data-bt-center\]\{transition:none\}\}/)
 })
 
-test('the column enters with the fork CSS animation and holds its leaving state', () => {
-  viewport.innerWidth = 1280
-  const roster = { bots: [], rooms: [], agents: [], byId: {}, ready: true }
-  const refs = []
-  const states = []
-  const render = (pref) => {
-    renderRefs = refs
-    refIndex = 0
-    renderStates = states
-    stateIndex = 0
-    layoutEffects = []
-    try {
-      const tree = TeamSidebar({
-        wide: pref === 'open',
-        useRoster: pick => pick(roster), useUi: pick => pick({ unread: {} }), useRegistry: pick => pick({}),
-        useSessions: pick => pick({ ids: [], byId: {} }), useUpdate: () => ({}),
-        useSidebarPref: pick => pick(pref),
-        actions: { toggleSidebar() {} },
-      })
-      const find = (node) => {
-        if (Array.isArray(node)) return node.map(find).find(Boolean)
-        if (!node || typeof node !== 'object') return undefined
-        return node.type?.name === 'LeftColumn' ? node : find(node.props?.children)
-      }
-      const left = find(tree)
-      const effects = layoutEffects
-      layoutEffects = undefined
-      effects.forEach(effect => effect())
-      return left
-    } finally {
-      renderRefs = undefined
-      renderStates = undefined
-      layoutEffects = undefined
-    }
-  }
-
-  const open = render('open')
-  assert.ok(open)
-  assert.equal(open.props.mode, 'open')
-  assert.equal(open.props.leaving, false)
-  // Hiding keeps the last column mounted for its CSS exit instead of a JS spring.
-  const collapsing = render('hidden')
-  assert.ok(collapsing, 'the closing column stays mounted for its exit')
-  assert.equal(collapsing.props.mode, 'open')
-  assert.equal(collapsing.props.leaving, true)
-  // The fork draws the enter slide in CSS; there is no RAF spring to sample.
-  assert.match(SHELL_CSS, /\.bt-leftcol\{animation:bt-leftcol-in /)
-  assert.match(SHELL_CSS, /@keyframes bt-leftcol-in\{from\{transform:translateX\(-100%\)\}\}/)
-  assert.match(SHELL_CSS, /\.bt-leftcol\[data-leaving\]\{[^}]*pointer-events:none\}/)
-  assert.doesNotMatch(SHELL_CSS, /liveSprings|requestAnimationFrame/)
-})
-
-test('sidebar renders keep the chat margin in step and leave overlays alone', () => {
-  viewport.innerWidth = 1280
-  const dom = new JSDOM('<!doctype html><body><div data-bt-center></div><div class="bt-leftcol"></div><div class="bt-pane" style="left:300px"></div></body>')
+test('the column draws its first mount in place and slides in lockstep without overshoot or mid-flight teleport', () => {
+  const dom = new JSDOM('<!doctype html><body><div data-bt-center></div><div class="bt-leftcol"></div></body>')
   const { document } = dom.window
-  const pane = document.querySelector('.bt-pane')
+  const col = document.querySelector('.bt-leftcol')
+  const center = document.querySelector('[data-bt-center]')
+  let now = 1000
+  const rafQueue = new Map()
+  let rafId = 1
   const globals = {
     document,
     setTimeout,
     clearTimeout,
-    performance: { now: () => 0 },
-    requestAnimationFrame: cb => { cb(0); return 1 },
-    cancelAnimationFrame() {},
+    performance: { now: () => now },
+    requestAnimationFrame: (cb) => { const id = rafId++; rafQueue.set(id, cb); return id },
+    cancelAnimationFrame: (id) => { rafQueue.delete(id) },
     CSS: { escape: value => value },
+  }
+  const stepFrame = (ms = 16) => {
+    now += ms
+    const batch = [...rafQueue.entries()]
+    rafQueue.clear()
+    for (const [, cb] of batch) cb(now)
+  }
+  Object.assign(sandbox, globals)
+  viewport.innerWidth = 1280
+  try {
+    const refs = []
+    const states = []
+    const render = (pref) => {
+      renderRefs = refs
+      refIndex = 0
+      renderStates = states
+      stateIndex = 0
+      layoutEffects = []
+      try {
+        const tree = TeamSidebar({
+          wide: pref === 'open',
+          useRoster: pick => pick({ bots: [], rooms: [], agents: [], byId: {}, ready: true }),
+          useUi: pick => pick({ unread: {} }), useRegistry: pick => pick({}),
+          useSessions: pick => pick({ ids: [], byId: {} }), useUpdate: () => ({}),
+          useSidebarPref: pick => pick(pref), actions: { toggleSidebar() {} },
+        })
+        // Attach the simulated DOM node to LeftColumn's ref before layout effects run.
+        const find = (node) => {
+          if (Array.isArray(node)) return node.map(find).find(Boolean)
+          if (!node || typeof node !== 'object') return undefined
+          return node.type?.name === 'LeftColumn' ? node : find(node.props?.children)
+        }
+        const left = find(tree)
+        if (left?.props?.columnRef) left.props.columnRef.current = col
+        const effects = layoutEffects
+        layoutEffects = undefined
+        effects.forEach(effect => effect())
+        return left
+      } finally {
+        renderRefs = undefined
+        renderStates = undefined
+        layoutEffects = undefined
+      }
+    }
+    // Initial mount draws in place without scheduling any slide frames.
+    const first = render('open')
+    assert.ok(first)
+    assert.equal(rafQueue.size, 0, 'first mount must not animate')
+    assert.equal(col.style.transform, '')
+
+    // Collapse: .bt-leftcol transform and _centerCol margin-left move in exact lockstep with zero negative overshoot.
+    const collapsing = render('hidden')
+    assert.equal(collapsing.props.leaving, true)
+    assert.ok(rafQueue.size > 0, 'collapse should start the slide spring')
+    const parseTx = () => Number((col.style.transform.match(/translate3d\(([-\d.]+)px/) ?? [])[1] ?? 0)
+    const samples = []
+    for (let i = 0; i < 6; i++) {
+      stepFrame(16)
+      const tx = parseTx()
+      const ml = Number.parseFloat(center.style.getPropertyValue('margin-left'))
+      assert.ok(tx <= 0, `collapse tx must stay <= 0, got ${tx}`)
+      assert.ok(ml >= 0, `collapse margin-left must never go negative, got ${ml}`)
+      assert.ok(Math.abs((280 + tx) - ml) < 0.01, `leftcol right (${280 + tx}) must match center margin-left (${ml})`)
+      samples.push(ml)
+    }
+    assert.ok(samples[samples.length - 1] < samples[0], 'collapse should progress toward 0')
+
+    // Mid-flight reversal (expand before collapse finishes): must turn smoothly without teleporting to 0 or 280.
+    const beforeReverse = samples[samples.length - 1]
+    const reversed = render('open')
+    assert.equal(reversed.props.leaving, false)
+    stepFrame(16)
+    const txAfterReverse = parseTx()
+    const mlAfterReverse = Number.parseFloat(center.style.getPropertyValue('margin-left'))
+    assert.ok(Math.abs(mlAfterReverse - beforeReverse) < 50, `mid-flight reverse must not teleport (was ${beforeReverse}, now ${mlAfterReverse})`)
+    assert.ok(Math.abs((280 + txAfterReverse) - mlAfterReverse) < 0.01, 'mid-flight reverse stays in exact lockstep')
+
+    // Step to rest: must never overshoot past 280px (tx > 0).
+    for (let i = 0; i < 40 && rafQueue.size > 0; i++) {
+      stepFrame(16)
+      if (col.style.transform) {
+        const tx = parseTx()
+        assert.ok(tx <= 0, `expand tx must never overshoot past 0, got ${tx}`)
+      }
+      const ml = center.style.getPropertyValue('margin-left')
+      if (ml) assert.ok(Number.parseFloat(ml) <= 280, `expand margin-left must never exceed 280, got ${ml}`)
+    }
+    assert.equal(rafQueue.size, 0, 'spring should settle cleanly')
+    assert.equal(col.style.transform, '')
+    assert.equal(col.hasAttribute('data-sliding'), false)
+
+    // Full collapse settles to 0 and clears heldMode so LeftColumn unmounts.
+    render('hidden')
+    for (let i = 0; i < 40 && rafQueue.size > 0; i++) {
+      stepFrame(16)
+      const ml = center.style.getPropertyValue('margin-left')
+      if (ml) assert.ok(Number.parseFloat(ml) >= 0, `full collapse margin-left must never go negative, got ${ml}`)
+    }
+    assert.equal(render('hidden'), undefined, 'LeftColumn unmounts after collapse settles')
+
+    // Re-expanding from hidden starts off-screen at -280px before first paint and settles without overshoot.
+    const reExpanded = render('open')
+    assert.ok(reExpanded)
+    assert.equal(col.style.transform, 'translate3d(-280px,0,0)')
+    for (let i = 0; i < 40 && rafQueue.size > 0; i++) {
+      stepFrame(16)
+      if (col.style.transform) assert.ok(parseTx() <= 0)
+    }
+    assert.equal(col.style.transform, '')
+
+    // Switching to rail and collapsing must start from 88px (0px gap), never from stale 280px.
+    render('rail')
+    assert.equal(rafQueue.size, 0)
+    render('hidden')
+    stepFrame(16)
+    const railTx = parseTx()
+    const railMl = Number.parseFloat(center.style.getPropertyValue('margin-left'))
+    assert.ok(railMl <= 88, `rail collapse margin-left must start from <= 88, got ${railMl}`)
+    assert.ok(Math.abs((88 + railTx) - railMl) < 0.01, `rail leftcol right (${88 + railTx}) must match center margin-left (${railMl})`)
+  } finally {
+    document.head.replaceChildren()
+    for (const name of Object.keys(globals)) delete sandbox[name]
+  }
+  // CSS must not run a competing compositor animation on .bt-leftcol or margin-left transition on _centerCol.
+  assert.doesNotMatch(SHELL_CSS, /@keyframes bt-leftcol-in/)
+  assert.doesNotMatch(SHELL_CSS, /\.bt-leftcol\[data-entering\]/)
+  assert.doesNotMatch(SHELL_CSS, /\[class\*="_centerCol"\]\{[^}]*margin-left/)
+  assert.match(SHELL_CSS, /\.bt-leftcol\[data-leaving\]\{pointer-events:none\}/)
+})
+
+test('sidebar renders keep the chat margin and open panes in step across slide frames', () => {
+  viewport.innerWidth = 1280
+  const dom = new JSDOM('<!doctype html><body><div data-bt-center></div><div class="bt-leftcol"></div><div class="bt-pane" style="left:300px"></div></body>')
+  const { document } = dom.window
+  const pane = document.querySelector('.bt-pane')
+  let now = 0
+  const rafQueue = new Map()
+  let rafId = 1
+  const globals = {
+    document,
+    setTimeout,
+    clearTimeout,
+    performance: { now: () => now },
+    requestAnimationFrame: (cb) => { const id = rafId++; rafQueue.set(id, cb); return id },
+    cancelAnimationFrame: (id) => { rafQueue.delete(id) },
+    CSS: { escape: value => value },
+  }
+  const flushFrames = () => {
+    for (let i = 0; i < 60 && rafQueue.size > 0; i++) {
+      now += 32
+      const batch = [...rafQueue.entries()]
+      rafQueue.clear()
+      for (const [, cb] of batch) cb(now)
+    }
   }
   Object.assign(sandbox, globals)
   const sheetMarginLeft = () => [...document.head.querySelectorAll('style')].map(el => el.sheet?.cssRules?.[0]?.style?.marginLeft ?? '').find(Boolean)
@@ -705,15 +903,18 @@ test('sidebar renders keep the chat margin in step and leave overlays alone', ()
     assert.equal(sheetMarginLeft(), '300px')
     assert.equal(pane.style.left, '300px')
 
-    const hidden = render('hidden')
+    const hidden = render('hidden', 0)
     assert.ok(hidden)
     assert.equal(hidden.props.leaving, true)
+    assert.equal(pane.style.left, '300px', 'pane must stay pinned before first collapse frame')
+    flushFrames()
     assert.equal(sheetMarginLeft(), '0px')
-    assert.equal(pane.style.left, '300px', 'sidebar render must not move an overlay directly')
+    assert.equal(pane.style.left, '0px')
 
     const rail = render('rail')
     assert.ok(rail)
     assert.equal(rail.props.mode, 'rail')
+    flushFrames()
     assert.equal(sheetMarginLeft(), '88px')
   } finally {
     document.head.replaceChildren()
@@ -750,29 +951,46 @@ test('the shell footer is a grid wherever the shell shows it', () => {
   }
 })
 
-// #452: the footer lost its Connect plugins button; the account menu and the
-// entries other plugins add keep the places they had.
-test('the Bot footer lays out the account, another plugin\'s entry and the settings trigger', () => {
-  const html = `<!doctype html><html><body><div class="x_root"><div class="x_footArea">
+function footerDocument(collapsed = false) {
+  const html = `<!doctype html><html><body><div class="x_root${collapsed ? ' x_collapsed' : ''}"><div class="x_footArea">
     <div class="x_footerActions">
       <div><span class="bt-foot-account"></span></div>
       <div><span class="x_other-plugin"></span></div>
     </div>
     <div class="x_settingsArea"><button class="x_trigger"><span class="x_label">Settings</span></button></div>
   </div></div></body></html>`
-  const { document } = new JSDOM(html).window
-  // The last rule that places a node is the one that counts, as in the cascade.
-  const columnOf = node => {
-    const placed = rules.filter(rule => node.matches(rule.selector) && /grid-column:/.test(rule.body))
-    assert.ok(placed.length > 0, `no grid placement for ${node.className}`)
-    return placed[placed.length - 1].body.match(/grid-column:([^;]+)/)[1]
-  }
+  return new JSDOM(html).window.document
+}
+
+// The last rule that places a node is the one that counts, as in the cascade.
+function columnOf(node) {
+  const placed = rules.filter(rule => node.matches(rule.selector) && /grid-column:/.test(rule.body))
+  assert.ok(placed.length > 0, `no grid placement for ${node.className}`)
+  return placed[placed.length - 1].body.match(/grid-column:([^;]+)/)[1]
+}
+
+// #452: the footer lost its Connect plugins button; the account menu and the
+// entries other plugins add keep the places they had.
+test('the Bot footer lays out the account, another plugin\'s entry and the settings trigger', () => {
+  const document = footerDocument()
   // The account menu keeps the left of the row.
   assert.equal(columnOf(document.querySelector('.bt-foot-account')), '1')
   // Another plugin's entry takes a row of its own, above the Bot row.
   assert.equal(columnOf(document.querySelector('.x_other-plugin')), '1/-1')
   // The settings trigger keeps the right of the row.
   assert.equal(columnOf(document.querySelector('.x_settingsArea')), '3')
+})
+
+test('the collapsed Bot footer centers every entry in one explicit column', () => {
+  const document = footerDocument(true)
+  const foot = document.querySelector('.x_footArea')
+  const layout = rules.filter(rule => foot.matches(rule.selector) && /grid-template-columns:/.test(rule.body)).at(-1)
+  assert.match(layout.body, /(^|;)grid-template-columns:minmax\(0,1fr\)(;|$)/)
+  assert.match(layout.body, /(^|;)justify-items:center(;|$)/)
+  assert.match(layout.body, /(^|;)padding-inline:0!important(;|$)/)
+  assert.equal(columnOf(foot.querySelector('.bt-foot-account')), '1')
+  assert.equal(columnOf(foot.querySelector('.x_other-plugin')), '1/-1')
+  assert.equal(columnOf(foot.querySelector('.x_settingsArea')), '1')
 })
 
 // 公开#502: the rail's icons keep the open column's rhythm — its row gap puts
@@ -987,9 +1205,16 @@ test('chat margins own auto width until both overrides are released', async () =
     chatRoom.setLeft(88)
     const style = document.querySelector('style[data-dsh-bot="chat-room"]').sheet.cssRules[0].style // Legacy style-owner attribute.
     assert.equal(style.getPropertyValue('width'), 'auto')
+    assert.equal(style.getPropertyValue('--bt-chat-left'), '88px')
+    const column = document.querySelector('.x_centerCol')
+    chatRoom.setColumnLeft(column, 128)
+    assert.equal(column.style.getPropertyValue('--bt-chat-left'), '128px')
+    chatRoom.setColumnLeft(column, null)
+    assert.equal(column.style.getPropertyValue('--bt-chat-left'), '')
     chatRoom.setRight(320)
     chatRoom.setLeft(null)
     assert.equal(style.getPropertyValue('width'), 'auto')
+    assert.equal(style.getPropertyValue('--bt-chat-left'), '')
     chatRoom.setRight(null)
     assert.equal(style.getPropertyValue('width'), '')
     chatRoom.setLeft(0)
@@ -1070,6 +1295,59 @@ test('installFrameWatch tracks data-sidebar-collapsed on DSH Desktop ancestor fr
       await new Promise(resolve => setTimeout(resolve, 30))
       assert.equal(frame.getSnapshot().collapsed, false)
     } finally { stop() }
+  })
+})
+
+test('advanced Darwin measures and watches its outer sidebar track when inner width stays at 56px', async () => {
+  await withDom(desktopFrame().outerHTML, async ({ document }) => {
+    const surface = document.querySelector('.dshDesktopSidebarSurface')
+    const column = surface.querySelector('[data-pane="sidebar"]')
+    let outerWidth = 0
+    surface.getBoundingClientRect = () => ({ width: outerWidth, right: outerWidth })
+    column.getBoundingClientRect = () => ({ width: 56, right: 56 })
+    const observed = new Set()
+    let resized
+    sandbox.ResizeObserver = class {
+      constructor(callback) { resized = callback }
+      observe(node) { observed.add(node) }
+      disconnect() { observed.clear() }
+    }
+    const frame = createSource({ viewport: 1280, sidebarWidth: 280, collapsedWidth: 56, collapsed: true })
+    const stop = installFrameWatch(frame)
+    try {
+      assert.equal(sidebarTrackWidth(), 0)
+      assert.equal(frame.getSnapshot().collapsedWidth, 0)
+      assert.ok(observed.has(surface))
+      outerWidth = 90
+      resized([{ target: surface }])
+      await new Promise(resolve => setTimeout(resolve, 30))
+      assert.equal(sidebarTrackWidth(), 90)
+      assert.equal(frame.getSnapshot().collapsedWidth, 90)
+      assert.equal(column.getBoundingClientRect().width, 56)
+    } finally {
+      stop()
+      delete sandbox.ResizeObserver
+    }
+  })
+})
+
+test('advanced Darwin applies the Bot rail margin to its conversation surface', async () => {
+  await withDom(desktopFrame().outerHTML, async ({ document }) => {
+    const stop = installDshAdapter(document)
+    try {
+      const center = document.querySelector('.dshDesktopConversationSurface')
+      chatRoom.setLeft(88)
+      assert.deepEqual([...chatRoom.columns()], [center])
+      center.classList.add('host-state')
+      await Promise.resolve()
+      assert.equal(center.hasAttribute('data-bt-center'), true)
+      center.classList.remove('dshDesktopConversationSurface')
+      await Promise.resolve()
+      assert.equal(center.hasAttribute('data-bt-center'), false)
+    } finally {
+      chatRoom.setLeft(null)
+      stop()
+    }
   })
 })
 

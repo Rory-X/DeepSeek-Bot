@@ -214,8 +214,7 @@ export async function signIn(id, token, { api, fetch: request = fetch } = {}) {
 
 export function install(rt) {
   const host = createConnectorHost(rt)
-  Object.assign(rt, host)
-  if (!Array.isArray(rt.teamTools)) return
+  if (!Array.isArray(rt.teamTools)) return host
   if (!rt.teamTools.some(tool => tool.name === 'list_connectors')) {
     rt.teamTools.push(defineTool({
       name: 'list_connectors',
@@ -265,6 +264,7 @@ export function install(rt) {
       },
     }))
   }
+  return host
 }
 
 // The connector host itself. `connectors` is the set of definitions to mount; the plugin
@@ -1997,6 +1997,9 @@ export function createConnectorHost(rt, connectors = CONNECTORS) {
     // A command marked `concurrent` does its own waiting (a ClawBot QR poll may last 30s):
     // it stays out of the change queue so unrelated connector requests keep flowing. The
     // state change it makes still refreshes through the queue inside the handler.
+    if (typeof endpoints[endpoint] !== 'function') {
+      throw Object.assign(new Error(`Connector action "${endpoint}" is not available in the legacy connector framework`), { code: 'bot/invalid' })
+    }
     const concurrent = endpoint === 'connector-command'
       && typeof body?.id === 'string'
       && options[body.id]?.commands?.[body.action]?.concurrent === true

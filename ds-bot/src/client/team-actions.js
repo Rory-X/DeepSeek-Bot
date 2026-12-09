@@ -1,6 +1,8 @@
 import { countCards, heldCardKey } from './sources.js'
 import { noteClientError } from './diagnostics.js'
 import { chatOfSession } from './draft-keep.js'
+import { FILE_TABS_MAX, closeFileTab, isFileApp, openFileTab, parseDescriptor, reopenBody, setTabMode, tabFromDescriptor } from './side-apps.js'
+import { dropSession } from './side-file-registry.js'
 import { sectionFoldWrites } from './team-core/actions.js'
 
 export { sectionFoldWrites }
@@ -189,6 +191,62 @@ export function teamActions({ call, after, partFor, roster, ui, live, cards, hel
       ui.set(state => (state.details && state.view === 'side' && state.side === chatId ? { ...state, view: 'details', side: null } : state))
       return after(call('side-close', { chatId }))
     },
+    openSideApp: async (sessionId, descriptor, { auto = false, reopen = false } = {}) => {
+      const parsed = parseDescriptor(descriptor)
+      if (parsed === undefined) throw new Error('This card has no file to open.')
+      const tab = tabFromDescriptor(parsed, sessionId)
+      if (reopen) await call('side-app-open', reopenBody(tab))
+      const snap = roster.getSnapshot()
+      const subject = subjectOf(snap, sessionId)
+      let full = false
+      let replacedSessionId = null
+      ui.set((state) => {
+        const own = state.fileTabs?.[subject] ?? []
+        const prev = own.find(item => item.key === tab.key)
+        const result = openFileTab(own, tab)
+        full = result.full
+        if (result.full) return state
+        if (prev && prev.sessionId && tab.sessionId && prev.sessionId !== tab.sessionId) replacedSessionId = prev.sessionId
+        const keep = auto && state.details && subjectOf(snap, state.details) !== subject
+        return {
+          ...state,
+          fileTabs: { ...state.fileTabs, [subject]: result.tabs },
+          ...(keep ? {} : { details: state.details && subjectOf(snap, state.details) === subject ? state.details : sessionId, view: tab.app, fileTab: tab.key, renaming: false, tab: null, panelYield: yieldTo(state, tab.app) }),
+        }
+      })
+      if (replacedSessionId !== null) dropSession(tab.key, replacedSessionId)
+      if (full) throw new Error(`Close a file tab first: a panel holds at most ${FILE_TABS_MAX}.`)
+      return tab
+    },
+    activateSideApp: (sessionId, key) => {
+      ui.set((state) => {
+        const subject = subjectOf(roster.getSnapshot(), sessionId)
+        const found = (state.fileTabs?.[subject] ?? []).find(tab => tab.key === key)
+        if (!found) return state
+        return { ...state, details: sessionId, view: found.app, fileTab: key, renaming: false, tab: null, panelYield: yieldTo(state, found.app) }
+      })
+    },
+    closeSideAppTab: (sessionId, key) => {
+      ui.set((state) => {
+        const subject = subjectOf(roster.getSnapshot(), sessionId)
+        const own = state.fileTabs?.[subject] ?? []
+        const closing = own.find(tab => tab.key === key)
+        if (closing === undefined) return state
+        dropSession(key, closing.sessionId)
+        const rest = closeFileTab(own, key)
+        const leaving = state.fileTab === key && isFileApp(state.view)
+        return { ...state, fileTabs: { ...state.fileTabs, [subject]: rest }, ...(leaving ? { view: 'details', fileTab: null } : {}) }
+      })
+    },
+    setSideAppMode: (sessionId, key, mode) => {
+      ui.set((state) => {
+        const subject = subjectOf(roster.getSnapshot(), sessionId)
+        const own = state.fileTabs?.[subject] ?? []
+        return own.some(tab => tab.key === key && tab.mode !== mode) ? { ...state, fileTabs: { ...state.fileTabs, [subject]: setTabMode(own, key, mode) } } : state
+      })
+    },
+    draftInsert: (sessionId, text) => ui.set(state => ({ ...state, draft: { sessionId: partFor(sessionId), text, token: Date.now() } })),
+    clearDraftInsert: token => ui.set(state => (state.draft?.token === token ? { ...state, draft: null } : state)),
     closePanel: () => {
       ui.set(state => (state.details || state.rightPanel
         ? { ...state, details: null, ...(state.rightPanel !== undefined ? { rightPanel: null } : {}), view: 'details', renaming: false, tab: null, side: null, task: null }
@@ -251,6 +309,7 @@ export function teamActions({ call, after, partFor, roster, ui, live, cards, hel
           newChatSection: null,
           exchange: null,
           inbox: false,
+          groupActivity: null,
           details: keepPanel ? state.details : null,
           ...(keepPanel || state.rightPanel === undefined ? {} : { rightPanel: null }),
         }

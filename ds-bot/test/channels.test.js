@@ -262,3 +262,18 @@ test('a channel turn reaches no memory review and no roster map', async (t) => {
   assert.deepEqual(Object.keys(host.rt.state.bots).sort(), ['a', 'b'])
   assert.deepEqual(host.rt.state.rooms, {})
 })
+
+test('isTeamSession includes active and archived channel sessions without changing isBotSession or pastOwners', async (t) => {
+  const host = await start()
+  t.after(host.stop)
+  const sessionId = await bind(host.rt)
+  assert.equal(host.rt.isTeamSession(sessionId), true)
+  assert.equal(host.rt.isBotSession(sessionId), false)
+  assert.equal(host.rt.pastOwners.has(sessionId), false)
+
+  await host.rt.closeChannel('webhook', 'instance-deleted')
+  assert.equal(host.rt.isChannelSession(sessionId), false)
+  assert.equal(host.rt.isTeamSession(sessionId), true)
+  assert.equal(host.rt.isBotSession(sessionId), false)
+  assert.equal(host.rt.pastOwners.has(sessionId), false)
+})

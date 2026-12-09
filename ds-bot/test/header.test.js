@@ -429,12 +429,36 @@ test('a group chat header mounts the approval bar in the top island and answers 
   assert.equal(botPanels.length, 1)
   const botBtns = findAll(botPanels[0], node => node.type === 'button')
   botBtns.find(btn => (btn.children ?? []).join('') === 'Allow once').props.onClick()
-  botBtns.find(btn => (btn.children ?? []).join('') === 'Reject').props.onClick()
+  // One answer at a time per card: a fresh card answers the next choice.
+  const againBtns = findAll(findAll(renderBot({ approvalOpen: 'a' }), node => node.props?.className === 'bt-apv-panel')[0], node => node.type === 'button')
+  againBtns.find(btn => (btn.children ?? []).join('') === 'Reject').props.onClick()
   assert.deepEqual(calls, [
     ['answerApproval', 'ap-task', 'allow'],
     ['answerApproval', 'ap-task', 'reject'],
   ])
 
-  // Fork's direct-chat header only shows background-task approvals; upstream's
-  // foreground model-review case is covered by the group-chat approval path instead.
+  // A foreground model-review request has no task id. It stays visible both without
+  // background work and alongside the active-task deck, without appearing in both.
+  taskWork.approvals = [
+    { id: 'ap-front', botId: 'a', sessionId: 'a', tool: 'bash', reason: 'Run check', answerable: true, at: 200 },
+    { id: 'ap-group', botId: 'a', sessionId: 'g', roomId: 'r1', tool: 'bash', reason: 'Group action', answerable: true, at: 210 },
+  ]
+  const foregroundOnly = renderBot({ approvalOpen: 'a' })
+  const foregroundPanels = findAll(foregroundOnly, node => node.props?.className === 'bt-apv-panel')
+  assert.equal(foregroundPanels.length, 1)
+  assert.equal(findAll(foregroundPanels[0], node => String(node.props?.className ?? '').split(' ').includes('bt-approval')).length, 1, 'the group request stays out of the direct chat')
+  const foregroundButtons = findAll(foregroundPanels[0], node => node.type === 'button')
+  assert.ok(foregroundButtons.some(btn => (btn.children ?? []).join('') === 'Allow once'))
+
+  groupRoster.byId.a.tasks = [{ id: 'k_1', sessionId: 'task-a', title: 'Deploy check', status: 'running' }]
+  taskWork.approvals.push({ id: 'ap-task', botId: 'a', taskId: 'k_1', taskTitle: 'Deploy check', tool: 'bash', answerable: true, at: 100 })
+  const withBackground = renderBot({ approvalOpen: 'a' })
+  assert.equal(findAll(withBackground, node => node.props?.className === 'bt-apv-bar').length, 1)
+  const withBackgroundPanels = findAll(withBackground, node => node.props?.className === 'bt-apv-panel')
+  assert.equal(withBackgroundPanels.length, 1)
+  const labels = findAll(withBackgroundPanels[0], node => node.type === 'button').map(btn => (btn.children ?? []).join(''))
+  assert.ok(labels.includes('Allow once'))
+  assert.ok(labels.includes('Reject'))
+  const taskCards = findAll(withBackground, node => node.props?.className === 'bt-task-focus-card')
+  assert.ok(taskCards.every(card => !JSON.stringify(card).includes('ap-front')), 'the foreground request is not duplicated in the task deck')
 })

@@ -15,7 +15,7 @@ import { workStateLine } from './member-status.js'
 import { InboxEntry, waitLineOf, waitsOf } from './inbox-summary.js'
 import { awayText, minutesLabel, statusFacts, useMinuteNow, waitText } from './bot-status.js'
 import { Shimmer, workPhrase } from './cells.js'
-import { SPRING_GLIDE, SPRING_POP, SPRING_SHAPE, stepMenuFocus, useLinger, useViewport, viewBottom } from './motion.js'
+import { SPRING_GLIDE, SPRING_POP, SPRING_SHAPE, SPRING_SLIDE, liveSprings, stepMenuFocus, useLinger, useViewport, viewBottom } from './motion.js'
 import { hostText, t } from './i18n.js'
 import { showsDshRow } from './dsh-offer.js'
 import { clientErrors, quietly } from './diagnostics.js'
@@ -371,8 +371,8 @@ function useListGlide(listRef, layout, key) {
 // collapsed sidebar: the open column or the avatar rail push the conversation
 // over, the drawer floats above it. Its right edge drags the open width, and
 // down to the rail.
-function LeftColumn({ mode, width, onGrip, leaving, children }) {
-  return createPortal(h('div', { className: 'bt-leftcol', 'data-left': mode, 'data-leaving': leaving || undefined, 'aria-hidden': leaving || undefined, style: { width: `${width}px` } },
+function LeftColumn({ columnRef, mode, width, onGrip, leaving, children }) {
+  return createPortal(h('div', { ref: columnRef, className: 'bt-leftcol', 'data-left': mode, 'data-leaving': leaving || undefined, 'aria-hidden': leaving || undefined, style: { width: `${width}px` } },
     children,
     h('div', { className: 'bt-leftcol-grip', role: 'separator', 'aria-orientation': 'vertical', 'aria-label': t('Resize sidebar'), title: t('Resize sidebar'), onPointerDown: onGrip })), document.body)
 }
@@ -437,13 +437,16 @@ export function TeamSidebar(props) {
     pref, drawer: leftDrawer,
     panel: details ? { view, yielded: panelYield } : null,
   })
-  // A drag of the column's edge shows where it would land, live.
+  // A drag of the column's edge shows where it would land, live; an explicit
+  // hide takes precedence so toggling the sidebar mid-drag aborts the drag.
   const [drag, setDrag] = useState(null)
-  const activeDrag = useRef(null)
-  const mode = drag?.left ?? layout.left
-  // A hidden column stays mounted for its slide out; `shown` is the mode it last had.
-  const [held, leaving] = useLinger(mode === 'hidden' ? null : mode, SPRING_SHAPE.duration)
-  const shown = held ?? mode
+  const mode = layout.left === 'hidden' ? 'hidden' : (drag?.left ?? layout.left)
+  // A hidden column stays mounted until the slide spring reaches rest; `shown` is
+  // the last visible mode it slides out from.
+  const leftColRef = useRef(null)
+  const [heldMode, setHeldMode] = useState(mode === 'hidden' ? null : mode)
+  const shown = mode !== 'hidden' ? mode : (heldMode ?? 'hidden')
+  const leaving = mode === 'hidden' && heldMode !== null
   const wideContent = shown !== 'rail'
   const updated = useSessions(list => {
     const stamps = {}
@@ -475,15 +478,202 @@ export function TeamSidebar(props) {
   const openWidth = drag?.width ?? frameSnap.sidebarWidth
   const ourWidth = shown === 'rail' ? RAIL_WIDTH : openWidth
   const pushed = mode === 'open' ? openWidth : mode === 'hidden' ? 0 : RAIL_WIDTH
+  const collapsedWidth = frameSnap.collapsedWidth ?? 0
+  const targetMargin = Math.max(0, pushed - collapsedWidth)
+  const targetSlide = mode === 'hidden' ? 0 : (mode === 'rail' ? RAIL_WIDTH : openWidth)
+  const settleTimer = useRef(0)
+  const springTimer = useRef(0)
+  const activeDrag = useRef(null)
+  const dragRef = useRef(drag)
+  dragRef.current = drag
+  const collapsedWidthRef = useRef(collapsedWidth)
+  collapsedWidthRef.current = collapsedWidth
+  const modeRef = useRef(mode)
+  modeRef.current = mode
+  // One critically damped spring drives .bt-leftcol's transform, _centerCol's
+  // left margin, and any open .bt-pane in the exact same animation frame commit.
+  // Keeping all three on the same frame prevents the compositor thread from
+  // running ahead of main-thread layout (which previously detached the scrollbar
+  // and painted the transparent macOS sidebar over the chat) and lets mid-flight
+  // reversals turn smoothly with preserved velocity.
+  const slideRef = useRef(null)
+  if (slideRef.current === null) {
+    const snapPx = (value) => {
+      const dpr = (typeof window !== 'undefined' && Number(window.devicePixelRatio) > 0) ? window.devicePixelRatio : 1
+      return Math.round(value * dpr) / dpr
+    }
+    const state = {
+      initialized: false,
+      prevHidden: false,
+      prevViewport: 0,
+      docked: shown !== 'drawer',
+      collapsedWidth,
+      width: ourWidth,
+      finalMargin: targetMargin,
+      finalPushed: pushed,
+      activeCols: [],
+      activePanes: [],
+      snapPx,
+      clearInline(restorePanes) {
+        for (const col of state.activeCols) chatRoom.setColumnLeft(col, null)
+        state.activeCols = []
+        for (const pane of state.activePanes) {
+          if (restorePanes && pane.isConnected) pane.style.left = `${state.finalPushed}px`
+        }
+        state.activePanes = []
+      },
+      settle() {
+        state.springs.stop()
+        if (typeof document !== 'undefined') chatRoom.setLeft(state.finalMargin)
+        state.clearInline(true)
+        const col = leftColRef.current
+        if (col) {
+          delete col.dataset.sliding
+          col.style.transform = modeRef.current === 'hidden' ? `translate3d(${-state.width}px,0,0)` : ''
+        }
+        state.springs.seed({
+          slide: modeRef.current === 'hidden' ? 0 : state.width,
+          margin: state.finalMargin,
+          pane: state.finalPushed,
+        })
+      },
+      stop(clearDom) {
+        state.springs.stop()
+        if (!clearDom) return
+        state.clearInline(false)
+        const col = leftColRef.current
+        if (col) {
+          delete col.dataset.sliding
+          col.style.transform = ''
+        }
+      },
+      springs: null,
+    }
+    state.springs = liveSprings((values, moving) => {
+      const col = leftColRef.current
+      const width = state.width
+      if (moving) {
+        const slide = Math.max(0, Math.min(width, snapPx(values.slide)))
+        // When docked, derive margin directly from slide so a host with a non-zero
+        // collapsed track (e.g. 56px) stays flush with the column's right edge.
+        const margin = state.docked
+          ? Math.max(0, snapPx(slide - state.collapsedWidth))
+          : Math.max(0, snapPx(values.margin))
+        const paneLeft = state.docked ? slide : Math.max(0, snapPx(values.pane))
+        if (col) {
+          col.dataset.sliding = ''
+          col.style.transform = `translate3d(${Math.min(0, slide - width)}px,0,0)`
+        }
+        if (state.activeCols.length > 0) {
+          for (const center of state.activeCols) chatRoom.setColumnLeft(center, margin)
+        } else if (typeof document !== 'undefined') {
+          chatRoom.setLeft(margin)
+        }
+        for (const pane of state.activePanes) pane.style.left = `${paneLeft}px`
+        return
+      }
+      if (typeof document !== 'undefined') chatRoom.setLeft(state.finalMargin)
+      state.clearInline(true)
+      if (col) {
+        delete col.dataset.sliding
+        // Keep the column parked off-screen until React unmounts it on hide.
+        col.style.transform = modeRef.current === 'hidden' ? `translate3d(${-width}px,0,0)` : ''
+      }
+      if (modeRef.current === 'hidden') setHeldMode(null)
+    })
+    slideRef.current = state
+  }
   useLayoutEffect(() => {
     if (typeof document === 'undefined') return
-    chatRoom.setLeft(Math.max(0, pushed - (frameSnap.collapsedWidth ?? 0)))
-  }, [pushed, frameSnap.collapsedWidth])
-  useEffect(() => () => { activeDrag.current?.abort(); if (typeof document !== 'undefined') chatRoom.setLeft(null) }, [])
-  // An explicit hide or a yielding panel aborts whatever drag or settle is still running.
+    const state = slideRef.current
+    const current = activeDrag.current
+    let abortedDrag = false
+    if (current !== null && (mode === 'hidden' || (current.settling && (mode !== current.landedMode || pushed !== current.landedPushed)))) {
+      current.cancel(false)
+      abortedDrag = true
+    }
+    if (mode !== 'hidden') setHeldMode(mode)
+    const docked = shown !== 'drawer'
+    if (activeDrag.current !== null) {
+      state.springs.seed({ slide: targetSlide, margin: targetMargin, pane: pushed })
+      state.docked = docked
+      state.collapsedWidth = collapsedWidth
+      state.width = ourWidth
+      state.finalMargin = targetMargin
+      state.finalPushed = pushed
+      state.prevHidden = mode === 'hidden'
+      state.prevViewport = frameSnap.viewport
+      chatRoom.setLeft(targetMargin)
+      return
+    }
+    const isHidden = mode === 'hidden'
+    const col = leftColRef.current
+    const curves = { slide: SPRING_SLIDE, margin: SPRING_SLIDE, pane: SPRING_SLIDE }
+    if (!state.initialized) {
+      state.initialized = true
+      state.prevHidden = isHidden
+      state.prevViewport = frameSnap.viewport
+      state.docked = docked
+      state.collapsedWidth = collapsedWidth
+      state.width = ourWidth
+      state.finalMargin = targetMargin
+      state.finalPushed = pushed
+      state.springs.set({ slide: targetSlide, margin: targetMargin, pane: pushed }, curves, true)
+      return
+    }
+    const hiddenChanged = isHidden !== state.prevHidden
+    const viewportChanged = frameSnap.viewport !== state.prevViewport
+    state.prevHidden = isHidden
+    state.prevViewport = frameSnap.viewport
+    state.docked = docked
+    state.collapsedWidth = collapsedWidth
+    state.width = ourWidth
+    state.finalMargin = targetMargin
+    state.finalPushed = pushed
+    const inFlight = state.springs.isRunning()
+    const canAnimate = typeof requestAnimationFrame === 'function' && !reducedMotion() && !viewportChanged
+    if (abortedDrag && col) {
+      // Reconcile any direct DOM width written by startDrag before the slide starts.
+      col.style.width = `${ourWidth}px`
+    }
+    if (!canAnimate || (!hiddenChanged && !inFlight)) {
+      state.springs.set({ slide: targetSlide, margin: targetMargin, pane: pushed }, curves, true)
+      return
+    }
+    // If an active or settling drag was aborted by hiding, seed from the reconciled
+    // column width so .bt-leftcol width, state.width, and _centerCol margin match 1:1.
+    if (abortedDrag) {
+      const startPushed = docked ? ourWidth : RAIL_WIDTH
+      const startMargin = Math.max(0, startPushed - collapsedWidth)
+      state.springs.seed({ slide: ourWidth, margin: startMargin, pane: startPushed })
+      chatRoom.setLeft(startMargin)
+    }
+    state.activeCols = chatRoom.columns()
+    state.activePanes = [...document.querySelectorAll('.bt-pane')]
+    // Keep open panes pinned at the spring's current edge before first paint, since
+    // Overlays already updated their React `left` prop to the final target in this commit.
+    const liveNow = state.springs.current()
+    if (liveNow !== null && state.activePanes.length > 0) {
+      const paneNow = docked
+        ? Math.max(0, Math.min(ourWidth, state.snapPx(liveNow.slide)))
+        : Math.max(0, state.snapPx(liveNow.pane))
+      for (const pane of state.activePanes) pane.style.left = `${paneNow}px`
+    }
+    if (!isHidden && !inFlight && col) {
+      col.dataset.sliding = ''
+      col.style.transform = `translate3d(${-ourWidth}px,0,0)`
+    }
+    state.springs.set({ slide: targetSlide, margin: targetMargin, pane: pushed }, curves, false)
+  }, [mode, shown, ourWidth, pushed, targetMargin, targetSlide, collapsedWidth, frameSnap.viewport])
+  useEffect(() => () => {
+    activeDrag.current?.cancel(false)
+    slideRef.current?.stop(true)
+    if (typeof document !== 'undefined') chatRoom.setLeft(null)
+  }, [])
+  // A yielding panel cancels whatever drag or settle is still running.
   useLayoutEffect(() => {
-    if (layout.left === 'hidden' || panelYield) activeDrag.current?.abort()
-  }, [layout.left, panelYield])
+    if (panelYield) activeDrag.current?.cancel(false)
+  }, [panelYield])
 
   // The edge drag: live while the pointer moves, the column's new state on release.
   // Per frame the drag writes the column's own inline style and each conversation
@@ -492,13 +682,11 @@ export function TeamSidebar(props) {
   // when the drag crosses the rail's snap line, and the spring (`data-folding`)
   // rides that switch alone: it comes off when the switch settles, so a drag that
   // keeps going afterwards follows the cursor frame by frame again.
-  const settleTimer = useRef(0)
-  const springTimer = useRef(0)
   const startDrag = (event) => {
     if (event.button !== 0) return
     event.preventDefault()
-    clearTimeout(settleTimer.current)
-    clearTimeout(springTimer.current)
+    slideRef.current?.settle()
+    activeDrag.current?.cancel(false)
     const grip = event.currentTarget
     const column = grip.parentElement
     // A re-grab can land while a previous spring still stands: the new drag owns
@@ -509,7 +697,6 @@ export function TeamSidebar(props) {
     const columns = chatRoom.columns()
     for (const col of columns) col.style.setProperty('transition', 'none', 'important')
     const panes = [...document.querySelectorAll('.bt-pane')]
-    const offLeft = frameSnap.collapsedWidth ?? 0
     let last = null
     let liveLeft = mode
     let done = false
@@ -518,81 +705,78 @@ export function TeamSidebar(props) {
       column.style.width = `${width}px`
       column.style.setProperty('--bt-lc-w', `${width}px`)
       const occupied = at.left === 'open' ? width : RAIL_WIDTH
-      const push = Math.max(0, occupied - offLeft)
-      for (const col of columns) col.style.setProperty('margin-left', `${push}px`, 'important')
+      const push = Math.max(0, occupied - collapsedWidthRef.current)
+      for (const col of columns) chatRoom.setColumnLeft(col, push)
       for (const pane of panes) pane.style.left = `${occupied}px`
     }
     // A snap crossing arms the spring for the switch's glide; the timer takes it
-    // back off once the switch has had its duration.
+    // back off once the switch has had its duration, or immediately if the pointer
+    // keeps resizing the open column past its minimum width.
     let springUntil = 0
     const springOff = () => {
+      if (springTimer.current) { clearTimeout(springTimer.current); springTimer.current = 0 }
       springUntil = 0
       delete column.dataset.folding
       for (const col of columns) col.style.setProperty('transition', 'none', 'important')
     }
     const springOn = () => {
       column.dataset.folding = ''
-      for (const col of columns) col.style.setProperty('transition', `margin-left ${SPRING_SHAPE.duration}ms ${SPRING_SHAPE.easing}`, 'important')
-      springUntil = performance.now() + SPRING_SHAPE.duration
-      clearTimeout(springTimer.current)
-      springTimer.current = setTimeout(springOff, SPRING_SHAPE.duration)
+      for (const col of columns) col.style.setProperty('transition', `margin-left ${SPRING_SLIDE.duration}ms ${SPRING_SLIDE.easing}`, 'important')
+      springUntil = performance.now() + SPRING_SLIDE.duration
+      if (springTimer.current) clearTimeout(springTimer.current)
+      springTimer.current = setTimeout(springOff, SPRING_SLIDE.duration)
     }
-    const track = (x, fromEnd = false) => {
+    const track = (x) => {
+      const prev = last
       last = dragColumn(x, window.innerWidth)
       if (last.left !== liveLeft) {
         liveLeft = last.left
         if (!reducedMotion()) springOn()
         setDrag(last)
-      } else if (springUntil > 0 && !fromEnd) {
-        // The drag keeps going on the new side: it owns the width now, so the
-        // switch's spring lag is no longer wanted.
+      } else if (springUntil > 0 && prev !== null && last.left !== 'rail' && last.width !== prev.width) {
         springOff()
       }
       write(last)
     }
     const onMove = (move) => track(move.clientX)
+    const ends = ['pointerup', 'pointercancel', 'lostpointercapture']
     // The rules and props take the landed geometry back over; while the fold's
     // spring still runs this waits it out so the landing does not snap. The
     // inline `width` stays: it is the landed geometry, and React writes its width
     // prop only when the value changes, so removing it would leave the edge at
     // its CSS fallback (57px on the rail).
-    const finish = () => {
-      clearTimeout(springTimer.current)
-      if (column.isConnected && last !== null) chatRoom.setLeft(Math.max(0, (last.left === 'open' ? last.width : RAIL_WIDTH) - offLeft))
-      for (const col of columns) { col.style.removeProperty('margin-left'); col.style.removeProperty('transition') }
-      column.style.removeProperty('--bt-lc-w')
-      delete column.dataset.folding
-      chatRoom.hold(false)
-      if (activeDrag.current === dragState) activeDrag.current = null
-    }
     const dragState = {
-      abort: () => {
-        done = true
-        clearTimeout(settleTimer.current)
-        settleTimer.current = 0
-        clearTimeout(springTimer.current)
-        springTimer.current = 0
-        grip.removeEventListener('pointermove', onMove)
-        for (const name of ends) grip.removeEventListener(name, onEnd)
-        for (const col of columns) { col.style.removeProperty('margin-left'); col.style.removeProperty('transition') }
+      settling: false,
+      landedMode: null,
+      landedPushed: null,
+      cancel(commitLanded) {
+        if (!done) {
+          done = true
+          grip.removeEventListener('pointermove', onMove)
+          for (const name of ends) grip.removeEventListener(name, onEnd)
+          if (dragRef.current !== null) setDrag(null)
+        }
+        if (settleTimer.current) { clearTimeout(settleTimer.current); settleTimer.current = 0 }
+        if (springTimer.current) { clearTimeout(springTimer.current); springTimer.current = 0 }
+        if (activeDrag.current === dragState) activeDrag.current = null
+        if (commitLanded && column.isConnected && !column.hasAttribute('data-leaving') && modeRef.current !== 'hidden' && dragState.landedPushed !== null) {
+          chatRoom.setLeft(Math.max(0, dragState.landedPushed - collapsedWidthRef.current))
+        }
+        for (const col of columns) { chatRoom.setColumnLeft(col, null); col.style.removeProperty('transition') }
         column.style.removeProperty('--bt-lc-w')
-        column.style.removeProperty('width')
         delete column.dataset.folding
         chatRoom.hold(false)
-        setDrag(null)
-        if (activeDrag.current === dragState) activeDrag.current = null
       },
     }
     activeDrag.current = dragState
-    const ends = ['pointerup', 'pointercancel', 'lostpointercapture']
     const onEnd = (end) => {
       if (done) return
       done = true
-      if (end.type === 'pointerup') track(end.clientX, true)
+      if (end.type === 'pointerup') track(end.clientX)
       grip.removeEventListener('pointermove', onMove)
       for (const name of ends) grip.removeEventListener(name, onEnd)
       setDrag(null)
-      if (last === null) { finish(); return }
+      if (last === null) { dragState.cancel(false); return }
       // The drag is the latest explicit gesture: it takes back a yielded panel's room.
       actions.setPanelYield?.(false)
       if (last.left === 'rail') { actions.setLeftDrawer?.(false); actions.setSidebarPref?.('rail') }
@@ -601,8 +785,11 @@ export function TeamSidebar(props) {
         actions.setSidebarPref?.('open')
         actions.setLeftDrawer?.(last.left === 'drawer')
       }
-      if (springUntil === 0) finish()
-      else settleTimer.current = setTimeout(finish, Math.max(0, springUntil - performance.now()) + 60)
+      dragState.settling = true
+      dragState.landedMode = last.left
+      dragState.landedPushed = last.left === 'open' ? last.width : RAIL_WIDTH
+      if (springUntil === 0) dragState.cancel(true)
+      else settleTimer.current = setTimeout(() => dragState.cancel(true), Math.max(0, springUntil - performance.now()) + 60)
     }
     grip.addEventListener('pointermove', onMove)
     for (const name of ends) grip.addEventListener(name, onEnd)
@@ -760,12 +947,13 @@ export function TeamSidebar(props) {
   // The foot stands in for the shell's hidden footer: the account avatar, and on
   // the rail the new-chat button above it.
   const foot = wideContent
-    ? h('div', { className: 'bt-leftcol-foot' }, h(AccountLauncher, { seat: false, actions }), h(PluginsButton, { actions }))
+    ? h('div', { className: 'bt-leftcol-foot' }, h(AccountLauncher, { seat: false, roster, actions }), h(PluginsButton, { actions }), props.renderFooterActions?.(wideContent))
     : h('div', { className: 'bt-leftcol-foot bt-leftcol-foot-rail' },
         h(InboxEntry, { roster, open: inboxOpen, rail: true, actions: rowActions }),
         h('button', { type: 'button', className: 'bt-round', 'aria-label': t('New…'), title: t('New…'), onClick: () => actions.openNewChat('new') }, h(PlusIcon)),
-        h(AccountLauncher, { seat: false, actions }),
-        h(PluginsButton, { actions }))
+        h(AccountLauncher, { seat: false, roster, actions }),
+        h(PluginsButton, { actions }),
+        props.renderFooterActions?.(wideContent))
   const content = h('div', { className: wideContent ? 'bt-side' : 'bt-side bt-rail', onKeyDown: typeToSearch },
     top,
     wideContent && roster.readOnly ? h('div', { className: 'bt-hint bt-read-only', role: 'status' }, hostText(roster.readOnly)) : null,
@@ -773,7 +961,7 @@ export function TeamSidebar(props) {
     foot)
   return h(Fragment, null,
     props.hideTitleToggle ? null : h(TitleToggle, { hidden: mode === 'hidden', mode, onToggle }),
-    shown === 'hidden' ? null : h(LeftColumn, { mode: shown, width: ourWidth, onGrip: startDrag, leaving }, content))
+    shown === 'hidden' ? null : h(LeftColumn, { columnRef: leftColRef, mode: shown, width: ourWidth, onGrip: startDrag, leaving }, content))
 }
 
 // The Bot and group list. The sidebar and the phone's list page both render it, so the
@@ -1197,13 +1385,19 @@ const NO_SNAPSHOT = () => null
 // `seat` is the shell's settings.launcher seat: at priority -10 the whale wins it
 // over a shell account plugin's own launcher (the Desktop's "··· More"), which comes
 // back in Agent mode; FooterAccount stands in while no seat exists at all.
-export function AccountLauncher({ seat = true, settingsOpen, openSettings: seatOpenSettings, actions: rawActions }) {
+export function AccountLauncher({ seat = true, settingsOpen, openSettings: seatOpenSettings, roster: rosterProp, hooks, actions: rawActions }) {
   const actions = rawActions && typeof rawActions.openSettings === 'function'
     ? rawActions
     : {
       ...rawActions,
       ...(typeof seatOpenSettings === 'function' ? { openSettings: (page) => seatOpenSettings(page) } : {}),
     }
+  const rosterSource = hooks?.roster
+  const syncedRoster = useSyncExternalStore(
+    rosterSource?.subscribe ?? NO_SUBSCRIBE,
+    rosterSource ? () => rosterSource.getSnapshot() : NO_SNAPSHOT,
+  )
+  const activeRoster = rosterProp ?? syncedRoster
   const [open, setOpen] = useState(false)
   const [box, setBox] = useState(null)
   const button = useRef(null)
@@ -1238,9 +1432,18 @@ export function AccountLauncher({ seat = true, settingsOpen, openSettings: seatO
   const signedIn = signIn !== null && typeof ops.signOut === 'function' && account?.view?.status === 'credential-stored'
   const signedOut = signIn !== null && typeof actions.signIn === 'function' && account?.view?.status === 'signed-out'
   const accountT = actions.accountT?.() ?? (key => key)
+  const hasCloudAuth = typeof actions.cloudAuthStatus === 'function'
+  const cloudAuth = activeRoster?.cloudAuth ?? null
+  const cloudSignedIn = hasCloudAuth && Boolean(cloudAuth?.signedIn && cloudAuth?.user)
+  const cloudLabel = cloudSignedIn ? (cloudAuth.user.displayName || cloudAuth.user.email || '') : ''
+  const cloudReadOnly = Boolean(activeRoster?.readOnly)
   const [confirm, setConfirm] = useState(null)
   const [busy, setBusy] = useState(false)
   const [signOutError, setSignOutError] = useState('')
+  const askCloudSignOut = () => {
+    setSignOutError('')
+    setConfirm('cloud')
+  }
   const askSignOut = async () => {
     setSignOutError('')
     let state = 'none'
@@ -1254,7 +1457,8 @@ export function AccountLauncher({ seat = true, settingsOpen, openSettings: seatO
     setBusy(true)
     setSignOutError('')
     try {
-      await ops.signOut()
+      if (confirm === 'cloud') await actions.cloudAuthSignOut?.()
+      else await ops.signOut()
       setConfirm(null)
       setOpen(false)
     } catch (error) {
@@ -1288,18 +1492,28 @@ export function AccountLauncher({ seat = true, settingsOpen, openSettings: seatO
     ].filter(Boolean),
     typeof actions.setSurface === 'function' ? [[t('Classic Agent mode'), SwitchIcon, () => actions.setSurface('agent')]] : null,
   ].filter(Boolean)
-  if (signedIn) groups.push([[accountT('signOut'), SignOutIcon, askSignOut, undefined, true]])
-  else if (signedOut) groups.push([[t('Sign in to DeepSeek'), SignInIcon, () => actions.signIn()]])
+  if (hasCloudAuth) {
+    if (cloudSignedIn) groups.push([[t('Sign out'), SignOutIcon, askCloudSignOut, cloudLabel || undefined, true]])
+    else if (typeof actions.openSettings === 'function') groups.push([[t('Sign in to DS Bot'), SignInIcon, () => actions.openSettings('account')]])
+  } else if (signedIn) {
+    groups.push([[accountT('signOut'), SignOutIcon, askSignOut, undefined, true]])
+  } else if (signedOut) {
+    groups.push([[t('Sign in to DeepSeek'), SignInIcon, () => actions.signIn()]])
+  }
+  const confirmLabel = confirm === 'cloud' ? t('Sign out') : accountT('signOut')
+  const confirmText = confirm === 'cloud'
+    ? t('Sign out of your DS Bot account?')
+    : accountT(confirm === 'running' ? 'signOutRunningDescription' : confirm === 'unknown' ? 'signOutUnknownDescription' : 'signOutDescription')
   return h(Fragment, null,
     h('button', { ref: button, type: 'button', className: 'bt-account', 'aria-label': t('Account'), 'aria-haspopup': 'menu', 'aria-expanded': open, onClick: toggle },
       h('span', { className: 'bt-you', 'aria-hidden': true }, h(GearIcon))),
     open && box ? createPortal(h('div', { ref: menuRef, className: 'bt-menu bt-menu-up bt-account-menu', role: 'menu', 'aria-label': t('Account'), style: box },
-      confirm !== null ? h('div', { className: 'bt-confirm', role: 'alertdialog', 'aria-label': accountT('signOut') },
-        h('p', { className: 'bt-confirm-text' }, accountT(confirm === 'running' ? 'signOutRunningDescription' : confirm === 'unknown' ? 'signOutUnknownDescription' : 'signOutDescription')),
+      confirm !== null ? h('div', { className: 'bt-confirm', role: 'alertdialog', 'aria-label': confirmLabel },
+        h('p', { className: 'bt-confirm-text' }, confirmText),
         signOutError !== '' ? h('p', { className: 'bt-confirm-error', role: 'alert' }, signOutError) : null,
         h('div', { className: 'bt-confirm-row' },
           h('button', { type: 'button', className: 'bt-soft bt-soft-sm', onClick: cancelSignOut }, t('Cancel')),
-          h('button', { type: 'button', className: 'bt-confirm-go', disabled: busy, onClick: () => { void runSignOut() } }, accountT('signOut'))))
+          h('button', { type: 'button', className: 'bt-confirm-go', disabled: busy || (confirm === 'cloud' && cloudReadOnly), onClick: () => { void runSignOut() } }, confirmLabel)))
         : groups.map((group, index) => h(Fragment, { key: index },
           index > 0 ? h('div', { className: 'bt-menu-sep', role: 'separator' }) : null,
           group.map(([label, Icon, run, hint, stay]) => h('button', {
@@ -1556,10 +1770,6 @@ ${BOT_FOLDERS_CSS}
 .bt-rail .bt-row{position:relative}
 .bt-rail .bt-pin{position:absolute;top:1px;left:calc(50% + 14px)}
 .bt-side .bt-read-only{margin:4px 8px 6px;padding:8px 10px;border-radius:10px;background:var(--bt-hover);font-size:12px;line-height:1.45;text-align:left}
-[class*="_footArea"]:has(.bt-foot-account){grid-template-columns:auto minmax(0,1fr) auto;column-gap:6px}
-[class*="_footArea"]>[class*="_footerActions"]>div>.bt-foot-account{grid-column:1;order:1;display:inline-flex}
-[class*="_footArea"]:has(.bt-foot-account)>[class*="_settingsArea"]{grid-column:3}
-[class*="_footArea"]:has(.bt-foot-account)>[class*="_settingsArea"] button[class*="_trigger"] [class*="_label"]{display:none!important}
 
 /* The update cloud springs in when a newer DS Bot shows up; its arrow drops in a
    loop while the install runs. */

@@ -15,6 +15,16 @@ export function connectorFrameworkOf(config = {}) {
 }
 
 export function install(rt) {
-  if (connectorFrameworkOf(rt.config) === 'bridge') return bridge.install(rt)
-  return legacy.install(rt)
+  const api = connectorFrameworkOf(rt.config) === 'bridge' ? bridge.install(rt) : legacy.install(rt)
+  Object.assign(rt, {
+    connectorsView: api.connectorsView,
+    connectorEndpoint: api.connectorEndpoint,
+    answerConnectorApproval: api.answerConnectorApproval,
+    dismissConnectorApproval: api.dismissConnectorApproval,
+    cancelConnectorApprovals: api.cancelConnectorApprovals,
+    connectorOffFor: api.connectorOffFor,
+    publishDsBotIssue: api.publishDsBotIssue ?? (async () => undefined),
+    secretsChanged: api.secretsChanged,
+  })
+  return api
 }

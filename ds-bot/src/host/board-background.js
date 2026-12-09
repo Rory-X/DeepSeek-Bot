@@ -27,7 +27,7 @@ export function installBackground(rt, boot) {
     // They remain in DSH's task conversation, never copied into the board.
   }
   const sync = (card, owners) => {
-    if (registry) for (const owner of owners) for (const job of registry.list(owner)) if (job.owner === owner) observe(card, job)
+    if (typeof registry?.list === 'function') for (const owner of owners) for (const job of registry.list(owner)) if (job.owner === owner) observe(card, job)
     for (const record of card.backgroundJobs ?? []) {
       if (backgroundLive(record) && record.bootId !== boot) record.status = 'unknown'
     }
@@ -37,7 +37,7 @@ export function installBackground(rt, boot) {
     const room = rt.roomOf(card.roomId)
     const owners = new Set([room?.id, ...Object.values(room?.sessions ?? {}), ...card.deliveries?.map(job => job.sessionId) ?? [], ...card.backgroundJobs?.map(job => job.owner) ?? []].filter(Boolean))
     const live = sync(card, owners)
-    if (stop && registry) for (const job of live) if (job.bootId === boot && job.status === 'running') registry.kill(job.id, job.owner, 'ds-bot/board-stop')
+    if (stop && typeof registry?.kill === 'function') for (const job of live) if (job.bootId === boot && job.status === 'running') registry.kill(job.id, job.owner, 'ds-bot/board-stop')
     return stop ? sync(card, owners) : live
   }
   rt.boardBackgroundUnknown = card => (card.backgroundJobs ?? []).some(job => job.status === 'unknown')
@@ -60,7 +60,7 @@ export function installBackground(rt, boot) {
     rt.drainBoard?.()
     return card
   })
-  if (registry) rt.ctx.effect(() => registry.events.subscribe({ owners: 'all' }, event => {
+  if (typeof registry?.events?.subscribe === 'function') rt.ctx.effect(() => registry.events.subscribe({ owners: 'all' }, event => {
     if (event.type === 'output' || event.type === 'progress' || event.type === 'removed' || !event.job.owner || rt.readOnly() !== undefined) return
     if (!ownerCard(event.job.owner)) return
     void rt.boardWrite(async () => {
